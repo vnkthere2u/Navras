@@ -22,6 +22,7 @@ export interface Mailbox {
   lastItemAt?: string;
   itemCount: number;
   verification?: { code?: string; link?: string; at: string };
+  connected?: { via: 'gmail-api'; forwarding: 'accepted' | 'pending'; filter: boolean; at: string };
   sample?: boolean;
 }
 
@@ -251,6 +252,7 @@ export interface IdentityProfile {
 
 export interface Settings {
   relayUrl?: string;
+  googleClientId?: string;    // OAuth client for one-tap Gmail setup (public value)
   mealTimes?: MealTimes;
   sosEnabled?: boolean;
   theme?: string;

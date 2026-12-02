@@ -73,6 +73,7 @@ export function Settings() {
         <Field label="Relay URL"><input className="field" placeholder="https://relay.navras.app" value={relay} onChange={e => setRelay(e.target.value)} /></Field>
         <Field label="Mail domain"><input className="field" value={data.settings.relayDomain} onChange={e => update(d => { d.settings.relayDomain = e.target.value; })} /></Field>
         <Button full variant="secondary" onClick={() => update(d => { d.settings.relayUrl = relay.trim(); }).then(() => toast('Relay saved'))}><Server size={16} /> Save relay</Button>
+        <Field label="Google sign-in client ID (for one-tap Gmail setup)"><input className="field font-mono text-[12px]" placeholder="1234…apps.googleusercontent.com" defaultValue={data.settings.googleClientId ?? ''} onBlur={e => { const v = e.target.value.trim(); update(d => { d.settings.googleClientId = v || undefined; }); }} /></Field>
       </Card>
 
       <SectionTitle>Owner · server storage</SectionTitle>

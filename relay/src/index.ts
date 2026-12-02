@@ -60,6 +60,28 @@ async function refreshEquity(env: Env): Promise<string> {
   throw new Error('No BSE bhavcopy in the last 8 days');
 }
 
+/** Open Gmail's forwarding confirmation link and submit its "Confirm" form. */
+async function confirmGmailForwarding(u: URL): Promise<{ ok: boolean; step: string; status?: number }> {
+  const H = { 'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Mobile Safari/537.36', 'accept-language': 'en' };
+  const page = await fetch(u.toString(), { headers: H, redirect: 'follow' }).catch(() => undefined);
+  if (!page) return { ok: false, step: 'open' };
+  const html = await page.text();
+  if (/has been (?:confirmed|verified)|confirmation (?:was )?successful|you have (?:confirmed|verified)/i.test(html)) return { ok: true, step: 'already', status: page.status };
+  const form = html.match(/<form[^>]*method=["']?post["']?[^>]*>([\s\S]*?)<\/form>/i) ?? html.match(/<form[^>]*>([\s\S]*?)<\/form>/i);
+  if (!form) return { ok: page.ok, step: 'no_form', status: page.status };
+  const action = form[0].match(/action=["']([^"']+)["']/i)?.[1]?.replace(/&amp;/g, '&');
+  const body = new URLSearchParams();
+  for (const inp of form[1].matchAll(/<input[^>]*>/gi)) {
+    const name = inp[0].match(/name=["']([^"']+)["']/i)?.[1];
+    const value = inp[0].match(/value=["']([^"']*)["']/i)?.[1] ?? '';
+    if (name) body.set(name, value.replace(/&amp;/g, '&'));
+  }
+  const target = new URL(action ?? u.toString(), page.url || u.toString());
+  if (!/(^|\.)google\.com$/.test(target.hostname)) return { ok: false, step: 'bad_action' };
+  const r = await fetch(target.toString(), { method: 'POST', headers: { ...H, 'content-type': 'application/x-www-form-urlencoded', referer: page.url || u.toString() }, body, redirect: 'follow' }).catch(() => undefined);
+  return { ok: !!r && r.ok, step: 'posted', status: r?.status };
+}
+
 /** Daily FX reference rates with INR as base. */
 async function refreshFx(env: Env): Promise<string> {
   const r = await fetch('https://open.er-api.com/v6/latest/INR', { headers: UA });
@@ -223,6 +245,18 @@ export default {
       } catch (e: any) {
         return json({ error: e.message ?? 'bad_request' }, 400);
       }
+    }
+
+    // POST /v1/gmail/confirm {link} — the phone asks the relay to press "Confirm" on Gmail's
+    // forwarding-verification page (a browser can't, because of cross-site rules). The link comes
+    // from the phone (which decrypted the verification mail); the relay never reads mail itself.
+    if (req.method === 'POST' && parts[1] === 'gmail' && parts[2] === 'confirm') {
+      if (await rateLimited(env, req, 'gconfirm', 10)) return json({ error: 'rate_limited' }, 429);
+      const { link } = await req.json<{ link?: string }>().catch(() => ({ link: undefined }));
+      let u: URL;
+      try { u = new URL(link ?? ''); } catch { return json({ error: 'bad_link' }, 400); }
+      if (u.protocol !== 'https:' || !/^(mail-settings|mail|isolated\.mail)\.google\.com$/.test(u.hostname)) return json({ error: 'bad_link' }, 400);
+      return json(await confirmGmailForwarding(u));
     }
 
     // GET /v1/assets/ocr/<file> — the on-phone text reader (Tesseract) for scanning IDs.
