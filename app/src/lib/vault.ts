@@ -12,7 +12,7 @@ export function emptyVault(demo = false): VaultData {
     version: 1, mailboxes: [], cards: [], bills: [], subscriptions: [], holdings: [], trips: [],
     medicines: [], people: [], notes: [], senders: [], pending: [], seenMessageIds: [],
     identity: {},
-    settings: { relayDomain: 'in.navras.app', relayUrl: import.meta.env?.VITE_RELAY_URL || '', morningBriefTime: '07:30', currency: 'INR', demo },
+    settings: { relayDomain: import.meta.env?.VITE_MAIL_DOMAIN || 'in.navras.app', relayUrl: import.meta.env?.VITE_RELAY_URL || '', morningBriefTime: '07:30', currency: 'INR', demo },
     log: [],
     history: []
   };
@@ -34,7 +34,10 @@ export async function unlockVault(passcode: string): Promise<{ dek: CryptoKey; d
   if (!env) throw new Error('No vault');
   const dek = await unlockVaultKey(passcode, env); // throws on wrong passcode (GCM auth failure)
   const data = await openJson<VaultData>(dek, env.iv, env.ct);
-  return { dek, data: { ...emptyVault(), ...data, settings: { ...emptyVault().settings, ...data.settings } } };
+  const defaults = emptyVault().settings;
+  // A relay URL baked into this build fills in for vaults created before it existed.
+  const settings = { ...defaults, ...data.settings, relayUrl: data.settings?.relayUrl || defaults.relayUrl };
+  return { dek, data: { ...emptyVault(), ...data, settings } };
 }
 
 export async function saveVault(dek: CryptoKey, data: VaultData): Promise<void> {
