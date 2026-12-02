@@ -62,11 +62,11 @@ export function Card({ children, className, onClick, style }: { children: ReactN
   );
 }
 
-/** Newspaper-style section label: double rule, small caps in vermilion. */
+/** Section heading. */
 export function SectionTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="rule-double mx-3 flex items-center justify-between pt-2">
-      <h2 className="kicker !text-[#B4441C]">{children}</h2>
+    <div className="mx-3 flex items-center justify-between pt-3">
+      <h2 className="display text-[17px] font-extrabold">{children}</h2>
       {action && <div className="kicker">{action}</div>}
     </div>
   );
@@ -91,29 +91,16 @@ export function StatTile({ label, value, sub, bg, deep, art, onClick, className,
 export function LedgerRow({ name, detail, amount, amountClass, tag, onClick, trailing, sans }: {
   name: ReactNode; detail?: ReactNode; amount?: ReactNode; amountClass?: string; tag?: ReactNode; onClick?: () => void; trailing?: ReactNode; sans?: boolean;
 }) {
-  if (sans) {
-    // Clean card-style row (Today): same type as the tiles, no leaders.
-    return (
+  void sans;
+  return (
       <div onClick={onClick} className={clsx('flex items-center gap-3 border-b border-[#EAE2D7] py-3', onClick && 'pressable cursor-pointer')}>
         <div className="min-w-0 flex-1">
           <div className="display truncate text-[15.5px] font-bold leading-tight">{name}</div>
-          {(detail || tag) && <div className="display mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12.5px] font-medium text-[#6E675D]">{detail}{tag}</div>}
+          {(detail || tag) && <div className="display mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12.5px] font-medium text-[#6E675D]"><span className="first-letter:uppercase">{detail}</span>{tag}</div>}
         </div>
         {amount != null && <span className={clsx('display num shrink-0 text-[15.5px] font-bold', amountClass)}>{amount}</span>}
         {trailing}
       </div>
-    );
-  }
-  return (
-    <div onClick={onClick} className={clsx('ledger-row', onClick && 'pressable cursor-pointer')}>
-      <div className="min-w-0 shrink">
-        <div className="serif truncate text-[19px] leading-tight">{name}</div>
-        {(detail || tag) && <div className="kicker mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 !text-[9.5px]">{detail}{tag}</div>}
-      </div>
-      <span className="ledger-leader" />
-      {amount != null && <span className={clsx('serif num shrink-0 text-[19px]', amountClass)}>{amount}</span>}
-      {trailing}
-    </div>
   );
 }
 

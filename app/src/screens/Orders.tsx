@@ -62,7 +62,7 @@ export function Orders() {
                     <LedgerRow name={o.items}
                       detail={<>{o.merchant}{o.amount ? ` · ${fmtMoney(o.amount, o.currency)}` : ''}{isActive(o) && o.expected ? <> · <span className={isToday ? '!text-[#1F6B5C]' : undefined}>eta {relDay(o.expected).toLowerCase()}</span></> : ''}</>}
                       tag={o.source.sample ? <SampleTag /> : undefined}
-                      amount={<i className={o.status === 'delivered' ? 'text-[#2F6B2A]' : o.status === 'delayed' || o.status === 'cancelled' ? 'text-[#B4441C]' : 'text-[#1F6B5C]'}>{isToday && o.status !== 'out_for_delivery' ? 'today' : STATUS_LABEL[o.status].toLowerCase()}</i>} />
+                      amount={<span className={o.status === 'delivered' ? 'text-[#2F6B2A]' : o.status === 'delayed' || o.status === 'cancelled' ? 'text-[#B4441C]' : 'text-[#1F6B5C]'}>{isToday && o.status !== 'out_for_delivery' ? 'Today' : STATUS_LABEL[o.status]}</span>} />
                     {isActive(o) && <div className="-mt-1 pb-1"><Progress o={o} /></div>}
                   </div>
                 );

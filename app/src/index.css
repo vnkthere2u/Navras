@@ -1,14 +1,12 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
 @import "@fontsource-variable/urbanist";
-@import "@fontsource/instrument-serif/latin-400.css";
-@import "@fontsource/instrument-serif/latin-400-italic.css";
 
 /* ---------- Navras design system: "Studio home, paper inside" ---------- */
 @theme {
-  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-sans: "Urbanist Variable", "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Urbanist Variable", "Inter Variable", ui-sans-serif, sans-serif;
-  --font-serif: "Instrument Serif", ui-serif, Georgia, serif;
+  --font-serif: "Urbanist Variable", "Inter Variable", ui-sans-serif, sans-serif;
   --color-ink: #191714;
   --color-paper: #F6F1EC;
   --color-muted: #6E675D;
@@ -38,7 +36,7 @@ body {
   margin: 0;
   background: var(--color-paper);
   color: var(--color-ink);
-  font-feature-settings: "cv11", "ss01";
+  font-feature-settings: "tnum" 0;
   -webkit-font-smoothing: antialiased;
   overscroll-behavior-y: none;
 }
@@ -66,13 +64,14 @@ body {
 
 /* Type roles */
 .display { font-family: var(--font-display); letter-spacing: -.02em; }
-.serif { font-family: var(--font-serif); font-weight: 400; letter-spacing: -.005em; }
-.kicker { font: 600 10px/1.3 var(--font-sans); letter-spacing: .13em; text-transform: uppercase; color: var(--color-muted); }
+/* One typeface everywhere (Urbanist): "serif" now means the bold number style. */
+.serif { font-family: var(--font-display); font-weight: 700; letter-spacing: -.02em; }
+.kicker { font: 600 12.5px/1.3 var(--font-display); color: var(--color-muted); }
 
 /* Ledger (Blend 1 "paper inside") */
-.rule-double { border-top: 3px double var(--color-ink); }
-.ledger-row { display: flex; align-items: baseline; gap: 8px; padding: 11px 0; border-bottom: 1px solid var(--color-rule); }
-.ledger-leader { flex: 1; min-width: 12px; border-bottom: 1.5px dotted #A79E8E; transform: translateY(-5px); }
+.rule-double { border-top: 0; }
+.ledger-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #EAE2D7; }
+.ledger-leader { flex: 1; min-width: 12px; }
 
 .pressable { transition: transform .18s var(--ease-spring), box-shadow .2s ease, background-color .2s; }
 .pressable:active { transform: scale(.975); }

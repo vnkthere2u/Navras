@@ -65,6 +65,19 @@ type Kind = 'date' | 'money';
  *  2. "Label" on one line, value on the next line
  *  3. Table header row with several labels, values in the next row in the same order
  */
+/** Split a line into table cells (the PDF reader puts 3+ spaces between separate text boxes). */
+const cellsOf = (line: string) => line.split(/\s{3,}|\t/).map(c => c.trim()).filter(Boolean);
+/** Cells that are labels in a Latin script (bilingual statements interleave Arabic/Hindi labels). */
+const latinCells = (line: string) => cellsOf(line).filter(c => /[A-Za-z]{2}/.test(c));
+
+/**
+ * Find a value for any of the labels. Handles four layouts:
+ *  1. "Label: value" on the same line
+ *  2. A row of label boxes, then the matching row of values (any number of columns, extra
+ *     non-Latin label lines in between are skipped) — e.g. Mawarid, Deem, most bank statements
+ *  3. "Label" on one line, value on the next line
+ *  4. Header row with several known labels and values in order (older heuristic)
+ */
 function findLabeled(text: string, labels: RegExp[], kind: Kind, cur: string): any {
   const parse = (s: string) => (kind === 'date' ? parseDate(s) : parseMoney(s, cur));
   const lines = text.split('\n');
@@ -74,15 +87,33 @@ function findLabeled(text: string, labels: RegExp[], kind: Kind, cur: string): a
       const line = lines[i];
       const m = line.match(re);
       if (!m || m.index === undefined) continue;
+      const heads = latinCells(line);
+      const col = heads.findIndex(c => re.test(c));
+      // The cell that holds the label may also hold its value: "Payment Due Date: 05/12/2026"
+      if (col >= 0) {
+        const own = heads[col];
+        const rest = own.slice((own.match(re)?.index ?? 0) + (own.match(re)?.[0].length ?? 0));
+        const v = parse(rest);
+        if (v !== undefined && /\d/.test(rest)) return v;
+      }
+      // Row of labels → row of values (skip lines without digits, e.g. Arabic label lines)
+      if (heads.length >= 2 && col >= 0) {
+        for (let j = i + 1; j < Math.min(lines.length, i + 5); j++) {
+          if (!/\d/.test(lines[j])) continue;
+          const vals = cellsOf(lines[j]).filter(c => /\d/.test(c));
+          if (vals.length === heads.length) {
+            const v = parse(vals[col]);
+            if (v !== undefined) return v;
+          }
+          break;
+        }
+      }
       const after = line.slice(m.index + m[0].length);
-      // 1. same line, skipping other labels' words, e.g. "Due Date : 15 Dec 2026"
       const inline = parse(after.slice(0, 70));
-      // Guard: in a header row the "inline" value may belong to the next row, so prefer table logic
-      const headerish = countLabels(line) >= 2 && !/\d/.test(after.slice(0, 12));
+      const headerish = (heads.length >= 2 || countLabels(line) >= 2) && !/\d/.test(after.slice(0, 12));
       if (inline !== undefined && !headerish) return inline;
-      // 2/3. next non-empty line(s)
-      for (let j = i + 1; j < Math.min(lines.length, i + 3); j++) {
-        if (!lines[j].trim()) continue;
+      for (let j = i + 1; j < Math.min(lines.length, i + 5); j++) {
+        if (!lines[j].trim() || !/\d/.test(lines[j])) continue;
         const v = tableValue(line, m.index, lines[j], kind, cur);
         if (v !== undefined) return v;
         break;
@@ -93,7 +124,7 @@ function findLabeled(text: string, labels: RegExp[], kind: Kind, cur: string): a
   return undefined;
 }
 
-const HEADER_WORDS = /(due date|payment due|amount due|total due|minimum|min\.? amount|statement date|credit limit|available|bill date|bill amount|amount payable|previous balance|total amount|payable by|pay by)/gi;
+const HEADER_WORDS = /(due date|payment due|amount due|total due|minimum|min\.? amount|min\.? monthly|statement date|credit limit|cash limit|available|bill date|bill amount|amount payable|previous balance|new transactions|current outstanding|payments?\s*\/\s*credits|total amount|payable by|pay by)/gi;
 const countLabels = (s: string) => (s.match(HEADER_WORDS) ?? []).length;
 
 function tableValue(header: string, labelIndex: number, row: string, kind: Kind, cur: string): any {
@@ -118,8 +149,8 @@ function tableValue(header: string, labelIndex: number, row: string, kind: Kind,
 }
 
 const L = {
-  totalDue: [/total\s+(?:amount\s+)?(?:due|payable|outstanding)/, /total\s+payment\s+due/, /statement\s+balance/, /new\s+balance/, /outstanding\s+balance/, /current\s+balance/, /total\s+dues?/, /net\s+(?:amount\s+)?payable/, /amount\s+(?:due|payable)/, /payable\s+amount/, /bill\s+amount/, /current\s+(?:bill|dues)/, /closing\s+balance/, /premium\s+(?:amount|due|payable)/, /installment\s+amount|emi\s+amount/, /total\s+amount/, /balance\s+due/],
-  minDue: [/min(?:imum)?\.?\s+(?:amount\s+)?(?:due|payable)/, /minimum\s+payment(?:\s+due)?/, /min\.?\s*pay(?:ment)?/],
+  totalDue: [/total\s+(?:amount\s+)?(?:due|payable|outstanding)/, /total\s+payment\s+due/, /current\s+outstanding/, /total\s+outstanding/, /statement\s+balance/, /new\s+balance/, /outstanding\s+balance/, /current\s+balance/, /total\s+dues?/, /net\s+(?:amount\s+)?payable/, /amount\s+(?:due|payable)/, /payable\s+amount/, /bill\s+amount/, /current\s+(?:bill|dues)/, /closing\s+balance/, /premium\s+(?:amount|due|payable)/, /installment\s+amount|emi\s+amount/, /total\s+amount/, /balance\s+due/],
+  minDue: [/min(?:imum)?\.?\s+(?:amount\s+)?(?:due|payable)/, /minimum\s+payment(?:\s+due)?/, /min(?:imum)?\.?\s+monthly\s+payment/, /min\.?\s*pay(?:ment)?/],
   dueDate: [/(?:payment\s+)?due\s+date/, /due\s+(?:on|by)/, /pay(?:able)?\s+(?:by|before|on\s+or\s+before)/, /on\s+or\s+before/, /last\s+date(?:\s+(?:of|for)\s+payment)?/, /payment\s+date/, /premium\s+due/, /due\s+for\s+payment\s+on/],
   statementDate: [/statement\s+date/, /bill(?:ing)?\s+date/, /invoice\s+date/, /statement\s+period/],
   creditLimit: [/(?:total\s+)?credit\s+limit/],

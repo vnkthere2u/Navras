@@ -52,6 +52,9 @@ export function allMoney(s: string): Money[] {
 export function dominantCurrency(s: string): string {
   const counts = new Map<string, number>();
   for (const m of allMoney(s)) counts.set(m.currency, (counts.get(m.currency) ?? 0) + 1);
+  // Column headings like "Debit in AED" also tell us the currency when amounts are bare numbers.
+  for (const m of s.matchAll(/\b(?:in|amount\s*\(?|currency\s*:?)\s*(AED|USD|INR|EUR|GBP|SAR|QAR|OMR|KWD|BHD|SGD)\b/gi)) counts.set(m[1].toUpperCase(), (counts.get(m[1].toUpperCase()) ?? 0) + 2);
+  if (!counts.size && /\b(UAE|Dubai|Abu Dhabi|Sharjah|dirham)\b/i.test(s)) counts.set('AED', 1);
   return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'INR';
 }
 

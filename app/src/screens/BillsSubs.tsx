@@ -55,7 +55,7 @@ export function Bills() {
           {noDate > 0 && tab === 'due' && (
             <div className="rise relative flex items-center gap-3 rounded-[24px] bg-[#F3D9A4] p-4">
               <Art name="bulb" size={42} />
-              <div className="serif text-[17px] leading-snug"><i>Tip:</i> {noDate} bill{noDate > 1 ? 's have' : ' has'} no due date in the email. Tap it to add one.</div>
+              <div className="display text-[14.5px] font-semibold leading-snug">Tip: {noDate} bill{noDate > 1 ? 's have' : ' has'} no due date in the email. Tap it to add one.</div>
             </div>
           )}
         </>

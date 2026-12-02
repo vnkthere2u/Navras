@@ -56,7 +56,7 @@ export function Travel() {
           <Ledger>
             {upcoming.map(x => (
               <LedgerRow key={x.id} onClick={() => setOpen(x)} name={x.title}
-                detail={<>{x.mode}{x.carrier ? ` · ${x.carrier}` : ''}{x.pnr ? ` · pnr ${x.pnr}` : ''}</>}
+                detail={<>{x.mode}{x.carrier ? ` · ${x.carrier}` : ''}{x.pnr ? ` · PNR ${x.pnr}` : ''}</>}
                 tag={x.source.sample ? <SampleTag /> : undefined}
                 amount={<>{shortDate(x.start)}{timeOf(x.start) ? <span className="text-[13px] text-[#6E675D]"> {timeOf(x.start)}</span> : ''}</>} />
             ))}
