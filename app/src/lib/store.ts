@@ -46,6 +46,8 @@ interface State {
   removeMailbox(id: string): Promise<void>;
   ingestEmail(raw: Uint8Array | string, mailboxId?: string, sample?: boolean): Promise<IngestResult>;
   ingestFiles(files: File[], sample?: boolean): Promise<IngestResult[]>;
+  restoreIgnored(id: string): Promise<void>;
+  forgetSender(sender: string): Promise<void>;
   decide(pendingId: string, decision: 'track' | 'ignore' | 'once', edits?: { section?: SectionId; data?: Record<string, any> }): Promise<void>;
   unlockPending(pendingId: string, password: string, remember: boolean): Promise<boolean>;
   moveItem(type: EntityType, id: string, to: SectionId): Promise<void>;
@@ -136,8 +138,15 @@ function commit(d: VaultData, p: PendingItem) {
   }
 }
 
+/** Keep ignored items for 90 days (max 100) so they can be restored from Review → Ignored. */
+function parkIgnored(d: VaultData, items: PendingItem[]) {
+  const cutoff = new Date(Date.now() - 90 * 864e5).toISOString();
+  d.ignored = [...items.filter(p => !p.locked), ...(d.ignored ?? [])].filter(p => (p.source.receivedAt ?? '') >= cutoff || !p.source.receivedAt).slice(0, 100);
+}
+
 function applyResult(d: VaultData, r: IngestResult, mailboxId?: string) {
   r.autoCommit.forEach(p => commit(d, p));
+  if (r.ignoredItems?.length) parkIgnored(d, r.ignoredItems);
   // New senders (and share-sheet files) wait in the review tray until the user confirms.
   for (const p of r.items) {
     if (!d.pending.some(x => x.source.messageId && x.source.messageId === p.source.messageId && x.summary === p.summary)) d.pending.unshift(p);
@@ -352,16 +361,40 @@ export const useStore = create<State>((set, get) => ({
       }
       const dom = senderDomain(p.source.sender);
       if (decision !== 'ignore' && p.entity.type !== 'locked') commit(d, p);
+      if (decision === 'ignore') parkIgnored(d, [p]);
       if (decision !== 'once' && p.source.channel === 'email' && dom !== 'unknown') {
         const existing = d.senders.find(s => s.sender === dom);
         const profile: SenderProfile = { ...(existing ?? { sender: dom }), decision: decision === 'track' ? 'track' : 'ignore', section: edits?.section ?? existing?.section ?? (p.entity.type === 'locked' ? undefined : p.section) };
         d.senders = [...d.senders.filter(s => s.sender !== dom), profile];
         const same = d.pending.filter(x => senderDomain(x.source.sender) === dom && !x.locked && !(x.missing?.length));
         if (decision === 'track') same.forEach(q => commit(d, profile.section && profile.section !== q.section ? { ...q, section: profile.section, entity: convertEntity(q.entity.data, profile.section) } : q));
+        else parkIgnored(d, same);
         d.pending = d.pending.filter(x => !same.includes(x));
       }
     });
     blobIds.forEach(id => deleteBlob(id).catch(() => {}));
+  },
+
+  async restoreIgnored(id) {
+    await get().update(d => {
+      const p = (d.ignored ?? []).find(x => x.id === id);
+      if (!p) return;
+      d.ignored = (d.ignored ?? []).filter(x => x.id !== id);
+      d.pending.unshift(p);
+      // Restoring means the sender isn't junk after all: stop ignoring it.
+      const dom = senderDomain(p.source.sender);
+      d.senders = d.senders.filter(s => !(s.sender === dom && s.decision === 'ignore'));
+    });
+  },
+
+  async forgetSender(sender) {
+    await get().update(d => {
+      d.senders = d.senders.filter(s => s.sender !== sender);
+      // Its parked items come back for review.
+      const back = (d.ignored ?? []).filter(p => senderDomain(p.source.sender) === sender);
+      d.ignored = (d.ignored ?? []).filter(p => !back.includes(p));
+      d.pending.unshift(...back);
+    });
   },
 
   async unlockPending(pendingId, password, remember) {

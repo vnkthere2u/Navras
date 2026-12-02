@@ -222,7 +222,7 @@ export const labeled = {
 // (same line before it, and the line or two above), and the best-scoring one wins.
 
 const AMT_RE = /(?:(US\$|S\$|A\$|C\$|USD|SGD|AUD|CAD|AED|Dhs?\.?|SAR|QAR|OMR|KWD|BHD|EUR|€|GBP|£|₹|Rs\.?|INR|\$)\s?([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,3})?|[0-9]+(?:\.[0-9]{1,3})?))|(?:\b([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,3})?|[0-9]+\.[0-9]{2})\s?(AED|USD|INR|EUR|GBP|SAR|QAR|OMR|KWD|BHD|SGD)?\b)/gi;
-const PAY_STRONG = /total\s+(?:amount\s+)?(?:to\s+pay|due|payable|outstanding)|amount\s+(?:due|payable|to\s+pay)|to\s+pay|total\s+payable|net\s+payable|payable\s+amount|balance\s+due|bill\s+amount|\bbill\s+(?:of|for)\b|total\s+bill|grand\s+total|current\s+(?:bill|charges|dues)|please\s+pay|pay\s+now|amount\s+outstanding|total\s+outstanding|new\s+balance|statement\s+balance/i;
+const PAY_STRONG = /(?:rounded\s+)?net\s+amount(?:\s+payable)?|total\s+(?:amount\s+)?(?:to\s+pay|due|payable|outstanding)|amount\s+(?:due|payable|to\s+pay)|to\s+pay|total\s+payable|net\s+payable|payable\s+amount|balance\s+due|bill\s+amount|\bbill\s+(?:of|for)\b|total\s+bill|grand\s+total|current\s+(?:bill|charges|dues)|please\s+pay|pay\s+now|amount\s+outstanding|total\s+outstanding|new\s+balance|statement\s+balance/i;
 const PAY_WEAK = /\btotal\b|\bdue\b|\bpay(?:able|ment)?\b|\bbalance\b|\bamount\b/i;
 const NOT_PAY = /previous|last\s+(?:bill|payment|month)|paid|received|credit\s+limit|available|minimum|\bmin\b|\bvat\b|\bgst\b|\btax(?:es)?\b|discount|saving|deposit|reward|cash\s?back|consumption|units?\b|kwh|meter|reading|tariff|rate|late\s+(?:fee|payment)|penalty|account\s+(?:no|number)|bill\s+(?:no|number)|electricity|water|gas|sewerage|authority|fees?\b|charges?\b|rental|subtotal|sub-total/i;
 const DUE_STRONG = /due\s+(?:date|on|by)|pay(?:able)?\s+(?:by|before|on\s+or\s+before)|to\s+pay\s+by|last\s+date|on\s+or\s+before|before|\bby\b|expir/i;
@@ -245,7 +245,7 @@ function contextOf(t: string, index: number) {
 }
 
 /** The amount to pay and its due date, read from any layout. */
-export function scoredDue(t: string, cur: string, receivedAt?: string): { amount?: Money; dueDate?: string } {
+export function scoredDue(t: string, cur: string, receivedAt?: string): { amount?: Money; dueDate?: string; amountScore?: number } {
   const text = t.slice(0, 12000);
   const amounts: Hit<Money>[] = [];
   const counts = new Map<number, number>();
@@ -263,6 +263,8 @@ export function scoredDue(t: string, cur: string, receivedAt?: string): { amount
     if (PAY_WEAK.test(near)) score += 2; else if (PAY_WEAK.test(c.prev)) score += 1;
     if (NOT_PAY.test(near.slice(-40))) score -= 6; else if (!near.trim() && NOT_PAY.test(c.prev) && !PAY_STRONG.test(c.prev)) score -= 5;
     if (tok) score += 1;
+    // Discounted figures for paying online / early are not the bill amount.
+    if (/(?:online|e-?payment|digital|upi|early|prompt)\s*(?:payment|mode)?[^\n]{0,25}$/i.test(near) || /^[^\n]{0,4}(?:for|if)\s+(?:online|e-?payment)/i.test(c.after.slice(String(m[0]).length))) score -= 4;
     amounts.push({ value: money, score, index: m.index! });
     counts.set(num, (counts.get(num) ?? 0) + 1);
   }
@@ -284,7 +286,7 @@ export function scoredDue(t: string, cur: string, receivedAt?: string): { amount
     dates.push({ value: d.date, score, index: d.index });
   }
   const bestDate = dates.filter(d => d.score >= 6).sort((a, b) => b.score - a.score || a.index - b.index)[0];
-  return { amount: bestAmt?.value, dueDate: bestDate?.value };
+  return { amount: bestAmt?.value, dueDate: bestDate?.value, amountScore: bestAmt?.score };
 }
 
 function addDaysIso(iso: string, n: number) {
@@ -389,7 +391,7 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
 
   if (section === 'money') {
     const smart = scoredDue(all, cur, receivedAt);
-    const total = labeled.totalDue(all, cur) ?? smart.amount;
+    const total = ((smart.amountScore ?? 0) >= 8 ? smart.amount : undefined) ?? labeled.totalDue(all, cur) ?? smart.amount;
     const data = {
       kind: 'credit_card', institution: who, last4: findLast4(all), currency: total?.currency ?? cur,
       outstanding: total?.amount, minDue: labeled.minDue(all, cur)?.amount,
@@ -438,7 +440,8 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
   if (section === 'bills') {
     const category = /insurance|premium|policy/i.test(all) ? 'insurance' : /\bEMI\b|loan/i.test(all) ? 'loan' : /electric|water|\bgas\b|broadband|postpaid|mobile|dth|fibre|fiber|internet|telecom|utility|dewa|taqa|addc|sewa|etisalat|\bdu\b/i.test(all) ? 'utility' : /\brent\b/i.test(all) ? 'rent' : /school|tuition|college|exam\s+fee/i.test(all) ? 'education' : /\btax\b/i.test(all) ? 'tax' : 'other';
     const smart = scoredDue(all, cur, receivedAt);
-    const money = labeled.totalDue(all, cur) ?? smart.amount ?? labeled.amountPaid(all, cur) ?? largestMoney(all, cur);
+    // A clearly labelled total found by scoring beats the label table (which can pick a line item).
+    const money = ((smart.amountScore ?? 0) >= 8 ? smart.amount : undefined) ?? labeled.totalDue(all, cur) ?? smart.amount ?? labeled.amountPaid(all, cur) ?? largestMoney(all, cur);
     const data = {
       payee: who, category, amount: money?.amount, currency: money?.currency ?? cur, dueDate: labeled.dueDate(all) ?? smart.dueDate,
       paid: /payment\s+(?:received|successful)|thank\s+you\s+for\s+(?:your\s+)?payment|has\s+been\s+paid/i.test(all),

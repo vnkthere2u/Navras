@@ -274,6 +274,7 @@ export interface VaultData {
   ids?: IdDoc[];
   senders: SenderProfile[];
   pending: PendingItem[];
+  ignored?: PendingItem[];    // ignored items (and mail from ignored senders), kept 90 days so they can be restored
   seenMessageIds: string[];
   identity: IdentityProfile;
   settings: Settings;

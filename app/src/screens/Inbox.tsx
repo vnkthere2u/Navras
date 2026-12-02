@@ -7,7 +7,7 @@ import { senderDomain, senderName } from '../lib/ingest/extract';
 import { convertEntity } from '../lib/convert';
 import { fmtMoney } from '../lib/money';
 import { useApproxInr } from '../components/Amt';
-import { Screen, Card, IconTile, Pill, Empty, SourceChip } from '../components/ui';
+import { Screen, Card, IconTile, Pill, Empty, SourceChip, Segmented } from '../components/ui';
 import { relDay, longDate } from '../lib/format';
 import type { PendingItem, SectionId } from '../lib/types';
 
@@ -16,6 +16,8 @@ const CURRENCIES = ['INR', 'USD', 'AED', 'EUR', 'GBP', 'SGD', 'SAR', 'QAR', 'AUD
 
 export function Inbox() {
   const pending = useStore(s => s.data.pending);
+  const ignoredCount = useStore(s => (s.data.ignored?.length ?? 0) + s.data.senders.length);
+  const [tab, setTab] = useState<'review' | 'ignored'>('review');
   const locked = pending.filter(p => p.locked);
   const rest = pending.filter(p => !p.locked);
   const bySender = new Map<string, PendingItem[]>();
@@ -26,6 +28,8 @@ export function Inbox() {
 
   return (
     <Screen lead="New things to" title="review" subtitle="Confirm once, fix anything that’s wrong, and Navras remembers.">
+      <Segmented value={tab} onChange={setTab} options={[{ value: 'review', label: `To review (${pending.length})` }, { value: 'ignored', label: `Ignored & senders${ignoredCount ? ` (${ignoredCount})` : ''}` }]} />
+      {tab === 'ignored' ? <IgnoredPanel /> : (<>
       {pending.length === 0 && <Empty icon={<InboxIcon size={26} />} title="All caught up" body="Items from senders Navras hasn’t seen before, and locked statements, wait here for one tap." />}
 
       {locked.length > 0 && (
@@ -44,7 +48,8 @@ export function Inbox() {
           <div className="space-y-3">{items.map(p => <ReviewCard key={p.id} p={p} />)}</div>
         </div>
       ))}
-      <p className="px-3 text-center text-[11.5px] text-slate-400"><b>Track</b> adds this and future mails from the sender automatically, in the category you chose. <b>Ignore</b> drops them for good.</p>
+      <p className="px-3 text-center text-[11.5px] text-slate-400"><b>Track</b> adds this and future mails from the sender automatically, in the category you chose. <b>Ignore</b> hides them from here; you can bring them back from <b>Ignored &amp; senders</b> for 90 days.</p>
+      </>)}
     </Screen>
   );
 }
@@ -198,5 +203,58 @@ function LockedCard({ p }: { p: PendingItem }) {
         <button onClick={() => decide(p.id, 'once')} className="pressable h-9 rounded-xl bg-slate-100 px-3 text-[12.5px] font-semibold text-slate-500">Skip</button>
       </div>
     </Card>
+  );
+}
+
+/** Senders you told Navras to track or ignore, and the ignored items (kept 90 days). */
+function IgnoredPanel() {
+  const senders = useStore(s => s.data.senders);
+  const ignored = useStore(s => s.data.ignored) ?? [];
+  const restore = useStore(s => s.restoreIgnored);
+  const forget = useStore(s => s.forgetSender);
+  const toast = useStore(s => s.toast);
+  const ignoredSenders = senders.filter(x => x.decision === 'ignore');
+  const tracked = senders.filter(x => x.decision === 'track');
+  const row = 'flex items-center gap-3 border-b border-[#EAE2D7] py-3 last:border-0';
+  return (
+    <>
+      <div className="px-1 pt-1 text-[13px] font-bold">Ignored items</div>
+      {ignored.length === 0 ? <div className="px-1 text-[12.5px] text-[#6E675D]">Nothing ignored in the last 90 days.</div> : (
+        <Card className="px-4">
+          {ignored.map(p => (
+            <div key={p.id} className={row}>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[14px] font-bold">{p.summary}</div>
+                <div className="truncate text-[12px] text-[#6E675D]">{senderName(p.source.sender)} · “{p.source.subject ?? ''}” · {relDay(p.source.receivedAt)}</div>
+              </div>
+              <button onClick={async () => { await restore(p.id); toast('Back in Review — that sender is no longer ignored'); }} className="pressable shrink-0 rounded-xl bg-[#191714] px-3 py-2 text-[12.5px] font-semibold text-white">Restore</button>
+            </div>
+          ))}
+        </Card>
+      )}
+      <div className="px-1 pt-3 text-[13px] font-bold">Ignored senders</div>
+      {ignoredSenders.length === 0 ? <div className="px-1 text-[12.5px] text-[#6E675D]">None.</div> : (
+        <Card className="px-4">
+          {ignoredSenders.map(x => (
+            <div key={x.sender} className={row}>
+              <div className="min-w-0 flex-1 truncate text-[14px] font-semibold">{x.sender}</div>
+              <button onClick={async () => { await forget(x.sender); toast(`${x.sender} will be asked about again`); }} className="pressable shrink-0 rounded-xl bg-[#191714]/[.06] px-3 py-2 text-[12.5px] font-semibold">Stop ignoring</button>
+            </div>
+          ))}
+        </Card>
+      )}
+      <div className="px-1 pt-3 text-[13px] font-bold">Tracked automatically</div>
+      {tracked.length === 0 ? <div className="px-1 text-[12.5px] text-[#6E675D]">None yet.</div> : (
+        <Card className="px-4">
+          {tracked.map(x => (
+            <div key={x.sender} className={row}>
+              <div className="min-w-0 flex-1"><div className="truncate text-[14px] font-semibold">{x.sender}</div><div className="text-[12px] text-[#6E675D]">{x.section ? `Into ${section(x.section).label}` : 'Category from each mail'}</div></div>
+              <button onClick={async () => { await forget(x.sender); toast(`New mail from ${x.sender} will wait for review again`); }} className="pressable shrink-0 rounded-xl bg-[#191714]/[.06] px-3 py-2 text-[12.5px] font-semibold">Ask me again</button>
+            </div>
+          ))}
+        </Card>
+      )}
+      <p className="px-3 text-center text-[11.5px] text-[#6E675D]">Mail from ignored senders is still read and kept here (not on your screens) for 90 days, so nothing is lost if you ignored by mistake.</p>
+    </>
   );
 }

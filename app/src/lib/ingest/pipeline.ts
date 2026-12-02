@@ -35,6 +35,7 @@ export interface IngestResult {
   autoCommit: PendingItem[];      // sender already marked "track"
   blocked: { subject: string; reason: string }[];
   ignored: number;
+  ignoredItems?: PendingItem[];
   duplicates: number;
   verification?: { code?: string; link?: string };
   learnedPassword?: { sender: string; pattern?: string; password?: string };
@@ -92,7 +93,10 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
 
   const domain = senderDomain(m.from);
   const profile = ctx.senders.find(s => s.sender === domain || s.sender === m.from);
-  if (profile?.decision === 'ignore') { res.ignored++; return; }
+  // Mail from an ignored sender is still read, but parked in "Ignored" (not shown for review),
+  // so it can be restored if ignoring was a mistake.
+  const muted = profile?.decision === 'ignore';
+  if (muted) ctx = { ...ctx, saveBlob: undefined };
 
   const source: SourceRef = { mailboxId: ctx.mailboxId, channel: ctx.channel, sender: m.from, subject: m.subject, messageId: key, receivedAt: m.date ?? new Date().toISOString(), sample: ctx.sample || undefined };
   const drafts: PendingItem[] = [];
@@ -178,6 +182,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     }
   }
 
+  if (muted) { res.ignored++; (res.ignoredItems ??= []).push(...drafts.filter(d => !d.locked)); return; }
   if (profile?.decision === 'track' && drafts.every(d => !d.locked && !(d.missing?.length))) res.autoCommit.push(...drafts);
   else res.items.push(...drafts);
 }

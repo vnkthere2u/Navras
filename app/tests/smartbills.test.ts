@@ -56,8 +56,53 @@ describe('bills read from any layout', () => {
     expect(r.items[0].entity.data).toMatchObject({ payee: 'TAQA Distribution', amount: 373.05, currency: 'AED', dueDate: '2026-12-15' });
   });
   it('other wordings', () => {
-    expect(scoredDue('Bill Date 01 Nov 2026\nAmount Payable\nRs. 1,240.00\nPay before 20 Nov 2026', 'INR', '2026-11-02')).toEqual({ amount: { amount: 1240, currency: 'INR' }, dueDate: '2026-11-20' });
-    expect(scoredDue('Your bill of ₹ 899 is generated on 03-11-2026. Please pay by 18-11-2026 to avoid late fee of ₹ 100.', 'INR', '2026-11-03')).toEqual({ amount: { amount: 899, currency: 'INR' }, dueDate: '2026-11-18' });
-    expect(scoredDue('Previous balance AED 120.00\nPayment received AED 120.00\nCurrent charges AED 245.50\nDue date: 28/12/2026', 'AED', '2026-12-01')).toEqual({ amount: { amount: 245.5, currency: 'AED' }, dueDate: '2026-12-28' });
+    expect(scoredDue('Bill Date 01 Nov 2026\nAmount Payable\nRs. 1,240.00\nPay before 20 Nov 2026', 'INR', '2026-11-02')).toMatchObject({ amount: { amount: 1240, currency: 'INR' }, dueDate: '2026-11-20' });
+    expect(scoredDue('Your bill of ₹ 899 is generated on 03-11-2026. Please pay by 18-11-2026 to avoid late fee of ₹ 100.', 'INR', '2026-11-03')).toMatchObject({ amount: { amount: 899, currency: 'INR' }, dueDate: '2026-11-18' });
+    expect(scoredDue('Previous balance AED 120.00\nPayment received AED 120.00\nCurrent charges AED 245.50\nDue date: 28/12/2026', 'AED', '2026-12-01')).toMatchObject({ amount: { amount: 245.5, currency: 'AED' }, dueDate: '2026-12-28' });
+  });
+});
+
+// CESC (Kolkata) electricity: line items first, then gross / rebate / net; email body has the
+// currency symbol as an image, so amounts are bare numbers.
+const CESC_PDF = `YOUR ELECTRICITY BILL FOR   OCTOBER 2026   (10268)
+Bill No.: 0900000000 / 10268   Bill Date.: 03/11/26
+Customer ID.: 09000000000
+TEST PERSON
+Gross Amount Rounded   Rounded Net Amount Payable as per BILL DETAILS   BILL DETAILS
+₹ 5650   Energy Charges   :₹   4574.85
+Rebate   FPPAS   :₹   343.20
+₹ 51.12   Fixed/Demand Charges   :₹   193.50
+Due Date   ₹   5600   Govt. Duty   :₹   506.04
+12/11/26   Meter Rent   :₹   30.00
+Adjustments   :₹   7.40
+Rebate is applicable only if payment is received within Due Date
+Gross Amount   :₹   5654.99
+Units Billed : 572*   Rebate   :₹   51.12
+Reading Date : 29/10/26   Net Amount   :₹   5603.87
+Prev Reading Date : 26/09/26   Addl.Rebate for e-payment mode : ₹   51.12
+Net amount for e-payment mode : ₹   5552.75
+Net Amt. Payable for e-payment : ₹   5550.00
+Load (kva): 12.9   Security Deposit: ₹   58050.00
+Payment Received On   Amount Received (₹)   Mode of Payment   A/C Month & Year
+10/10/26   3220.00   NET BANKING   09/26`;
+
+const CESC_MAIL = `Dear Consumer,
+Please find your Electricity Consumption Bill for the month of (10/26) in respect of your Consumer No. (0900000000) .
+Consumer Number : 0900000000   Net Amount( ):5600.00
+(Rounded off to the Lower Multiple of : 10/-)
+Customer Id : 09000000000   Net Amount for online payment : 5550.00
+Billing Month : 10/26   Due Date : 12/11/26
+View Bill   Pay Bill`;
+
+describe('CESC electricity bill', () => {
+  it('PDF: net amount, not the first line item', () => {
+    const g = extractGeneric('CESC ebill <ltbillsend@cesc.co.in>', 'LT Electricity Consumption Bill', CESC_PDF, '2026-11-03T16:17:00Z')!;
+    expect(g.section).toBe('bills');
+    expect([5600, 5603.87]).toContain(g.entity.data.amount);
+    expect(g.entity.data.dueDate).toBe('2026-11-12');
+  });
+  it('email body: net amount 5600, due 12 Nov', () => {
+    const g = extractGeneric('CESC ebill <ltbillsend@cesc.co.in>', 'LT Electricity Consumption Bill', CESC_MAIL, '2026-11-03T16:17:00Z')!;
+    expect(g.entity.data).toMatchObject({ amount: 5600, currency: 'INR', dueDate: '2026-11-12', category: 'utility' });
   });
 });
