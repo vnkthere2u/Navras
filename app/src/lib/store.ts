@@ -177,6 +177,8 @@ export const useStore = create<State>((set, get) => ({
     try {
       const { dek, data } = await unlockVault(passcode);
       healthCheck(data);
+      // v0.2 migration: earlier builds created 0-unit placeholder holdings from emails.
+      data.holdings = data.holdings.filter(h => h.units > 0);
       recordHistory(data);
       set({ dek, data, phase: 'ready' });
       scheduleAll(data).catch(() => {});
