@@ -199,7 +199,7 @@ function blockMinutes(depart: string, from: string, arrive: string | undefined, 
 
 const STOP = new Set(['NUMBER', 'BOOKING', 'AIRLINE', 'STATUS', 'TICKET', 'DETAILS', 'CONFIRM', 'RECORD', 'LOCATOR', 'REFERENCE', 'FLIGHT', 'ETICKET', 'ISSUED', 'PLEASE', 'AIRWAYS', 'ECONOMY']);
 
-/** Every airline reference after a PNR label — one per direction when airlines differ ("1NB090, DQCUFA"). */
+/** Every airline reference after a PNR label — one per direction when airlines differ ("1AB234, XYZQWE"). */
 function findPnrs(t: string): string[] {
   const label = /(?:airline\s+)?(?:PNR|booking\s+reference|record\s+locator|reservation\s+code|airline\s+(?:reference|confirmation))(?:\s*\(\s*PNR\s*\))?\s*[:#\-]?\s*/gi;
   const out: string[] = [];
