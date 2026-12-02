@@ -36,6 +36,9 @@ interface State {
   boot(): Promise<void>;
   createVault(passcode: string, demo: boolean): Promise<void>;
   unlock(passcode: string): Promise<boolean>;
+  /** Fingerprint / face. true, 'cancelled', or an error message. */
+  unlockBio(): Promise<true | string>;
+  finishUnlock(dek: CryptoKey, data: VaultData): Promise<true>;
   lock(): void;
   wipe(): Promise<void>;
   go(r: Route): void;
@@ -239,6 +242,30 @@ export const useStore = create<State>((set, get) => ({
     const dek = await createVault(passcode, data);
     set({ dek, data, phase: 'ready', route: { name: 'today' }, history: [] });
     scheduleAll(data).catch(() => {});
+  },
+
+  async unlockBio() {
+    try {
+      const { bioUnlockKey } = await import('./bio');
+      const dek = await bioUnlockKey();
+      const data = await openVaultWithKey(dek);
+      return await get().finishUnlock(dek, data);
+    } catch (e: any) {
+      return e?.name === 'NotAllowedError' || e?.name === 'AbortError' ? 'cancelled' : (e?.message ?? 'failed');
+    }
+  },
+
+  async finishUnlock(dek, data) {
+    healthCheck(data);
+    data.holdings = data.holdings.filter(h => h.units > 0);
+    recordHistory(data);
+    set({ dek, data, phase: 'ready' });
+    scheduleAll(data).catch(() => {});
+    get().refreshFx().catch(() => {});
+    setTimeout(() => get().syncAll(true).catch(() => {}), 400);
+    setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
+    setTimeout(() => get().repairPush().catch(() => {}), 3000);
+    return true as const;
   },
 
   async unlock(passcode) {

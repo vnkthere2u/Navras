@@ -47,6 +47,7 @@ export interface VaultEnvelope {
   iter: number;
   wrappedDek: string; // AES-GCM(KEK, DEK)
   wrapIv: string;
+  bio?: { credId: string; salt: string; wrappedDek: string; wrapIv: string };   // fingerprint / face unlock (WebAuthn PRF)
   len?: number;       // passcode length (4 now; older vaults 6) — only to draw the keypad
   iv: string;         // data IV
   ct: string;         // AES-GCM(DEK, JSON)
@@ -70,6 +71,12 @@ export async function createVaultKey(passcode: string): Promise<{ dek: CryptoKey
   const dek = await subtle().importKey('raw', rawDek, 'AES-GCM', false, ['encrypt', 'decrypt']);
   rawDek.fill(0);
   return { dek, header: { v: 1, salt: b64.encode(salt), iter, wrappedDek: b64.encode(wrapped), wrapIv: b64.encode(wrapIv), len: passcode.length } };
+}
+
+/** The raw data key, opened with the passcode (only to seal a second copy for biometric unlock). */
+export async function rawDekWithPasscode(passcode: string, env: VaultEnvelope): Promise<Uint8Array> {
+  const kek = await deriveKek(passcode, b64.decode(env.salt), env.iter);
+  return new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: b64.decode(env.wrapIv) }, kek, b64.decode(env.wrappedDek)));
 }
 
 /** New passcode for the same data key (the data itself is not re-encrypted). */

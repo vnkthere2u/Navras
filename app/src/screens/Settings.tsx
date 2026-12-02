@@ -46,6 +46,7 @@ export function Settings() {
 
       <SectionTitle>Passcode</SectionTitle>
       <PasscodeCard />
+      <BioCard />
 
       <SectionTitle>Reminders</SectionTitle>
       <PushCard />
@@ -355,6 +356,48 @@ function PasscodeCard() {
         <Field label="Again"><input className="field text-center tracking-[.3em]" type="password" inputMode="numeric" value={n2} onChange={e => setN2(digits(e.target.value).slice(0, 4))} /></Field>
       </div>
       <Button full variant="secondary" disabled={busy || !cur || n1.length !== 4} onClick={save}>{busy ? <Loader2 size={16} className="spin" /> : <Lock size={16} />} Change passcode</Button>
+    </Card>
+  );
+}
+
+function BioCard() {
+  const toast = useStore(s => s.toast);
+  const [avail, setAvail] = useState<boolean | null>(null);
+  const [on, setOn] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [pass, setPass] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { import('../lib/bio').then(async m => { setAvail(await m.bioAvailable()); setOn(await m.bioEnabled()); }); }, []);
+  const enable = async () => {
+    setBusy(true);
+    try {
+      const m = await import('../lib/bio');
+      await m.enableBio(pass);
+      setOn(true); setAsking(false); setPass('');
+      toast('Fingerprint / Face ID unlock is on');
+    } catch (e: any) {
+      toast(e?.name === 'OperationError' || /decrypt/i.test(e?.message ?? '') ? 'Passcode is wrong' : e?.name === 'NotAllowedError' ? 'Cancelled' : e?.message ?? 'Couldn’t turn it on', 'err');
+    }
+    setBusy(false);
+  };
+  const disable = async () => { const m = await import('../lib/bio'); await m.disableBio(); setOn(false); toast('Fingerprint / Face ID unlock is off'); };
+  return (
+    <Card className="space-y-3 p-5">
+      <div className="flex items-start gap-3">
+        <div className="flex-1">
+          <div className="text-[14.5px] font-bold">Unlock with fingerprint / Face ID</div>
+          <div className="text-[12px] leading-snug text-slate-500">{avail === false ? 'This phone or browser can’t do it (needs Android with Chrome, or iPhone with iOS 18 or later).' : 'Uses your phone’s own lock. Your fingerprint or face never leaves the phone; the passcode still works too.'}</div>
+        </div>
+        <button disabled={!avail || busy} onClick={() => (on ? disable() : setAsking(true))} className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${on ? 'bg-emerald-500' : 'bg-slate-300'} disabled:opacity-50`} aria-label="Toggle biometric unlock">
+          <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} />
+        </button>
+      </div>
+      {asking && !on && (
+        <div className="flex gap-2">
+          <input className="field text-center tracking-[.3em]" type="password" inputMode="numeric" placeholder="Passcode" value={pass} onChange={e => setPass(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+          <Button disabled={busy || pass.length < 4} onClick={enable}>{busy ? <Loader2 size={16} className="spin" /> : 'Turn on'}</Button>
+        </div>
+      )}
     </Card>
   );
 }

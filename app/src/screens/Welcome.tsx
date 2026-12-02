@@ -113,6 +113,24 @@ export function Lock() {
   const [len, setLen] = useState(4);
   const [wait, setWait] = useState(lockoutLeft());
   useEffect(() => { passcodeLength().then(setLen); }, []);
+  const unlockBio = useStore(s => s.unlockBio);
+  const [bio, setBio] = useState(false);
+  const [bioMsg, setBioMsg] = useState('');
+  const tryBio = async () => {
+    setBioMsg('');
+    const r = await unlockBio();
+    if (r === true) clearFails();
+    else if (r !== 'cancelled') setBioMsg(r);
+  };
+  useEffect(() => {
+    import('../lib/bio').then(async m => {
+      if (await m.bioEnabled()) {
+        setBio(true);
+        // Android opens the fingerprint prompt straight away; iPhone needs the button tap.
+        if (!/iPhone|iPad|iPod/.test(navigator.userAgent)) tryBio();
+      }
+    });
+  }, []); // eslint-disable-line
   useEffect(() => { if (!wait) return; const t = setInterval(() => setWait(lockoutLeft()), 1000); return () => clearInterval(t); }, [wait > 0]); // eslint-disable-line
   return (
     <div className="aurora relative flex min-h-dvh flex-col items-center px-6" style={{ paddingTop: 'calc(64px + var(--safe-top))' }}>
@@ -121,6 +139,12 @@ export function Lock() {
         <Logo size={56} />
         <h1 className="mt-5 text-[22px] font-bold tracking-[-0.03em]">Welcome back</h1>
         <p className="mt-1 mb-10 text-[13.5px] text-slate-500">Enter your passcode to unlock your data</p>
+        {bio && (
+          <button onClick={tryBio} className="pressable mb-6 flex items-center gap-2 rounded-2xl bg-[#191714] px-5 py-3 text-[14px] font-semibold text-white">
+            <Fingerprint size={18} /> Unlock with fingerprint / Face ID
+          </button>
+        )}
+        {bioMsg && <div className="mb-4 max-w-[300px] text-center text-[12.5px] text-[#B4441C]">{bioMsg}</div>}
         {wait > 0 ? (
           <div className="mb-6 rounded-2xl bg-[#F3D9A4] px-4 py-3 text-center text-[13px] font-semibold">Too many wrong tries. Try again in {Math.ceil(wait / 1000)} s.</div>
         ) : null}
