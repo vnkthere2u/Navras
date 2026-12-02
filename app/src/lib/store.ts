@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order } from './types';
 import { STATUS_RANK } from './ingest/orders';
-import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob } from './vault';
+import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard } from './vault';
 import { demoVault } from './demo';
 import { ingestRawEmail, ingestFile, unlockPdf, type IngestResult, type IngestContext } from './ingest/pipeline';
 import { convertEntity } from './convert';
@@ -170,6 +170,15 @@ function healthCheck(d: VaultData) {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** Keep the lock-screen emergency card in step with Profile → SOS. */
+async function syncSosCard(d: VaultData) {
+  const dob = d.identity.dob;
+  const t = new Date().toISOString().slice(0, 10);
+  const age = dob ? Number(t.slice(0, 4)) - Number(dob.slice(0, 4)) - (t.slice(5) < dob.slice(5) ? 1 : 0) : undefined;
+  const on = (age != null && age >= 60) || !!d.settings.sosEnabled;
+  await writeSosCard(on ? { name: d.identity.fullName?.split(' ')[0], contacts: (d.sos?.contacts ?? []).map(c => ({ name: c.name, phone: c.phone })) } : null);
+}
 export let lastSync = 0;
 
 const blobSaver = (dek?: CryptoKey) => dek ? async (bytes: Uint8Array) => { const id = randomId(16); await saveBlob(dek, id, bytes); return id; } : undefined;
@@ -217,6 +226,7 @@ export const useStore = create<State>((set, get) => ({
 
   async wipe() {
     await wipeVault();
+    await writeSosCard(null);
     set({ dek: undefined, data: emptyVault(), phase: 'welcome', route: { name: 'today' }, history: [] });
   },
 
@@ -243,6 +253,7 @@ export const useStore = create<State>((set, get) => ({
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
       saveVault(dek, get().data).catch(e => get().toast(`Save failed: ${e.message}`, 'err'));
+      syncSosCard(get().data).catch(() => {});
       scheduleAll(get().data).catch(() => {});
     }, 250);
   },

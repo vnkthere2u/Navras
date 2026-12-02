@@ -177,12 +177,12 @@ export function Today() {
             {timeline.slice(0, 12).map(it => {
               const d = daysUntil(it.date) ?? 0;
               return (
-                <LedgerRow key={it.key}
+                <LedgerRow sans key={it.key}
                   onClick={() => (it.section === 'people' ? setWishId(it.key.slice(1)) : go({ name: it.section } as Route))}
                   name={it.title}
-                  detail={<>{d < 0 ? <span className="!text-[#B4441C]">Overdue</span> : relDay(it.date)} · {it.detail}{it.time ? ` · ${it.time}` : ''}</>}
+                  detail={<>{d < 0 ? <span className="text-[#B4441C]">Overdue</span> : relDay(it.date)} · {it.detail}{it.time ? ` · ${it.time}` : ''}</>}
                   tag={it.source?.sample ? <SampleTag /> : undefined}
-                  amount={it.amount != null ? fmtMoney(it.amount, it.currency) : it.section === 'people' ? <i className="text-[#B4441C]">wish →</i> : it.section === 'orders' ? <i className="text-[#1F6B5C]">arriving</i> : it.section === 'travel' ? (it.time ?? '✈') : '—'}
+                  amount={it.amount != null ? fmtMoney(it.amount, it.currency) : it.section === 'people' ? <span className="text-[#B4441C]">Wish →</span> : it.section === 'orders' ? <span className="text-[#1F6B5C]">Arriving</span> : it.section === 'travel' ? (it.time ?? '✈') : ''}
                   amountClass={d < 0 ? 'text-[#B4441C]' : undefined}
                 />
               );

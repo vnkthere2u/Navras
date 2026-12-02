@@ -7,7 +7,7 @@ export const SECTION_ENTITY: Partial<Record<SectionId, EntityType>> = {
 };
 
 /** Categories an item can be moved to from the Review tray or a detail sheet. */
-export const MOVABLE: SectionId[] = ['bills', 'subscriptions', 'money', 'travel', 'health', 'notes'];
+export const MOVABLE: SectionId[] = ['bills', 'subscriptions', 'money', 'orders', 'travel', 'health', 'notes'];
 
 const cycleFromRecurring = (r?: string) => (r === 'monthly' || r === 'quarterly' || r === 'yearly' ? r : 'monthly');
 const recurringFromCycle = (c?: string) => (c === 'monthly' || c === 'quarterly' || c === 'yearly' ? c : 'none');
@@ -21,6 +21,7 @@ export function convertEntity(data: any, to: SectionId): { type: EntityType; dat
     case 'bills': return { type: 'bill', data: { payee: name, amount, currency, dueDate: date, category: data.category ?? 'other', recurring: recurringFromCycle(data.cycle) , paid: data.paid ?? false, reference: data.reference } };
     case 'subscriptions': return { type: 'subscription', data: { merchant: name, amount, currency, cycle: data.cycle ?? cycleFromRecurring(data.recurring), validTill: date, renewsOn: date, lastCharged: data.lastCharged, store: data.store ?? 'direct', active: true, autoRenew: true } };
     case 'money': return { type: 'card', data: { kind: 'credit_card', institution: name, last4: data.last4, outstanding: amount, minDue: data.minDue, dueDate: date, currency } };
+    case 'orders': return { type: 'order', data: { merchant: data.merchant ?? name, items: data.items ?? data.title ?? name, status: data.status ?? 'ordered', amount, currency, expected: data.expected ?? date, orderId: data.orderId ?? data.reference, courier: data.courier, trackingNo: data.trackingNo, kind: data.kind ?? 'shopping' } };
     case 'travel': return { type: 'trip', data: { mode: data.mode ?? 'event', title: name, start: data.start ?? date ?? new Date().toISOString().slice(0, 10), pnr: data.pnr ?? data.reference } };
     case 'health': return { type: 'note', data: { title: name, body: data.body ?? '', remindAt: date, color: 'rose' } };
     case 'notes': return { type: 'note', data: { title: name, body: data.body ?? (amount ? `Amount: ${currency ?? 'INR'} ${amount}` : ''), remindAt: date } };

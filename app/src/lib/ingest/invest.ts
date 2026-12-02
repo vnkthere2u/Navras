@@ -47,29 +47,65 @@ function parseSegments(text: string): ParsedHolding[] {
     const at = hits[i].index!;
     const end = hits[i + 1]?.index ?? Math.min(text.length, at + 20000);
     const seg = text.slice(at, end);
-    const closing = seg.match(/closing\s+unit\s+balance\s*:?\s*([\d,]+\.\d+)/i);
-    if (!closing) continue;
+    const isin = hits[i][1];
     const lineStart = text.lastIndexOf('\n', at) + 1;
     const prevLineStart = text.lastIndexOf('\n', lineStart - 2) + 1;
     let name = cleanName(text.slice(lineStart, at));
     if (name.length < 6) name = cleanName(text.slice(prevLineStart, at));
     const before = text.slice(Math.max(0, at - 600), at);
-    const folio = [...before.matchAll(/folio\s+no\.?\s*:?\s*([\w/ ]{3,25}?)(?=\s{2,}|\s+PAN|\s+KYC|\n|$)/gi)].pop()?.[1]?.trim();
-    const isin = hits[i][1];
+    const folio = seg.slice(12, 60).match(/^\s*\[\s*([\w/ -]{3,25})\s*\]/)?.[1]?.trim()
+      ?? [...before.matchAll(/folio\s+no\.?\s*:?\s*([\w/ ]{3,25}?)(?=\s{2,}|\s+PAN|\s+KYC|\n|$)/gi)].pop()?.[1]?.trim();
+
+    // Transaction rows: "<date> <nature> <amount> … <numbers>", in any column order.
+    // Units are the number whose running balance lines up; price × units ≈ amount.
     const txns: ParsedTxn[] = [];
-    const txRe = /(\d{2}-[A-Za-z]{3}-\d{4})\s+([^\n]*?)\s+(\(?[\d,]+\.\d{2}\)?)\s+(\(?[\d,]+\.\d{3,4}\)?)\s+([\d,]+\.\d{2,4})\s+([\d,]+\.\d{3,4})/g;
-    for (const t of seg.matchAll(txRe)) {
-      const date = dmy(t[1]);
-      const amount = num(t[3])!;
-      const units = num(t[4])!;
-      const redeem = t[3].includes('(') || /redemption|switch[\s-]*out|withdraw/i.test(t[2]);
-      if (date && amount) txns.push({ date, amount: redeem ? amount : -amount, units: redeem ? -units : units, kind: t[2].trim().slice(0, 40) });
+    let balance: number | undefined;
+    for (const line of seg.split('\n')) {
+      const dm = line.match(/^\s*(\d{1,2}[-/][A-Za-z]{3}[-/]\d{4}|\d{1,2}\/\d{1,2}\/\d{4})\s+(.+)$/);
+      if (!dm) continue;
+      const date = dmy(dm[1]);
+      const nums = numbersIn(dm[2]).filter(n => n.dec > 0);
+      if (!date || !nums.length) continue;
+      const nature = dm[2].split(/\s[\d(]/)[0].trim();
+      const amount = nums[0].v;
+      if (/opening/i.test(nature)) { const b = nums.find(n => n.dec >= 3); if (b) balance = b.v; continue; }
+      if (!amount) continue;
+      let units: number | undefined, price: number | undefined;
+      const rest = nums.slice(1);
+      for (let a = 0; a < rest.length && units == null; a++) for (let b = 0; b < rest.length; b++) {
+        if (a === b) continue;
+        if (Math.abs(rest[a].v * rest[b].v - amount) / amount < 0.02) {
+          // Disambiguate with the running unit balance when present.
+          const u = rest[a].v, pr = rest[b].v;
+          // The new balance must appear in a *different* column than the candidate itself.
+          const balOk = (x: number, self: number) => balance != null && rest.some((n, k) => k !== self && (Math.abs(n.v - (balance! + x)) < 0.01 || Math.abs(n.v - (balance! - x)) < 0.01));
+          if (balOk(u, a) && !balOk(pr, b)) { units = u; price = pr; break; }
+          if (balOk(pr, b) && !balOk(u, a)) { units = pr; price = u; break; }
+          if (balance == null || balOk(u, a)) { units = u; price = pr; break; }
+        }
+      }
+      const redeem = /redemption|redeem|switch[\s-]*out|withdraw|sell/i.test(nature) || dm[2].includes('(');
+      if (units != null) {
+        const nb = (balance ?? 0) + (redeem ? -units : units);
+        const shown = rest.find(n => Math.abs(n.v - nb) < 0.01);
+        balance = shown ? shown.v : nb;
+      }
+      txns.push({ date, amount: redeem ? amount : -amount, units: units != null ? (redeem ? -units : units) : 0, kind: nature.slice(0, 40) });
+      void price;
     }
-    const nav = num(seg.match(/NAV\s+on\s+[^:]{3,20}:\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d+)/i)?.[1]);
-    const cost = num(seg.match(/(?:total\s+)?cost\s+value\s*:?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2})/i)?.[1]);
-    const value = num(seg.match(/(?:market\s+value|valuation)\s+on\s+[^:]{3,20}:\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2})/i)?.[1]);
-    const units = num(closing[1])!;
-    out.push({ name: name || isin, isin, folio, units, nav, invested: cost, value, assetClass: classOf(isin, name), transactions: txns });
+
+    const money = (re: RegExp) => num(seg.match(re)?.[1]);
+    const nav = money(/NAV\s+on\s+[^:]{3,20}:\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d+)/i) ?? money(/NAV\s*(?:\(.*?\))?\s*:\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d+)/i);
+    const value = money(/(?:market\s+value|valuation|current\s+value)\s+(?:on|as\s+on)\s+[^:]{3,20}:\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2})/i)
+      ?? money(/(?:market\s+value|current\s+value|valuation)\s*:\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2})/i);
+    const cost = money(/(?:total\s+)?cost\s+value\s*:?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2})/i)
+      ?? money(/purchase\s+outstanding\s*:?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2})/i)
+      ?? money(/(?:invested\s+amount|amount\s+invested|net\s+investment)\s*:?\s*(?:INR|Rs\.?|₹)?\s*([\d,]+\.\d{2})/i);
+    const closing = money(/closing\s+unit\s+balance\s*:?\s*([\d,]+\.\d+)/i);
+    const units = closing ?? (balance && balance > 0 ? balance : undefined) ?? (value && nav ? +(value / nav).toFixed(4) : undefined);
+    if (!units || units <= 0) continue;
+    const txCost = txns.length ? -txns.reduce((s, x) => s + x.amount, 0) : undefined;
+    out.push({ name: name || isin, isin, folio, units, nav, invested: cost ?? (txCost && txCost > 0 ? txCost : undefined), value, assetClass: classOf(isin, name), transactions: txns });
   }
   return out;
 }

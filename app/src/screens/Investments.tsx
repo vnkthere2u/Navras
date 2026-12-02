@@ -81,7 +81,7 @@ export function Investments() {
   return (
     <Screen lead="Your money," title="growing" accent={meta} back={false}
       actions={<button onClick={async () => { setBusy(true); await refresh(); setBusy(false); }} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Refresh prices"><RefreshCw size={16} className={clsx(busy && 'spin')} /></button>}>
-      <input ref={fileRef} type="file" multiple accept="application/pdf,.pdf,.eml" className="hidden" onChange={e => importFiles([...(e.target.files ?? [])])} />
+      <input ref={fileRef} type="file" multiple accept="application/pdf,.pdf,.eml,.xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={e => importFiles([...(e.target.files ?? [])])} />
       {(lockedCount > 0 || reviewCount > 0) && (
         <Card onClick={() => useStore.getState().go({ name: 'inbox' })} className="flex items-center gap-3 p-4">
           <div className="grid h-10 w-10 place-items-center rounded-2xl bg-slate-900 text-white"><Lock size={17} /></div>
@@ -90,8 +90,8 @@ export function Investments() {
         </Card>
       )}
       {h.length === 0 ? (
-        <Empty icon={<TrendingUp size={26} />} title="No investments yet" body="Import a Consolidated Account Statement (CAS) PDF from CAMS, KFintech, NSDL or CDSL, or a broker holdings statement. Locked PDFs are fine. Everything is read on this phone."
-          action={<Button onClick={() => fileRef.current?.click()} disabled={busy}><FileUp size={16} /> {busy ? 'Reading…' : 'Import statement PDF'}</Button>} />
+        <Empty icon={<TrendingUp size={26} />} title="No investments yet" body="Import a CAS or transaction statement PDF (CAMS, KFintech, NSDL, CDSL or your distributor), or a broker holdings file in Excel or CSV (Zerodha, Groww, Upstox…). Locked PDFs are fine. Everything is read on this phone."
+          action={<Button onClick={() => fileRef.current?.click()} disabled={busy}><FileUp size={16} /> {busy ? "Reading…" : "Import PDF, Excel or CSV"}</Button>} />
       ) : (
         <>
           <div className="grid grid-cols-[1.3fr_1fr] gap-2">

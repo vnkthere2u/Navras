@@ -81,3 +81,17 @@ export async function loadBlob(dek: CryptoKey, id: string): Promise<Uint8Array |
 export async function deleteBlob(id: string): Promise<void> {
   await del(BLOB(id));
 }
+
+// ---------- Emergency card (readable on the lock screen, like a phone's Medical ID) ----------
+// Holds ONLY: your first name and the SOS contacts you chose. Nothing else leaves the vault.
+
+export interface SosCard { name?: string; contacts: { name: string; phone: string }[] }
+const SOS_KEY = 'navras.sos.card';
+
+export async function writeSosCard(card: SosCard | null): Promise<void> {
+  if (card) await set(SOS_KEY, card);
+  else await del(SOS_KEY);
+}
+export async function readSosCard(): Promise<SosCard | undefined> {
+  return (await get(SOS_KEY)) as SosCard | undefined;
+}

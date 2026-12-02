@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { readSosCard, type SosCard } from '../lib/vault';
+import { SosButton } from '../components/Sos';
 import { ShieldCheck, KeyRound, Smartphone, Sparkles, ArrowRight, Fingerprint } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { NavrasMark } from '../components/Art';
@@ -101,6 +103,8 @@ export function Welcome() {
 }
 
 export function Lock() {
+  const [sosCard, setSosCard] = useState<SosCard | undefined>();
+  useEffect(() => { readSosCard().then(setSosCard); }, []);
   const unlock = useStore(s => s.unlock);
   const wipe = useStore(s => s.wipe);
   const [err, setErr] = useState(false);
@@ -109,6 +113,7 @@ export function Lock() {
   return (
     <div className="aurora relative flex min-h-dvh flex-col items-center px-6" style={{ paddingTop: 'calc(64px + var(--safe-top))' }}>
       <div className="relative z-10 flex flex-col items-center">
+        {sosCard && <div className="fixed top-0 right-0 z-20 p-4" style={{ paddingTop: 'calc(16px + var(--safe-top))' }}><SosButton compact card={sosCard} /></div>}
         <Logo size={56} />
         <h1 className="mt-5 text-[22px] font-bold tracking-[-0.03em]">Welcome back</h1>
         <p className="mt-1 mb-10 text-[13.5px] text-slate-500">Enter your passcode to unlock your data</p>

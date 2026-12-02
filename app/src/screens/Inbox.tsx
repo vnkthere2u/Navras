@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import clsx from 'clsx';
-import { Check, X, Inbox as InboxIcon, Lock, KeyRound, Loader2, AlertCircle } from 'lucide-react';
+import { Check, X, Inbox as InboxIcon, Lock, KeyRound, Loader2, AlertCircle, ChevronDown, Info } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { senderDomain, senderName } from '../lib/ingest/extract';
@@ -10,7 +10,7 @@ import { Screen, Card, IconTile, Pill, Empty, SourceChip } from '../components/u
 import { relDay, longDate } from '../lib/format';
 import type { PendingItem, SectionId } from '../lib/types';
 
-const CHOICES: SectionId[] = ['money', 'bills', 'subscriptions', 'travel', 'health', 'notes'];
+const CHOICES: SectionId[] = ['orders', 'money', 'bills', 'subscriptions', 'travel', 'health', 'notes'];
 const CURRENCIES = ['INR', 'USD', 'AED', 'EUR', 'GBP', 'SGD', 'SAR', 'QAR', 'AUD', 'CAD'];
 
 export function Inbox() {
@@ -48,7 +48,7 @@ export function Inbox() {
   );
 }
 
-const LABELS: Record<string, string> = { amount: 'Amount', outstanding: 'Amount due', dueDate: 'Due date', validTill: 'Valid till', start: 'Date', remindAt: 'Date', title: 'Title', payee: 'Paid to', merchant: 'Service', institution: 'Bank / card' };
+const LABELS: Record<string, string> = { items: 'Item', expected: 'Delivery', amount: 'Amount', outstanding: 'Amount due', dueDate: 'Due date', validTill: 'Valid till', start: 'Date', remindAt: 'Date', title: 'Title', payee: 'Paid to', merchant: 'Service', institution: 'Bank / card' };
 
 function fieldsFor(type: string): string[] {
   switch (type) {
@@ -57,6 +57,7 @@ function fieldsFor(type: string): string[] {
     case 'card': return ['institution', 'outstanding', 'dueDate'];
     case 'trip': return ['title', 'start'];
     case 'note': return ['title', 'remindAt'];
+    case 'order': return ['merchant', 'items', 'expected'];
     default: return [];
   }
 }
@@ -88,6 +89,7 @@ function ReviewCard({ p }: { p: PendingItem }) {
         </div>
       </div>
 
+      {p.note && <div className="mt-3 flex gap-2 rounded-2xl bg-[#F6F1EC] p-3 text-[12.5px] leading-snug text-[#3d352f]"><Info size={15} className="mt-0.5 shrink-0" />{p.note}</div>}
       {isHolding ? (
         <div className="mt-3 grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 p-3 text-[12px]">
           <div><div className="text-slate-400">Units</div><div className="num font-bold">{Number(data.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })}</div></div>
@@ -96,16 +98,16 @@ function ReviewCard({ p }: { p: PendingItem }) {
         </div>
       ) : (
         <>
-          <div className="no-scrollbar -mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4">
-            {CHOICES.map(c => {
-              const m = section(c);
-              const on = c === sec;
-              return <button key={c} onClick={() => setSec(c)} className="pressable shrink-0 rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors" style={on ? { background: m.color, color: '#fff' } : { background: m.soft, color: m.color }}>{m.label}</button>;
-            })}
-          </div>
+          <label className="mt-3 flex items-center gap-3 rounded-2xl px-3 py-2" style={{ background: meta.pastel }}>
+            <span className="kicker shrink-0 !text-[#191714]/60">Category</span>
+            <select value={sec} onChange={e => setSec(e.target.value as SectionId)} className="display min-w-0 flex-1 appearance-none bg-transparent text-[16px] font-bold outline-none" aria-label="Category">
+              {CHOICES.map(c => <option key={c} value={c}>{section(c).label}</option>)}
+            </select>
+            <ChevronDown size={18} className="shrink-0" />
+          </label>
           <div className="mt-3 space-y-2">
             {fields.map(f => {
-              const isDate = /date|till|start|remindAt/i.test(f);
+              const isDate = /date|till|start|remindAt|expected/i.test(f);
               const isMoney = f === 'amount' || f === 'outstanding';
               const need = missing.has(f) && (data[f] == null || data[f] === '');
               return (
@@ -134,7 +136,7 @@ function ReviewCard({ p }: { p: PendingItem }) {
       <div className="mt-3 grid grid-cols-3 gap-2">
         <button onClick={() => act('ignore')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl bg-slate-100 text-[13px] font-semibold text-slate-600"><X size={15} /> Ignore</button>
         <button onClick={() => act('once')} className="pressable h-10 rounded-xl bg-slate-100 text-[13px] font-semibold text-slate-700">Just this</button>
-        <button onClick={() => act('track')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl text-[13px] font-semibold text-white" style={{ background: meta.color }}><Check size={15} /> Track</button>
+        <button onClick={() => act('track')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#191714] text-[13px] font-semibold text-white"><Check size={15} /> Track</button>
       </div>
     </Card>
   );

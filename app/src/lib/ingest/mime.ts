@@ -22,7 +22,7 @@ const htmlToText = (html: string) =>
   html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&#8377;|&#x20b9;/gi, '₹').replace(/&[a-z]+;/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#8377;|&#x20b9;/gi, '₹').replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d)).replace(/&amp;/g, '&').replace(/&[a-z]+;/g, ' ')
     .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
 
 const addr = (a: any): string | undefined => {
@@ -59,27 +59,46 @@ export async function parseMime(raw: Uint8Array | string): Promise<ParsedMail[]>
   return out;
 }
 
-/** Detect "---------- Forwarded message ---------" (Gmail/Yahoo/Outlook styles) and lift original headers. */
+const emailIn = (s: string) => s.match(/[\w.+'-]+@[\w-]+(?:\.[\w-]+)+/)?.[0]?.toLowerCase();
+
+/** One header block of a forward: "From: … / Date: … / Subject: …" (Gmail, Outlook, Apple, Yahoo). */
+function headerAt(text: string, at: number) {
+  const block = text.slice(at, at + 1200);
+  let block2 = block;
+  const line = (k: string) => block2.match(new RegExp(`^[\\s>*]*${k}\\s*:\\s*(.+)$`, 'im'))?.[1]?.replace(/\*/g, '').trim();
+  const fromRaw = line('from');
+  if (!fromRaw) return undefined;
+  const addr = emailIn(fromRaw);
+  const name = fromRaw.replace(/<?mailto:[^>\s]*>?/gi, '').replace(/[<\[(]?[\w.+'-]+@[\w-]+(?:\.[\w-]+)+[>\])]?/g, '').replace(/["']/g, '').trim();
+  const from = addr ? (name ? `${name} <${addr}>` : `<${addr}>`) : fromRaw;
+  // The header ends at the first blank line after the From: line.
+  const fromAt = block.search(/^[\s>*]*from\s*:/im);
+  const blank = block.slice(Math.max(0, fromAt)).search(/\r?\n[ \t>]*\r?\n/);
+  const headerEnd = blank < 0 ? block.length : Math.max(0, fromAt) + blank;
+  block2 = block.slice(0, headerEnd);
+  return { from, addr, subject: line('subject'), date: line('(?:date|sent)'), bodyAt: at + headerEnd };
+}
+
+/** Find every forwarded/quoted header in the mail and return the deepest original sender. */
 export function unwrapInlineForward(m: ParsedMail): ParsedMail | undefined {
-  if (!/^\s*(fwd?|fw)\s*:/i.test(m.subject) && !/forwarded message|original message|begin forwarded message/i.test(m.text)) return undefined;
-  const marker = m.text.search(/-{2,}\s*(forwarded|original)\s+message\s*-{2,}|begin forwarded message:/i);
-  if (marker < 0) return undefined;
-  const block = m.text.slice(marker);
-  const from = block.match(/^\s*from:\s*(.+)$/im)?.[1]?.trim();
-  const subject = block.match(/^\s*subject:\s*(.+)$/im)?.[1]?.trim();
-  const date = block.match(/^\s*(?:date|sent):\s*(.+)$/im)?.[1]?.trim();
-  if (!from) return undefined;
-  const bodyStart = block.search(/\n\s*\n/);
-  let parsedDate: string | undefined;
-  if (date) { const d = new Date(date.replace(/ at /, ' ')); if (!isNaN(+d)) parsedDate = d.toISOString(); }
-  return {
-    ...m,
-    from,
-    subject: subject ?? m.subject.replace(/^\s*(fwd?|fw)\s*:\s*/i, ''),
-    date: parsedDate ?? m.date,
-    text: bodyStart > 0 ? block.slice(bodyStart).trim() : block,
-    forwardedBy: m.from
-  };
+  const looksForwarded = /^\s*(fwd?|fw|tr|wg)\s*:/i.test(m.subject) || /forwarded message|original message|begin forwarded message|wrote:/i.test(m.text + (m.html ?? ''));
+  if (!looksForwarded) return undefined;
+  const sources = [m.text, m.html ? htmlToText(m.html) : ''].filter(Boolean);
+  const self = emailIn(m.from ?? '');
+  for (const text of sources) {
+    const markers = [...text.matchAll(/-{2,}\s*(?:forwarded|original)\s+message\s*-{2,}|begin forwarded message:|^\s*from:\s*\*?[^\n]*@[^\n]*$/gim)].map(x => x.index!);
+    const heads = markers.map(i => headerAt(text, i)).filter((h): h is NonNullable<ReturnType<typeof headerAt>> => !!h);
+    // "On <date>, Name <addr> wrote:" (Gmail reply-style quote)
+    for (const w of text.matchAll(/^On .{6,80}?,\s*(.+?)\s*<([^>]+@[^>]+)>\s*wrote:\s*$/gim)) heads.push({ from: `${w[1]} <${w[2].toLowerCase()}>`, addr: w[2].toLowerCase(), subject: undefined, date: undefined, bodyAt: w.index! + w[0].length });
+    // Deepest header whose sender isn't the person who forwarded it.
+    const orig = heads.filter(h => h.addr && h.addr !== self).sort((a, b) => b.bodyAt - a.bodyAt)[0];
+    if (!orig) continue;
+    let parsedDate: string | undefined;
+    if (orig.date) { const d = new Date(orig.date.replace(/ at /, ' ').replace(/,(?=\s*\d{1,2}:\d{2})/, '')); if (!isNaN(+d)) parsedDate = d.toISOString(); }
+    const subject = orig.subject ?? heads.map(h => h.subject).filter(Boolean).pop() ?? m.subject.replace(/^\s*((fwd?|fw|tr|wg)\s*:\s*)+/i, '');
+    return { ...m, from: orig.from, subject: subject.replace(/^\s*((fwd?|fw)\s*:\s*)+/i, ''), date: parsedDate ?? m.date, text: text.slice(orig.bodyAt).trim() || m.text, forwardedBy: m.from };
+  }
+  return undefined;
 }
 
 export { htmlToText };

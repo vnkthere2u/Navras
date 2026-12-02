@@ -15,6 +15,7 @@ import { readPasswordRule, ruleCandidates } from './pwrule';
 import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } from './invest';
 import { parseIcs, birthdayName } from './ics';
 import { parseVcf } from './vcf';
+import { readXlsx, readCsv, holdingsFromSheets, asOfFromSheets } from './sheet';
 import { randomId, sha256Hex } from '../crypto';
 
 export interface IngestContext {
@@ -110,6 +111,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
 
   // 2. PDF attachments — try the password rule printed in the email first, then the sender's
   //    remembered password, then the usual Indian statement patterns.
+  const pdfNotes: string[] = [];
   const rule = readPasswordRule(`${m.text}\n${m.html ? m.html.replace(/<[^>]+>/g, ' ') : ''}`);
   for (const a of m.attachments) {
     if (!/pdf/i.test(a.mimeType) && !/\.pdf$/i.test(a.filename)) continue;
@@ -124,10 +126,26 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
         continue;
       }
       if (pdf.passwordPattern || pdf.usedPassword) res.learnedPassword = { sender: domain, pattern: pdf.passwordPattern };
+      const before = drafts.length;
       ingestDocumentText(pdf.text, m.from, m.subject, push, m.date, forced);
+      for (const d of drafts.slice(before)) {
+        if (d.missing?.length) d.note = `Opened ${a.filename}${pdf.usedPassword ? ' (password worked)' : ''}, but couldn’t find ${d.missing.map(x => ({ outstanding: 'the amount due', dueDate: 'the due date', amount: 'the amount', validTill: 'the end date' } as Record<string, string>)[x] ?? x).join(' or ')} in it.`;
+      }
+      if (drafts.length === before) pdfNotes.push(`Opened ${a.filename} but found nothing to track in it.`);
     } catch (e: any) {
       res.log.push(`PDF ${a.filename} unreadable: ${e?.message ?? e}`);
+      pdfNotes.push(`Couldn’t read ${a.filename}: ${e?.message ?? e}`);
     }
+  }
+
+  // 2b. Spreadsheet attachments (broker holdings exports)
+  for (const a of m.attachments) {
+    if (!/\.(xlsx|csv)$/i.test(a.filename)) continue;
+    try {
+      const sheets = /\.csv$/i.test(a.filename) ? readCsv(new TextDecoder().decode(a.content)) : readXlsx(a.content);
+      const asOf = asOfFromSheets(sheets);
+      for (const h of holdingsFromSheets(sheets)) push('investments', `${h.name} · ${h.units} units`, 0.9, 'holding', holdingDraft(h, senderName(m.from), asOf));
+    } catch { res.log.push(`Spreadsheet ${a.filename} unreadable`); }
   }
 
   // 3. Body text
@@ -139,7 +157,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
       else res.log.push(`Investment email from ${senderName(m.from)} had no holding details (a CAS PDF is needed)`);
     } else {
       const g = extractGeneric(m.from, m.subject, m.text, m.date, forced);
-      if (g) push(g.section, g.summary, g.confidence, g.entity.type, g.entity.data, { missing: g.missing });
+      if (g) push(g.section, g.summary, g.confidence, g.entity.type, g.entity.data, { missing: g.missing, note: pdfNotes.join(' ') || (g.missing?.length && !m.attachments.some(a => /pdf/i.test(a.mimeType) || /\.pdf$/i.test(a.filename)) && /statement/i.test(m.subject) ? 'No PDF statement was attached to this email, so only the email text was read.' : undefined) });
     }
   }
 
@@ -180,6 +198,19 @@ export async function ingestFile(file: { name: string; type: string; bytes: Uint
   const push: Push = (section, summary, confidence, type, data, extra) =>
     res.items.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra });
 
+  if (/\.(xlsx|csv)$/.test(name) || /spreadsheetml|text\/csv/.test(file.type)) {
+    try {
+      const sheets = name.endsWith('.csv') || /csv/.test(file.type) ? readCsv(new TextDecoder().decode(file.bytes)) : readXlsx(file.bytes);
+      const asOf = asOfFromSheets(sheets);
+      const hs = holdingsFromSheets(sheets);
+      for (const h of hs) push('investments', `${h.name} · ${h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units`, 0.9, 'holding', holdingDraft(h, file.name.replace(/\.(xlsx|csv)$/i, ''), asOf));
+      if (!hs.length) res.log.push(`No holdings table found in ${file.name}`);
+    } catch (e: any) {
+      res.log.push(`Could not read ${file.name}: ${e?.message ?? e}`);
+    }
+    return res;
+  }
+  if (name.endsWith('.xls')) { res.log.push(`${file.name} is the old Excel format. Open it and “Save as” .xlsx or CSV, then import again.`); return res; }
   if (name.endsWith('.vcf') || /vcard/.test(file.type)) {
     for (const c of parseVcf(new TextDecoder().decode(file.bytes))) {
       if (c.birthday) push('people', `${c.name} · birthday`, 0.95, 'person', { name: c.name, birthday: c.birthday, phone: c.phone, relation: '' });

@@ -88,9 +88,22 @@ export function StatTile({ label, value, sub, bg, deep, art, onClick, className,
 }
 
 /** One ledger line: serif name + small-caps detail, dotted leader, serif amount. */
-export function LedgerRow({ name, detail, amount, amountClass, tag, onClick, trailing }: {
-  name: ReactNode; detail?: ReactNode; amount?: ReactNode; amountClass?: string; tag?: ReactNode; onClick?: () => void; trailing?: ReactNode;
+export function LedgerRow({ name, detail, amount, amountClass, tag, onClick, trailing, sans }: {
+  name: ReactNode; detail?: ReactNode; amount?: ReactNode; amountClass?: string; tag?: ReactNode; onClick?: () => void; trailing?: ReactNode; sans?: boolean;
 }) {
+  if (sans) {
+    // Clean card-style row (Today): same type as the tiles, no leaders.
+    return (
+      <div onClick={onClick} className={clsx('flex items-center gap-3 border-b border-[#EAE2D7] py-3', onClick && 'pressable cursor-pointer')}>
+        <div className="min-w-0 flex-1">
+          <div className="display truncate text-[15.5px] font-bold leading-tight">{name}</div>
+          {(detail || tag) && <div className="display mt-0.5 flex flex-wrap items-center gap-x-1.5 text-[12.5px] font-medium text-[#6E675D]">{detail}{tag}</div>}
+        </div>
+        {amount != null && <span className={clsx('display num shrink-0 text-[15.5px] font-bold', amountClass)}>{amount}</span>}
+        {trailing}
+      </div>
+    );
+  }
   return (
     <div onClick={onClick} className={clsx('ledger-row', onClick && 'pressable cursor-pointer')}>
       <div className="min-w-0 shrink">

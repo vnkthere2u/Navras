@@ -32,7 +32,7 @@ export default defineConfig({
           action: '/share-target',
           method: 'POST',
           enctype: 'multipart/form-data',
-          params: { title: 'title', text: 'text', files: [{ name: 'files', accept: ['application/pdf', '.pdf', 'message/rfc822', '.eml', 'text/calendar', '.ics', 'text/vcard', 'text/x-vcard', '.vcf'] }] }
+          params: { title: 'title', text: 'text', files: [{ name: 'files', accept: ['application/pdf', '.pdf', 'message/rfc822', '.eml', 'text/calendar', '.ics', 'text/vcard', 'text/x-vcard', '.vcf', '.xlsx', '.csv', 'text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'] }] }
         }
       } as any
     })

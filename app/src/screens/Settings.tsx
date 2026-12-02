@@ -296,7 +296,7 @@ export function Lab() {
         <div className="text-[13.5px] font-bold">Import your own file</div>
         <p className="mt-1 text-[12px] text-slate-500">.eml emails, statement or CAS PDFs (password-locked is fine), or .ics calendars. Everything is processed on this phone. On Android you can also share files to Navras from any app.</p>
         <Button full variant="secondary" className="mt-3" onClick={() => fileRef.current?.click()}><FileUp size={16} /> Choose files</Button>
-        <input ref={fileRef} multiple type="file" accept=".eml,.pdf,.ics,message/rfc822,application/pdf,text/calendar" className="hidden" onChange={async e => {
+        <input ref={fileRef} multiple type="file" accept=".eml,.pdf,.ics,.vcf,.xlsx,.csv,message/rfc822,application/pdf,text/calendar,text/csv" className="hidden" onChange={async e => {
           const files = [...(e.target.files ?? [])]; if (!files.length) return;
           setBusy(true); const rs = await ingestFiles(files); setResults(x => [...rs.map((r, i) => ({ label: files[i].name, r })), ...x]); setBusy(false);
         }} />

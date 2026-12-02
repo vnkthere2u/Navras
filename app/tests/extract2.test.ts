@@ -146,3 +146,44 @@ describe('vcf', () => {
     expect(c[2].anniversary).toBe('2016-12-11');
   });
 });
+
+describe('distributor transaction statement (NAV / Purchase Outstanding / Market Value)', () => {
+  it('units from the running balance, cost from purchase outstanding', () => {
+    const text = [
+      'Transaction Statement',
+      'Date Transaction Nature Amount Price Units Balance Units Stamp Duty TDS STT Total Amount',
+      'Sample Small Cap Fund Reg (G) INF194KB1AJ8 [12345678/90]',
+      '02/12/2025 Opening Cost and Unit Balance   0.00   0.0000',
+      '15/09/2026 Purchase   99,994.99   51.0070   1,960.4170   1,960.4170   5.00   0.00   0.00   99,999.99',
+      '28/09/2026 Purchase   49,997.49   51.2950   974.7050   2,935.1220   2.50   0.00   0.00   49,999.99',
+      'SOME BANK - ****1234 - CITY',
+      'NAV : 51.5290 as on 01/12/2026   Purchase Outstanding : 1,49,999.98   Market Value : 1,51,243.90'
+    ].join('\n');
+    const h = parseInvestmentStatement(text).holdings[0];
+    expect(h).toMatchObject({ isin: 'INF194KB1AJ8', folio: '12345678/90', units: 2935.122, nav: 51.529, invested: 149999.98, value: 151243.9 });
+    expect(h.transactions.map(t => t.units)).toEqual([1960.417, 974.705]);
+  });
+});
+
+import { readXlsx, readCsv, holdingsFromSheets, asOfFromSheets } from '../src/lib/ingest/sheet';
+import { readFileSync } from 'node:fs';
+describe('spreadsheet holdings', () => {
+  it('broker .xlsx (Zerodha-style, multi-sheet, logo rows)', () => {
+    const sheets = readXlsx(new Uint8Array(readFileSync(new URL('./fixtures/broker_holdings.xlsx', import.meta.url))));
+    const hs = holdingsFromSheets(sheets);
+    expect(hs).toHaveLength(2); // Combined sheet doesn't duplicate
+    expect(hs[0]).toMatchObject({ name: 'INFY', isin: 'INE009A01021', units: 55, nav: 1792.3, invested: 82500, assetClass: 'equity' });
+    expect(hs[1].assetClass).toBe('mutual_fund'); // ISIN INF… (ETF on an MF ISIN)
+    expect(asOfFromSheets(sheets)).toBe('2026-11-30');
+  });
+  it('CSV from another platform (different headers)', () => {
+    const csv = 'Instrument,Qty.,Avg. cost,LTP,Cur. val,P&L\n"RELIANCE",40,2450.00,2864.40,"1,14,576.00",16576\nTotal,,,,1,14,576.00,\n';
+    const hs = holdingsFromSheets(readCsv(csv));
+    expect(hs).toHaveLength(1);
+    expect(hs[0]).toMatchObject({ name: 'RELIANCE', units: 40, nav: 2864.4, invested: 98000, value: 114576 });
+  });
+  it('mutual fund CSV with units and NAV', () => {
+    const csv = 'Scheme Name,ISIN,Folio,Units,Current NAV,Invested Amount,Current Value\nParag Parikh Flexi Cap Fund - Direct Growth,INF879O01027,12345,1842.512,97.4443,120000,179539.29\n';
+    expect(holdingsFromSheets(readCsv(csv))[0]).toMatchObject({ isin: 'INF879O01027', units: 1842.512, invested: 120000, assetClass: 'mutual_fund' });
+  });
+});

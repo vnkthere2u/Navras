@@ -118,8 +118,8 @@ function tableValue(header: string, labelIndex: number, row: string, kind: Kind,
 }
 
 const L = {
-  totalDue: [/total\s+(?:amount\s+)?(?:due|payable|outstanding)/, /net\s+(?:amount\s+)?payable/, /amount\s+(?:due|payable)/, /payable\s+amount/, /bill\s+amount/, /current\s+(?:bill|dues)/, /closing\s+balance/, /premium\s+(?:amount|due|payable)/, /installment\s+amount|emi\s+amount/, /total\s+amount/, /balance\s+due/],
-  minDue: [/min(?:imum)?\.?\s+(?:amount\s+)?(?:due|payable)/, /minimum\s+payment/],
+  totalDue: [/total\s+(?:amount\s+)?(?:due|payable|outstanding)/, /total\s+payment\s+due/, /statement\s+balance/, /new\s+balance/, /outstanding\s+balance/, /current\s+balance/, /total\s+dues?/, /net\s+(?:amount\s+)?payable/, /amount\s+(?:due|payable)/, /payable\s+amount/, /bill\s+amount/, /current\s+(?:bill|dues)/, /closing\s+balance/, /premium\s+(?:amount|due|payable)/, /installment\s+amount|emi\s+amount/, /total\s+amount/, /balance\s+due/],
+  minDue: [/min(?:imum)?\.?\s+(?:amount\s+)?(?:due|payable)/, /minimum\s+payment(?:\s+due)?/, /min\.?\s*pay(?:ment)?/],
   dueDate: [/(?:payment\s+)?due\s+date/, /due\s+(?:on|by)/, /pay(?:able)?\s+(?:by|before|on\s+or\s+before)/, /on\s+or\s+before/, /last\s+date(?:\s+(?:of|for)\s+payment)?/, /payment\s+date/, /premium\s+due/, /due\s+for\s+payment\s+on/],
   statementDate: [/statement\s+date/, /bill(?:ing)?\s+date/, /invoice\s+date/, /statement\s+period/],
   creditLimit: [/(?:total\s+)?credit\s+limit/],

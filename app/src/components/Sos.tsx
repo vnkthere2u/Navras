@@ -24,7 +24,7 @@ export function useSos() {
 const tel = (p: string) => p.replace(/[^\d+]/g, '');
 
 /** Big home-screen button. Hold for 3 seconds to trigger (prevents pocket presses). */
-export function SosButton({ compact }: { compact?: boolean }) {
+export function SosButton({ compact, card }: { compact?: boolean; card?: { name?: string; contacts: { name: string; phone: string }[] } }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -36,14 +36,16 @@ export function SosButton({ compact }: { compact?: boolean }) {
           <div className="flex-1"><div className="text-[18px] font-black tracking-wide">SOS</div><div className="text-[12px] text-white/85">Tap, then hold to alert your emergency contacts</div></div>
         </>)}
       </button>
-      {open && <SosOverlay onClose={() => setOpen(false)} />}
+      {open && <SosOverlay onClose={() => setOpen(false)} card={card} />}
     </>
   );
 }
 
-function SosOverlay({ onClose }: { onClose: () => void }) {
-  const sos = useStore(s => s.data.sos);
-  const name = useStore(s => s.data.identity.fullName);
+function SosOverlay({ onClose, card }: { onClose: () => void; card?: { name?: string; contacts: { name: string; phone: string }[] } }) {
+  const sosStore = useStore(s => s.data.sos);
+  const nameStore = useStore(s => s.data.identity.fullName);
+  const sos = card ? { contacts: card.contacts.map((c, i) => ({ ...c, id: String(i) })) } : sosStore;
+  const name = card ? card.name : nameStore;
   const go = useStore(s => s.go);
   const update = useStore(s => s.update);
   const contacts = sos?.contacts ?? [];
@@ -69,7 +71,7 @@ function SosOverlay({ onClose }: { onClose: () => void }) {
   const trigger = () => {
     setFired(true);
     navigator.vibrate?.([500, 200, 500]);
-    update(d => { d.sos = { ...(d.sos ?? { contacts: [] }), lastUsed: new Date().toISOString() }; });
+    if (!card) update(d => { d.sos = { ...(d.sos ?? { contacts: [] }), lastUsed: new Date().toISOString() }; });
     navigator.geolocation?.getCurrentPosition(
       p => setLoc(`https://maps.google.com/?q=${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}`),
       () => setLoc(''), { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
@@ -99,7 +101,7 @@ function SosOverlay({ onClose }: { onClose: () => void }) {
           <UserPlus size={40} />
           <div className="mt-4 text-[20px] font-bold">Add your SOS contacts first</div>
           <p className="mt-2 text-[14px] text-white/85">Choose family members or friends to alert in an emergency.</p>
-          <button onClick={() => { onClose(); go({ name: 'profile' }); }} className="mt-6 rounded-2xl bg-white px-6 py-3 text-[15px] font-bold text-red-700">Set up contacts</button>
+          {!card && <button onClick={() => { onClose(); go({ name: 'profile' }); }} className="mt-6 rounded-2xl bg-white px-6 py-3 text-[15px] font-bold text-red-700">Set up contacts</button>}
           <a href="tel:112" className="mt-4 text-[14px] font-semibold underline">Or call 112 (emergency)</a>
         </div>
       ) : !fired ? (
