@@ -137,28 +137,51 @@ export function MailboxDetail({ id }: { id: string }) {
   const back = useStore(s => s.back);
   const go = useStore(s => s.go);
   const [confirm, setConfirm] = useState(false);
+  // While waiting for the provider's confirmation mail, check for it every 15 s.
+  const waiting = !!mb && mb.status === 'pending' && !mb.verification && !!relayUrl;
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setInterval(() => { if (!document.hidden) useStore.getState().syncAll(true).catch(() => {}); }, 15000);
+    return () => clearInterval(t);
+  }, [waiting]);
   if (!mb) return <Screen title="Inbox"><Card className="p-5">This inbox was removed.</Card></Screen>;
   const g = providerGuide(mb.provider);
   const ignored = senders.filter(s => s.decision === 'ignore').map(s => s.sender);
   const manual = mb.mode === 'manual';
 
-  const manualBlock = (
+  // Shown for every provider (not folded away): the confirmation the provider sent to Navras.
+  const verifyBlock = mb.connected ? null : (
     <>
       {mb.status === 'pending' && relayUrl && !mb.verification && (
-        <Card className="flex items-center gap-3 p-4">
-          <div className="flex-1 text-[12.5px] leading-relaxed text-slate-600">After you add the address in {g.name}, tap <b>Check now</b>. The confirmation code will appear here.</div>
-          <Button onClick={() => useStore.getState().syncAll()}>Check now</Button>
+        <Card className="p-4">
+          <div className="flex items-center gap-3">
+            <div className="flex-1 text-[12.5px] leading-relaxed text-slate-600">After you add the address in {g.name}, tap <b>Check now</b>. The confirmation appears here.</div>
+            <Button onClick={() => useStore.getState().syncAll()}>Check now</Button>
+          </div>
+          {mb.provider === 'gmail' && <p className="mt-2 text-[12px] leading-relaxed text-slate-500">Got a <b>blank screen</b> after tapping Proceed/Confirm on iPhone? It usually worked anyway: close that blank tab and tap <b>Check now</b>.</p>}
         </Card>
       )}
-
       {mb.verification && (
         <Card className="p-5">
           <div className="flex items-center gap-2 text-[14px] font-bold text-emerald-700"><CheckCircle2 size={18} /> Confirmation received</div>
-          <p className="mt-1 text-[12.5px] text-slate-500">{g.name} sent a confirmation to your Navras address. Paste this code back into {g.name}:</p>
-          {mb.verification.code && <div className="mt-3 flex items-center justify-between rounded-2xl bg-slate-50 p-3"><span className="num font-mono text-[22px] font-bold tracking-widest">{mb.verification.code}</span><CopyButton text={mb.verification.code} /></div>}
-          {mb.verification.link && <Button full variant="secondary" className="mt-2" onClick={() => window.open(mb.verification!.link, '_blank')}><ExternalLink size={16} /> Or open the confirmation link</Button>}
+          {mb.verification.link && (
+            <>
+              <p className="mt-1 text-[12.5px] text-slate-500">{g.name} sent a confirmation to your Navras address. Navras can confirm it for you:</p>
+              <Button full className="mt-3" onClick={async () => {
+                const ok = relayUrl ? await relayConfirm(relayUrl, mb.verification!.link!) : false;
+                useStore.getState().toast(ok ? 'Confirmed. Refresh Gmail’s Forwarding page — the address should now be verified.' : 'Couldn’t confirm automatically — opening Google’s page; tap Confirm there.', ok ? 'ok' : 'warn');
+                if (!ok) window.open(mb.verification!.link, '_blank');
+              }}><CheckCircle2 size={16} /> Confirm it for me</Button>
+            </>
+          )}
+          {mb.verification.code && <><p className="mt-3 text-[12.5px] text-slate-500">Or type this code into {g.name}’s “Verify” box:</p><div className="mt-2 flex items-center justify-between rounded-2xl bg-slate-50 p-3"><span className="num font-mono text-[22px] font-bold tracking-widest">{mb.verification.code}</span><CopyButton text={mb.verification.code} /></div></>}
         </Card>
       )}
+    </>
+  );
+
+  const manualBlock = (
+    <>
 
       <SectionTitle>{manual ? 'How to send mail from this inbox' : `Set up forwarding in ${g.name}`}</SectionTitle>
       <Card className="p-5">
@@ -241,6 +264,7 @@ export function MailboxDetail({ id }: { id: string }) {
       )}
 
       {mb.provider === 'gmail' && relayUrl && <GmailConnect id={mb.id} />}
+      {verifyBlock}
       {mb.provider === 'gmail' ? (
         <details className="rounded-[22px] bg-[#191714]/[.03] px-4 py-3">
           <summary className="cursor-pointer text-[13.5px] font-bold text-[#6E675D]">Set it up by hand instead (needs a computer)</summary>
