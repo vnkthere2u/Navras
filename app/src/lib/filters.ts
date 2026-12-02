@@ -7,7 +7,7 @@ export const INTENT_TERMS = [
   'statement', 'invoice', 'receipt', '"payment due"', '"amount due"', '"due date"', 'renewal', 'subscription',
   '"auto-debit"', 'mandate', 'premium', 'EMI', 'booking', '"e-ticket"', 'itinerary', 'PNR', 'reservation',
   '"boarding pass"', '"tax invoice"', '"contract note"', 'folio', 'NAV', '"order confirmation"',
-  'shipped', 'dispatched', '"out for delivery"', 'delivered', '"your order"', 'tracking', 'arriving',
+  'shipped', 'dispatched', 'shipment', '"out for delivery"', 'delivered', '"on its way"', '"on the way"', '"order placed"', 'order', 'tracking', 'arriving',
   'appointment', '"lab report"', 'prescription', 'bill'
 ];
 
@@ -16,8 +16,12 @@ export const EXCLUDE_TERMS = [
   '"sign-in"', '"password reset"', '"reset your password"', '"do not share"'
 ];
 
+// Exclusions apply to the SUBJECT only: many statements and order mails carry body warnings like
+// "we never ask for your OTP". Real OTP mails that slip through are destroyed on the phone.
+const subjectExclusions = () => `-subject:(${EXCLUDE_TERMS.join(' OR ')})`;
+
 export function gmailQuery(ignoredSenders: string[] = []): string {
-  const ex = EXCLUDE_TERMS.map(t => `-${t}`).join(' ');
+  const ex = subjectExclusions();
   const ign = ignoredSenders.length ? ` -from:(${ignoredSenders.join(' OR ')})` : '';
   return `{${INTENT_TERMS.join(' ')}} ${ex}${ign}`;
 }
@@ -25,11 +29,11 @@ export function gmailQuery(ignoredSenders: string[] = []): string {
 /** Shipment updates often include a delivery OTP, so this rule only excludes account-login mail. */
 export function gmailOrdersQuery(ignoredSenders: string[] = []): string {
   const ign = ignoredSenders.length ? ` -from:(${ignoredSenders.join(' OR ')})` : '';
-  return `{"out for delivery" delivered shipped dispatched "arriving today" "your order" "your package"} -"sign-in" -"sign in" -"password" -"verification code" -"login code" -"new device"${ign}`;
+  return `{"out for delivery" delivered shipped dispatched shipment "on its way" "on the way" "order placed" "arriving today" "your order" "your package"} -subject:("sign-in" OR "sign in" OR password OR "verification code" OR "login code" OR "new device")${ign}`;
 }
 
 export function gmailPdfQuery(ignoredSenders: string[] = []): string {
-  const ex = EXCLUDE_TERMS.map(t => `-${t}`).join(' ');
+  const ex = subjectExclusions();
   const ign = ignoredSenders.length ? ` -from:(${ignoredSenders.join(' OR ')})` : '';
   return `has:attachment filename:pdf ${ex}${ign}`;
 }
@@ -63,7 +67,7 @@ export const RULE_EXCEPTIONS = EXCLUDE_TERMS.map(t => t.replace(/"/g, ''));
 
 /** Yahoo Mail search (free tier cannot auto-forward): user runs this search, selects, forwards. */
 export function yahooSearch(): string {
-  return 'statement OR invoice OR receipt OR "payment due" OR renewal OR subscription OR premium OR booking OR "e-ticket" OR PNR OR folio OR bill OR shipped OR delivered OR "your order"';
+  return 'statement OR invoice OR receipt OR "payment due" OR renewal OR subscription OR premium OR booking OR "e-ticket" OR PNR OR folio OR bill OR shipped OR shipment OR dispatched OR delivered OR "out for delivery" OR "on the way" OR "order placed"';
 }
 
 export interface ProviderGuide {

@@ -154,7 +154,7 @@ export interface PendingItem {
   confidence: number;
   entity: { type: EntityType; data: any };
   missing?: string[];         // fields we could not find; user fills them in Review
-  locked?: { blobId: string; filename: string; sender: string }; // password-protected PDF waiting for the user
+  locked?: { blobId: string; filename: string; sender: string; rule?: string; ruleJson?: string; tried?: number }; // password-protected PDF waiting for the user
 }
 
 export type EntityType = 'card' | 'bill' | 'subscription' | 'holding' | 'trip' | 'person' | 'note' | 'order' | 'locked';

@@ -53,7 +53,7 @@ const ACCOUNT_AUTH = /sign[\s-]?in|log[\s-]?in|password|verify your (?:account|e
 
 /** Order/shipment mail whose only "OTP" is the one you hand to the delivery agent. */
 export function isDeliveryMail(m: FirewallInput): boolean {
-  const all = `${m.subject ?? ''}\n${(m.text ?? '').slice(0, 2500)}`;
+  const all = `${m.subject ?? ''}\n${stripWarnings(m.text ?? '').slice(0, 2500)}`;
   return SHIPMENT.test(all) && !ACCOUNT_AUTH.test(all);
 }
 
@@ -65,12 +65,18 @@ export function redactCodes(s: string | undefined): string | undefined {
     .replace(/\b(\d{4,8})(\s*(?:is|as) (?:your|the) [^\n]{0,25}(?:otp|code|pin))/gi, '••••$2');
 }
 
+/** Remove safety-warning sentences ("we will never ask for your OTP", "do not share your password"). */
+export function stripWarnings(s: string): string {
+  return s.replace(/[^.\n!]*\b(?:never|not|don'?t|won'?t|will not|do not|beware|fraud|scam|stay alert|caution|disclaimer)\b[^.\n!]*\b(?:otp|one[\s-]?time|password|pin|cvv|verification code)\b[^.\n!]*[.!\n]?/gi, ' ')
+    .replace(/[^.\n!]*\b(?:otp|password|pin|cvv)\b[^.\n!]*\b(?:never|not|don'?t|won'?t|fraud|scam)\b[^.\n!]*[.!\n]?/gi, ' ');
+}
+
 export function otpFirewall(m: FirewallInput): FirewallVerdict {
   if (isForwardingVerification(m)) return { blocked: false };
   const subject = m.subject ?? '';
   // Only inspect the first ~1500 chars of body: auth mails put the code up top, while long
   // statements may mention "OTP" in boilerplate footers ("never share your OTP").
-  const head = (m.text ?? '').slice(0, 1500);
+  const head = stripWarnings(m.text ?? '').slice(0, 1500);
   // Delivery OTPs ("share OTP 4821 with the delivery agent"): keep the order update, drop the code.
   if (isDeliveryMail(m) && (AUTH_PHRASES.some(re => re.test(subject) || re.test(head)) || CODE_NEAR_KEYWORD.test(subject + '\n' + head))) {
     return { blocked: false, redact: true, reason: 'delivery code redacted' };

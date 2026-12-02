@@ -11,6 +11,7 @@ import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
 import { ldToOrder, STATUS_LABEL } from './orders';
 import { extractGeneric, senderDomain, senderName, classify } from './extract';
 import { extractPdfText } from './pdf';
+import { readPasswordRule, ruleCandidates } from './pwrule';
 import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } from './invest';
 import { parseIcs, birthdayName } from './ics';
 import { parseVcf } from './vcf';
@@ -107,16 +108,19 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     if (inv) push(forced ?? 'bills', inv.payee, 0.9, 'bill', { ...inv, category: 'other' }, { missing: inv.dueDate ? [] : ['dueDate'] });
   }
 
-  // 2. PDF attachments
+  // 2. PDF attachments — try the password rule printed in the email first, then the sender's
+  //    remembered password, then the usual Indian statement patterns.
+  const rule = readPasswordRule(`${m.text}\n${m.html ? m.html.replace(/<[^>]+>/g, ' ') : ''}`);
   for (const a of m.attachments) {
     if (!/pdf/i.test(a.mimeType) && !/\.pdf$/i.test(a.filename)) continue;
     try {
-      const pdf = await extractPdfText(a.content, ctx.identity, profile?.pdfPasswordPattern ? [profile.pdfPasswordPattern] : undefined, profile?.pdfPassword ? [profile.pdfPassword] : undefined);
+      const extra = [...ruleCandidates(rule, ctx.identity), ...(profile?.pdfPassword ? [profile.pdfPassword] : [])];
+      const pdf = await extractPdfText(a.content, ctx.identity, profile?.pdfPasswordPattern ? [profile.pdfPasswordPattern] : undefined, extra);
       if (pdf.locked) {
         (res.lockedPdf ??= []).push({ sender: domain, filename: a.filename });
         const blobId = ctx.saveBlob ? await ctx.saveBlob(a.content) : '';
         const section = forced ?? classify(m.subject, m.text).section;
-        push(section, `Locked PDF from ${senderName(m.from)}: ${a.filename}`, 0.5, 'locked', { filename: a.filename }, { locked: { blobId, filename: a.filename, sender: domain } });
+        push(section, `Locked PDF from ${senderName(m.from)}: ${a.filename}`, 0.5, 'locked', { filename: a.filename }, { locked: { blobId, filename: a.filename, sender: domain, rule: rule?.describe, ruleJson: rule ? JSON.stringify(rule) : undefined, tried: extra.length } });
         continue;
       }
       if (pdf.passwordPattern || pdf.usedPassword) res.learnedPassword = { sender: domain, pattern: pdf.passwordPattern };

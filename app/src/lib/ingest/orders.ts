@@ -28,8 +28,8 @@ export function detectStatus(subject: string, text: string): OrderStatus | undef
   if (/\bdelivered\b/.test(s) && !future.test(s)) return 'delivered';
   if (/\bdelivered\b/.test(all) && !future.test(all) && /order|package|parcel|item|shipment|food/.test(all)) return 'delivered';
   if (test(/delay(?:ed)?|running late|rescheduled/) && /deliver|ship|order/.test(all)) return 'delayed';
-  if (test(/shipped|dispatched|in transit|on (?:its|the) way|handed (?:over )?to (?:the )?courier|picked up by/)) return 'shipped';
-  if (test(/order (?:placed|confirmed|received|successful)|thank(?:s| you) for (?:your )?(?:order|shopping)|we(?:'ve| have) received your order|order confirmation|your order (?:#|no|id)/)) return 'ordered';
+  if (test(/shipped|dispatched|in transit|on (?:its|the) way|shipment (?:is |has )?(?:on|in|been|picked|created|booked)|handed (?:over )?to (?:the )?courier|picked up by|shipment update/)) return 'shipped';
+  if (test(/order (?:placed|confirmed|received|successful|is confirmed|has been placed)|thank(?:s| you) for (?:your )?(?:order|shopping|purchase)|we(?:'ve| have) received your order|order confirmation|your order (?:#|no|id|with)|purchase confirmation/)) return 'ordered';
   return undefined;
 }
 
@@ -62,7 +62,7 @@ export function expectedDate(text: string, received: string): string | undefined
 export function orderId(text: string): string | undefined {
   return text.match(/\b(\d{3}-\d{7}-\d{7})\b/)?.[1]                              // Amazon
     ?? text.match(/\b(OD\d{12,22})\b/)?.[1]                                       // Flipkart
-    ?? text.match(/order\s*(?:#|no\.?|number|id)\s*[:\-]?\s*#?\s*([A-Z0-9][A-Z0-9-]{5,24})/i)?.[1];
+    ?? text.match(/order\s*(?:#|no\.?|number|id)\s*[:\-]?\s*#?\s*([A-Z0-9][A-Z0-9-]{3,24})\b/i)?.[1];
 }
 
 export function tracking(text: string): { courier?: string; trackingNo?: string; trackUrl?: string } {
@@ -76,6 +76,7 @@ export function itemsFrom(subject: string, text: string): string | undefined {
   const q = subject.match(/[“"'‘]([^”"'’]{3,80})[”"'’]/)?.[1];
   if (q) return q;
   const m = subject.match(/(?:shipped|delivered|dispatched|arriving|out for delivery)\s*[:\-]\s*(.{3,80})$/i)?.[1]
+    ?? subject.match(/your\s+(.{3,60}?)\s+(?:order|package|parcel|shipment)\s+(?:has|is|was|will)\b/i)?.[1]
     ?? subject.match(/your (?:order|package) (?:of|for)\s+(.{3,70}?)(?:\s+(?:has|is|was|will)\b|$)/i)?.[1];
   if (m) return m.replace(/\.{3}$/, '').trim();
   const line = text.split('\n').find(l => /^\s*(?:item|product|qty|1\s*x|1 ×)/i.test(l));
@@ -93,7 +94,15 @@ export function parseOrder(merchant: string, from: string | undefined, subject: 
   if (!status) return undefined;
   const who = `${merchant} ${from ?? ''}`;
   const kind = FOOD.test(who) ? 'food' : GROCERY.test(who) ? 'grocery' : COURIERS.some(c => new RegExp(c.replace(/ /g, '\\s?'), 'i').test(who)) ? 'parcel' : 'shopping';
-  const money = (() => { const m = all.match(/(?:order total|grand total|total amount|amount paid|total paid|bill total|to pay|total)\s*[:\-]?\s*([^\n]{1,30})/i); return m ? parseMoney(m[1]) : undefined; })();
+  const money = (() => {
+    for (const label of ['order total', 'grand total', 'total amount', 'amount paid', 'total paid', 'bill total', 'to pay', 'subtotal', 'total']) {
+      for (const m of all.matchAll(new RegExp(`${label}\\s*[:\\-]?\\s*([^\\n]{1,30})`, 'gi'))) {
+        const v = parseMoney(m[1]);
+        if (v && v.amount > 0) return v;
+      }
+    }
+    return undefined;
+  })();
   return {
     merchant, orderId: orderId(all), items: itemsFrom(subject, text) ?? (kind === 'food' ? 'Food order' : kind === 'grocery' ? 'Grocery order' : subject.slice(0, 70)),
     status, expected: status === 'delivered' ? received.slice(0, 10) : expectedDate(all, received), ...tracking(all),

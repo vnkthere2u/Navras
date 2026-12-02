@@ -172,7 +172,7 @@ const SIGNALS: Record<Exclude<SectionId, 'today' | 'people' | 'notes'>, RegExp[]
   travel: [/e-?ticket/i, /\bPNR\b/, /boarding\s+pass/i, /itinerary/i, /flight/i, /booking\s+confirm/i, /hotel/i, /web\s+check-?in/i, /IRCTC/i, /reservation/i, /departure/i],
   bills: [/\bbill\b/i, /invoice/i, /premium/i, /\bEMI\b/i, /electricity/i, /broadband|fibre|fiber/i, /postpaid/i, /insurance/i, /\brent\b/i, /property\s+tax/i, /gas\s+connection/i, /water\s+bill/i, /school\s+fee/i, /due\s+date/i],
   health: [/appointment/i, /lab\s+report/i, /prescription/i, /pharmacy/i, /diagnostic/i, /consultation/i, /vaccin/i],
-  orders: [/order\s+(?:placed|confirmed|#|id|no|number|received|delivered)/i, /\bshipped\b|dispatched/i, /out\s+for\s+delivery/i, /\bdelivered\b/i, /tracking\s+(?:id|number|no)|\bAWB\b/i, /arriving/i, /your\s+(?:order|package|parcel|shipment)/i, /swiggy|zomato|blinkit|zepto|instamart|bigbasket/i]
+  orders: [/order\s+(?:placed|confirmed|#|id|no|number|received|delivered)/i, /\bshipped\b|dispatched|\bshipment\b/i, /on (?:its|the) way/i, /out\s+for\s+delivery/i, /\bdelivered\b/i, /tracking\s+(?:id|number|no)|\bAWB\b/i, /arriving/i, /your\s+(?:order|package|parcel|shipment)/i, /swiggy|zomato|blinkit|zepto|instamart|bigbasket/i]
 };
 
 export function classify(subject: string, text: string): { section: SectionId; scores: Record<string, number> } {
@@ -184,7 +184,7 @@ export function classify(subject: string, text: string): { section: SectionId; s
   if (scores.money >= 4) scores.bills -= 2;
   if (scores.subscriptions >= 4 && !/\bbill\b|due\s+date/i.test(subject)) scores.bills -= 1;
   // Shipment wording in the subject beats generic 'invoice'/'booking' words in order emails.
-  if (/shipped|dispatched|out for delivery|delivered|arriving|order (?:placed|confirmed)|your order/i.test(subject)) scores.orders += 4;
+  if (/shipped|dispatched|shipment|out for delivery|delivered|arriving|on (?:its|the) way|order (?:placed|confirmed)|your order|\border\b/i.test(subject)) scores.orders += 4;
   if (scores.orders >= 4) { scores.bills -= 2; scores.travel -= 2; }
   const best = Object.entries(scores).sort((a, b) => b[1] - a[1])[0];
   return { section: (best && best[1] > 0 ? best[0] : 'notes') as SectionId, scores };

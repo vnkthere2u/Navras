@@ -5,6 +5,7 @@ import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault
 import { demoVault } from './demo';
 import { ingestRawEmail, ingestFile, unlockPdf, type IngestResult, type IngestContext } from './ingest/pipeline';
 import { convertEntity } from './convert';
+import { ruleCandidates } from './ingest/pwrule';
 import type { SectionId, EntityType } from './types';
 import { fxFromRates } from './money';
 import { registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
@@ -326,11 +327,14 @@ export const useStore = create<State>((set, get) => ({
     const bytes = await loadBlob(dek, p.locked.blobId);
     if (!bytes) { get().toast('The locked file is no longer on this phone — forward it again', 'err'); return false; }
     const profile = data.senders.find(s => s.sender === p.locked!.sender);
-    const r = await unlockPdf(bytes, password.trim(), data.identity, p.source, profile?.section);
+    const rule = p.locked.ruleJson ? JSON.parse(p.locked.ruleJson) : undefined;
+    const tries = password.trim() ? [password.trim()] : [...ruleCandidates(rule, data.identity), ...(profile?.pdfPassword ? [profile.pdfPassword] : [])];
+    let r = { ok: false, drafts: [] as PendingItem[] };
+    for (const pw of tries.length ? tries : ['']) { r = await unlockPdf(bytes, pw, data.identity, p.source, profile?.section); if (r.ok) break; }
     if (!r.ok) return false;
     await get().update(d => {
       d.pending = d.pending.filter(x => x.id !== pendingId);
-      if (remember) {
+      if (remember && password.trim()) {
         const s = d.senders.find(x => x.sender === p.locked!.sender);
         if (s) s.pdfPassword = password.trim();
         else d.senders.push({ sender: p.locked!.sender, decision: 'track', pdfPassword: password.trim() });
@@ -378,6 +382,8 @@ export const useStore = create<State>((set, get) => ({
       n += sampleMb.length;
       d.mailboxes = d.mailboxes.filter(m => !(m as any).sample);
       if (d.settings.demo) { d.history = []; d.senders = d.senders.filter(s => !(s as any).sample); d.log = []; }
+      // The sample profile (Aarav Kapoor) must not be used to open your real statements.
+      if (d.identity.pan === 'ABCPK1234F' || d.identity.fullName === 'Aarav Kapoor') d.identity = { gender: undefined };
       d.settings.demo = false;
     });
     return n;

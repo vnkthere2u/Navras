@@ -7,7 +7,7 @@ import { senderDomain, senderName } from '../lib/ingest/extract';
 import { convertEntity } from '../lib/convert';
 import { fmtMoney } from '../lib/money';
 import { Screen, Card, IconTile, Pill, Empty, SourceChip } from '../components/ui';
-import { relDay } from '../lib/format';
+import { relDay, longDate } from '../lib/format';
 import type { PendingItem, SectionId } from '../lib/types';
 
 const CHOICES: SectionId[] = ['money', 'bills', 'subscriptions', 'travel', 'health', 'notes'];
@@ -142,6 +142,7 @@ function ReviewCard({ p }: { p: PendingItem }) {
 
 function LockedCard({ p }: { p: PendingItem }) {
   const unlock = useStore(s => s.unlockPending);
+  const identity = useStore(s => s.data.identity);
   const decide = useStore(s => s.decide);
   const go = useStore(s => s.go);
   const [pw, setPw] = useState('');
@@ -158,9 +159,23 @@ function LockedCard({ p }: { p: PendingItem }) {
           <SourceChip source={p.source} />
         </div>
       </div>
-      <p className="mt-3 text-[12px] leading-relaxed text-slate-500">
-        None of the usual patterns opened this file. The password is usually in the email itself, e.g. “PAN in capitals”, “first 4 letters of your name + DDMM of birth” or “date of birth DDMMYYYY”. Type it once and Navras will use it for every future statement from this sender.
-      </p>
+      {p.locked!.rule ? (
+        <div className="mt-3 rounded-2xl bg-[#F6F1EC] p-3 text-[12.5px] leading-relaxed">
+          <div className="kicker !text-[#B4441C]">The email says the password is</div>
+          <div className="serif mt-1 text-[17px] leading-snug">{p.locked!.rule}</div>
+          <div className="mt-2 text-[12px] text-[#6E675D]">
+            Tried with your profile: name <b>{identity.fullName || 'not set'}</b>, date of birth <b>{identity.dob ? longDate(identity.dob) : 'not set'}</b>{identity.pan ? <>, PAN <b>{identity.pan}</b></> : null}. It didn’t open, so the name or date of birth on the card is probably different. Fix it in Profile, then tap <b>Try again</b>.
+          </div>
+          <div className="mt-2 flex gap-2">
+            <button onClick={() => go({ name: 'profile' })} className="pressable h-9 flex-1 rounded-xl bg-white text-[12.5px] font-semibold">Fix profile</button>
+            <button disabled={busy} onClick={async () => { setBusy(true); const ok = await unlock(p.id, '', false); setBusy(false); if (!ok) setErr(true); }} className="pressable h-9 flex-1 rounded-xl bg-[#191714] text-[12.5px] font-semibold text-white">Try again</button>
+          </div>
+        </div>
+      ) : (
+        <p className="mt-3 text-[12px] leading-relaxed text-[#6E675D]">
+          None of the usual patterns opened this file. The password rule is usually written in the email itself, e.g. “PAN in capitals” or “first 4 letters of your name + DDMM of birth”. Check your name and date of birth in Profile, or type the password once below and Navras will use it for every future statement from this sender.
+        </p>
+      )}
       <div className={clsx('mt-3 flex items-center gap-2 rounded-2xl bg-slate-50 p-1.5 pl-3', err && 'shake ring-1 ring-red-300')}>
         <KeyRound size={16} className="shrink-0 text-slate-400" />
         <input className="min-w-0 flex-1 bg-transparent py-2 text-[14px] outline-none" placeholder="Statement password" value={pw} onChange={e => { setPw(e.target.value); setErr(false); }} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
@@ -174,7 +189,7 @@ function LockedCard({ p }: { p: PendingItem }) {
         Remember for {p.locked!.sender} (saved encrypted on this phone)
       </label>
       <div className="mt-3 flex gap-2">
-        <button onClick={() => go({ name: 'settings' })} className="pressable h-9 flex-1 rounded-xl bg-slate-100 text-[12.5px] font-semibold text-slate-600">Update my PAN / DOB details</button>
+        <button onClick={() => go({ name: 'settings' })} className="pressable h-9 flex-1 rounded-xl bg-slate-100 text-[12.5px] font-semibold text-slate-600">Statement password details</button>
         <button onClick={() => decide(p.id, 'once')} className="pressable h-9 rounded-xl bg-slate-100 px-3 text-[12.5px] font-semibold text-slate-500">Skip</button>
       </div>
     </Card>

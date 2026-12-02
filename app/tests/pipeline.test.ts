@@ -121,7 +121,7 @@ describe('filters', () => {
   it('builds sender-agnostic Gmail query with OTP exclusions', () => {
     const q = gmailQuery(['spam.com']);
     expect(q).toContain('statement');
-    expect(q).toContain('-OTP');
+    expect(q).toContain('-subject:(OTP');
     expect(q).toContain('-from:(spam.com)');
   });
   it('produces importable XML with forwardTo', () => {
