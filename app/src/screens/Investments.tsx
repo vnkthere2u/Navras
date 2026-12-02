@@ -7,18 +7,19 @@ import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { inr, pct, shortDate } from '../lib/format';
 import { holdingValue, portfolioXirr } from '../lib/market';
-import { Screen, Card, Donut, SectionTitle, Empty, Button, Segmented, SourceChip, Sparkline } from '../components/ui';
+import { Screen, Card, Donut, SectionTitle, Empty, Button, Segmented, Sparkline, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
+import { fmtMoney } from '../lib/money';
 import { DetailSheet } from '../components/Detail';
 import type { Holding } from '../lib/types';
 
 const CLASS_META: Record<Holding['assetClass'], { label: string; color: string }> = {
-  mutual_fund: { label: 'Mutual funds', color: '#10B981' },
-  equity: { label: 'Stocks', color: '#6366F1' },
-  etf: { label: 'ETFs', color: '#06B6D4' },
-  gold: { label: 'Gold', color: '#F59E0B' },
-  bond: { label: 'Bonds', color: '#8B5CF6' },
-  nps: { label: 'NPS', color: '#EC4899' },
-  deposit: { label: 'Deposits', color: '#64748B' }
+  mutual_fund: { label: 'Mutual funds', color: '#BEC5F4' },
+  equity: { label: 'Stocks', color: '#EAD67F' },
+  etf: { label: 'ETFs', color: '#CBE4DD' },
+  gold: { label: 'Gold', color: '#F3D9A4' },
+  bond: { label: 'Bonds', color: '#DCD6F7' },
+  nps: { label: 'NPS', color: '#F2DED5' },
+  deposit: { label: 'Deposits', color: '#D9E0C8' }
 };
 
 export function Investments() {
@@ -62,7 +63,7 @@ export function Investments() {
 
   const groups = useMemo(() => {
     const m = new Map<string, { label: string; color: string; value: number; items: Holding[] }>();
-    const palette = ['#10B981', '#6366F1', '#F59E0B', '#06B6D4', '#EC4899', '#8B5CF6', '#64748B'];
+    const palette = ['#BEC5F4', '#EAD67F', '#CBE4DD', '#F2DED5', '#DCD6F7', '#F3D9A4', '#D9E0C8'];
     for (const x of h) {
       const key = view === 'class' ? x.assetClass : x.platform ?? 'Other';
       const label = view === 'class' ? CLASS_META[x.assetClass].label : key;
@@ -78,8 +79,8 @@ export function Investments() {
   const lastPriced = h.map(x => x.pricedAt).filter(Boolean).sort().pop();
 
   return (
-    <Screen title="Investments" subtitle="Mutual funds, stocks and gold in one place" accent={meta} back={false}
-      actions={<button onClick={async () => { setBusy(true); await refresh(); setBusy(false); }} className="pressable grid h-9 w-9 place-items-center rounded-full bg-white shadow-sm ring-1 ring-slate-900/5" aria-label="Refresh prices"><RefreshCw size={16} className={clsx(busy && 'spin')} /></button>}>
+    <Screen lead="Your money," title="growing" accent={meta} back={false}
+      actions={<button onClick={async () => { setBusy(true); await refresh(); setBusy(false); }} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Refresh prices"><RefreshCw size={16} className={clsx(busy && 'spin')} /></button>}>
       <input ref={fileRef} type="file" multiple accept="application/pdf,.pdf,.eml" className="hidden" onChange={e => importFiles([...(e.target.files ?? [])])} />
       {(lockedCount > 0 || reviewCount > 0) && (
         <Card onClick={() => useStore.getState().go({ name: 'inbox' })} className="flex items-center gap-3 p-4">
@@ -93,70 +94,47 @@ export function Investments() {
           action={<Button onClick={() => fileRef.current?.click()} disabled={busy}><FileUp size={16} /> {busy ? 'Reading…' : 'Import statement PDF'}</Button>} />
       ) : (
         <>
-          <div className="rise overflow-hidden rounded-[26px] p-5 text-white shadow-[0_24px_48px_-24px_rgba(5,150,105,.7)]" style={{ background: 'radial-gradient(120% 140% at 0% 0%,#34D399 0%,transparent 55%),radial-gradient(120% 140% at 100% 100%,#0EA5E9 0%,transparent 55%),#059669' }}>
-            <div className="text-[12.5px] font-medium text-white/80">Current value</div>
-            <div className="num text-[36px] leading-tight font-bold">{inr(totals.value)}</div>
-            <div className="mt-1 flex items-center gap-2 text-[13px] font-semibold">
-              <span className="rounded-full bg-white/20 px-2 py-0.5">{totals.gain >= 0 ? '+' : ''}{inr(totals.gain)}</span>
-              <span className="text-white/85">{pct(totals.invested ? totals.gain / totals.invested : 0)} overall{totals.partial ? ' (where cost is known)' : ''}</span>
-            </div>
-            {history.length > 1 && (
-              <div className="mt-4 -mb-1"><Sparkline points={history.map(x => x.value)} color="#fff" width={300} height={56} /></div>
-            )}
-            <div className="mt-4 grid grid-cols-3 gap-2 text-[11px]">
-              <div className="rounded-2xl p-2.5" style={{ background: 'rgba(255,255,255,.14)' }}><div className="text-white/70">Invested</div><div className="num text-[14px] font-bold">{inr(totals.invested, { compact: true })}</div></div>
-              <div className="rounded-2xl p-2.5" style={{ background: 'rgba(255,255,255,.14)' }}><div className="text-white/70">XIRR</div><div className="num text-[14px] font-bold">{totals.xirr != null ? pct(totals.xirr) : '—'}</div></div>
-              <div className="rounded-2xl p-2.5" style={{ background: 'rgba(255,255,255,.14)' }}><div className="text-white/70">Prices as of</div><div className="text-[14px] font-bold">{shortDate(lastPriced)}</div></div>
-            </div>
+          <div className="grid grid-cols-[1.3fr_1fr] gap-2">
+            <StatTile big label="Current value" value={fmtMoney(totals.value, 'INR', { compact: true })} sub={<span className={totals.gain >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]'}>{totals.gain >= 0 ? '+' : ''}{fmtMoney(totals.gain, 'INR', { compact: true })} · {pct(totals.invested ? totals.gain / totals.invested : 0)}</span>} bg={meta.pastel} art="plant" />
+            <StatTile big label="XIRR" value={totals.xirr != null ? pct(totals.xirr) : '—'} sub={`invested ${fmtMoney(totals.invested, 'INR', { compact: true })} · prices ${shortDate(lastPriced)}`} bg="#CBE4DD" />
           </div>
-
-          <Card className="p-5">
+          {history.length > 1 && (
+            <div className="rise rounded-[24px] bg-white p-4"><div className="kicker mb-2">Value over time</div><Sparkline points={history.map(x => x.value)} color="#191714" width={330} height={60} /></div>
+          )}
+          <div className="rise rounded-[26px] bg-white p-4">
             <Segmented value={view} onChange={setView} options={[{ value: 'class', label: 'By type' }, { value: 'platform', label: 'By AMC / broker' }]} />
-            <div className="mt-5 flex items-center gap-5">
-              <Donut parts={groups.map(g => ({ value: g.value, color: g.color }))} size={124} stroke={15}
-                center={<div><div className="text-[10px] font-semibold text-slate-400 uppercase">Holdings</div><div className="text-[22px] font-bold">{h.length}</div></div>} />
+            <div className="mt-4 flex items-center gap-5">
+              <Donut parts={groups.map(g => ({ value: g.value, color: g.color }))} size={118} stroke={18}
+                center={<div><div className="kicker">Holdings</div><div className="serif text-[26px] leading-none">{h.length}</div></div>} />
               <div className="flex-1 space-y-2">
                 {groups.map(g => (
                   <div key={g.label} className="flex items-center gap-2 text-[12.5px]">
-                    <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: g.color }} />
-                    <span className="flex-1 truncate text-slate-600">{g.label}</span>
-                    <span className="num font-semibold">{Math.round((g.value / (totals.value || 1)) * 100)}%</span>
+                    <span className="h-3 w-3 shrink-0 rounded-full ring-1 ring-[#191714]/15" style={{ background: g.color }} />
+                    <span className="flex-1 truncate">{g.label}</span>
+                    <span className="serif num text-[16px]">{Math.round((g.value / (totals.value || 1)) * 100)}%</span>
                   </div>
                 ))}
               </div>
             </div>
-          </Card>
-
+          </div>
           {groups.map(g => (
-            <div key={g.label}>
-              <SectionTitle action={<span className="num text-[12.5px] font-semibold text-slate-500">{inr(g.value, { compact: true })}</span>}>{g.label}</SectionTitle>
-              <div className="card mt-1.5 overflow-hidden">
-                {g.items.map((x, i) => {
+            <div key={g.label} className="space-y-1">
+              <SectionTitle action={<span>{fmtMoney(g.value, 'INR', { compact: true })}</span>}>{g.label}</SectionTitle>
+              <Ledger>
+                {g.items.map(x => {
                   const v = holdingValue(x);
                   const gain = v - x.invested;
                   return (
-                    <div key={x.id} onClick={() => setOpen(x)} className={clsx('pressable flex cursor-pointer items-center gap-3 px-4 py-3 active:bg-slate-50', i && 'border-t border-slate-100')}>
-                      <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-[12px] font-bold text-white" style={{ background: CLASS_META[x.assetClass].color }}>
-                        {(x.symbol ?? x.name).slice(0, 2).toUpperCase()}
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[14px] font-semibold">{x.name}</div>
-                        <div className="flex gap-2 truncate text-[11.5px] text-slate-500">
-                          <span className="num">{x.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units</span>
-                          <SourceChip source={x.source} />
-                        </div>
-                      </div>
-                      <div className="text-right">
-                        <div className="num text-[14px] font-bold">{inr(v)}</div>
-                        {x.costUnknown ? <div className="text-[11px] text-slate-400">cost n/a</div> : <div className={clsx('num text-[11.5px] font-semibold', gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>{pct(x.invested ? gain / x.invested : 0)}</div>}
-                      </div>
-                    </div>
+                    <LedgerRow key={x.id} onClick={() => setOpen(x)} name={x.name}
+                      detail={<>{x.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {x.costUnknown ? 'cost n/a' : <span className={gain >= 0 ? '!text-[#2F6B2A]' : '!text-[#B4441C]'}>{pct(x.invested ? gain / x.invested : 0)}</span>}{x.platform ? ` · ${x.platform}` : ''}</>}
+                      tag={x.source.sample ? <SampleTag /> : undefined}
+                      amount={fmtMoney(v)} />
                   );
                 })}
-              </div>
+              </Ledger>
             </div>
           ))}
-          <div className="flex gap-2 rounded-2xl bg-slate-100/70 p-3.5 text-[11.5px] leading-relaxed text-slate-500">
+          <div className="flex gap-2 rounded-2xl bg-[#191714]/[.04] p-3.5 text-[11.5px] leading-relaxed text-[#6E675D]">
             <Info size={15} className="mt-0.5 shrink-0" />
             <span>Information only, not investment advice. Fund prices (NAV) come from AMFI’s public file and stock prices from end-of-day exchange data. Your phone downloads the full price list and finds your holdings itself, so no server learns what you own.</span>
           </div>

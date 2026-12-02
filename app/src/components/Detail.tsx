@@ -9,9 +9,9 @@ import { longDate } from '../lib/format';
 
 export function KV({ rows }: { rows: [string, ReactNode][] }) {
   return (
-    <div className="overflow-hidden rounded-2xl bg-slate-50">
+    <div className="overflow-hidden rounded-2xl bg-[#F6F1EC]">
       {rows.filter(([, v]) => v != null && v !== '' && v !== '—').map(([k, v], i) => (
-        <div key={k} className={`flex items-center justify-between gap-4 px-4 py-3 ${i ? 'border-t border-white' : ''}`}>
+        <div key={k} className={`flex items-center justify-between gap-4 px-4 py-3 ${i ? 'border-t border-[#EAE2D7]' : ''}`}>
           <span className="text-[13px] text-slate-500">{k}</span>
           <span className="num text-right text-[14px] font-semibold">{v}</span>
         </div>
@@ -23,7 +23,7 @@ export function KV({ rows }: { rows: [string, ReactNode][] }) {
 export function SourceBlock({ source }: { source: SourceRef }) {
   const mb = useStore(s => s.data.mailboxes.find(m => m.id === source.mailboxId));
   return (
-    <div className="mt-4 rounded-2xl border border-slate-100 p-4">
+    <div className="mt-4 rounded-2xl border border-[#EAE2D7] p-4">
       <div className="mb-2 flex items-center gap-2 text-[11px] font-bold tracking-wider text-slate-400 uppercase">Where this came from {source.sample && <span className="rounded border border-dashed border-amber-400 bg-amber-50 px-1 text-amber-700">Sample</span>}</div>
       <div className="flex items-start gap-3">
         <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-white" style={{ background: mb ? providerColor(mb.provider) : '#94A3B8' }}><Mail size={16} /></div>

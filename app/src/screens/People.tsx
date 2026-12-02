@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Cake, Heart, Users, Copy, Check, Shuffle, Download, Contact, CalendarDays, Smartphone } from 'lucide-react';
+import { Users, Copy, Check, Shuffle, Download, Contact, CalendarDays, Smartphone } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { todayIso, nextAnnual, daysUntil, relDay, shortDate, ageOn, longDate } from '../lib/format';
@@ -8,7 +8,8 @@ import { parseVcf } from '../lib/ingest/vcf';
 import { parseIcs, birthdayName } from '../lib/ingest/ics';
 import { randomId } from '../lib/crypto';
 import { wish, whatsappLink, type Occasion } from '../lib/wishes';
-import { Screen, Card, SectionTitle, Empty, Button, Sheet, SourceChip, Segmented } from '../components/ui';
+import { Screen, Card, SectionTitle, Empty, Button, Sheet, SourceChip, Segmented, Ledger, LedgerRow, SampleTag } from '../components/ui';
+import { Art } from '../components/Art';
 import type { Person } from '../lib/types';
 
 function WhatsAppIcon({ size = 18 }: { size?: number }) {
@@ -131,9 +132,9 @@ export function People() {
   const soon = list.filter(x => (daysUntil(x.next) ?? 99) <= 30);
 
   return (
-    <Screen title="People" subtitle="Birthdays, anniversaries and ready-to-send wishes" accent={meta}>
+    <Screen lead="Birthdays &" title="occasions" accent={meta}>
       <Card onClick={() => setImporting(true)} className="flex items-center gap-3 p-4">
-        <div className="grid h-10 w-10 place-items-center rounded-2xl" style={{ background: meta.soft, color: meta.color }}><Download size={18} /></div>
+        <Art name="gift" size={40} />
         <div className="flex-1"><div className="text-[14px] font-semibold">Import from contacts or calendar</div><div className="text-[12px] text-slate-500">Google, Samsung or iPhone contacts · Google Calendar</div></div>
       </Card>
 
@@ -147,33 +148,29 @@ export function People() {
                 const d = daysUntil(next)!;
                 const age = ageOn(p.birthday ?? p.anniversary, next);
                 return (
-                  <div key={p.id} className={clsx('rise relative w-[160px] shrink-0 overflow-hidden rounded-[24px] p-4 text-white', `rise-${Math.min(6, i + 1)}`)} style={{ background: p.birthday ? 'linear-gradient(150deg,#F472B6,#DB2777 60%,#9D174D)' : 'linear-gradient(150deg,#FB7185,#E11D48)' }}>
-                    <div className="absolute -top-6 -right-6 h-24 w-24 rounded-full bg-white/15" />
+                  <div key={p.id} className={clsx('rise relative h-[176px] w-[164px] shrink-0 overflow-hidden rounded-[28px] p-4', `rise-${Math.min(6, i + 1)}`)} style={{ background: p.birthday ? '#F8D7E3' : '#F2DED5' }}>
+                    <Art name="gift" size={46} className="absolute right-3 top-3 opacity-80" />
                     <div className="relative" onClick={() => setOpen(p)}>
-                      <div className="grid h-11 w-11 place-items-center rounded-full bg-white/25 text-[17px] font-bold">{p.name[0]}</div>
-                      <div className="mt-3 truncate text-[15px] font-bold">{p.name}</div>
-                      <div className="text-[11.5px] text-white/85">{p.birthday ? (age ? `Turns ${age}` : 'Birthday') : age ? `${age} years` : 'Anniversary'} · {d === 0 ? 'today 🎉' : /^(Tomorrow|in )/.test(relDay(next)) ? relDay(next).toLowerCase() : relDay(next)}</div>
+                      <div className="serif mt-10 truncate text-[22px] leading-tight">{p.name}</div>
+                      <div className="text-[11.5px] text-[#191714]/70">{p.birthday ? (age ? `Turns ${age}` : 'Birthday') : age ? `${age} years` : 'Anniversary'} · {d === 0 ? 'today 🎉' : /^(Tomorrow|in )/.test(relDay(next)) ? relDay(next).toLowerCase() : relDay(next)}</div>
                     </div>
-                    <button onClick={() => setWishFor(p)} className="pressable relative mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-white py-1.5 text-[12px] font-bold text-pink-600"><WhatsAppIcon size={14} /> Wish</button>
+                    <button onClick={() => setWishFor(p)} className="pressable relative mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#191714] py-2 text-[12px] font-bold text-white"><WhatsAppIcon size={14} /> Wish</button>
                   </div>
                 );
               })}
             </div>
           )}
           <Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: `All (${list.length})` }, { value: 'birthday', label: 'Birthdays' }, { value: 'anniversary', label: 'Anniversaries' }]} />
-          <SectionTitle>Upcoming first</SectionTitle>
-          <div className="card overflow-hidden">
-            {shown.map(({ p, next }, i) => (
-              <div key={p.id} className={clsx('flex items-center gap-3 px-4 py-3', i && 'border-t border-slate-100')}>
-                <div onClick={() => setOpen(p)} className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-full text-[15px] font-bold" style={{ background: meta.soft, color: meta.color }}>{p.name[0]}</div>
-                <div onClick={() => setOpen(p)} className="min-w-0 flex-1 cursor-pointer">
-                  <div className="truncate text-[14.5px] font-semibold">{p.name}</div>
-                  <div className="flex items-center gap-1.5 text-[12px] text-slate-500">{p.birthday ? <Cake size={12} /> : <Heart size={12} />}{shortDate(next)}{p.relation ? ` · ${p.relation}` : ''} · <span className="font-semibold">{relDay(next)}</span></div>
-                </div>
-                <button onClick={() => setWishFor(p)} className="pressable grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#25D366]/10 text-[#128C7E]" aria-label="Wish"><WhatsAppIcon size={17} /></button>
-              </div>
+          <SectionTitle action={<span>Date</span>}>Upcoming first</SectionTitle>
+          <Ledger>
+            {shown.map(({ p, next }) => (
+              <LedgerRow key={p.id} onClick={() => setOpen(p)} name={p.name}
+                detail={<>{p.birthday ? 'birthday' : 'anniversary'}{p.relation && p.relation !== 'Anniversary' ? ` · ${p.relation}` : ''} · {relDay(next)}</>}
+                tag={p.source.sample ? <SampleTag /> : undefined}
+                amount={shortDate(next)}
+                trailing={<button onClick={e => { e.stopPropagation(); setWishFor(p); }} className="pressable ml-1 grid h-8 w-8 shrink-0 place-items-center self-center rounded-full bg-[#25D366]/15 text-[#128C7E]" aria-label="Wish"><WhatsAppIcon size={15} /></button>} />
             ))}
-          </div>
+          </Ledger>
         </>
       )}
       {importing && <ImportSheet onClose={() => setImporting(false)} />}

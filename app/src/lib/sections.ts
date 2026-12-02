@@ -1,27 +1,34 @@
 import { Sun, CreditCard, TrendingUp, ReceiptText, Repeat, Plane, HeartPulse, Users, NotebookPen, Package, type LucideIcon } from 'lucide-react';
 import type { SectionId } from './types';
+import type { ArtName } from '../components/Art';
 
 export interface SectionMeta {
   id: SectionId;
   label: string;
   blurb: string;
   icon: LucideIcon;
-  color: string;   // solid accent
-  soft: string;    // tint background
-  grad: string;    // css gradient for icons
+  art: ArtName;
+  pastel: string;  // tile background
+  deep: string;    // matching darker tone (tile buttons, progress)
+  color: string;   // readable accent for text on paper
+  soft: string;    // alias of pastel (older call sites)
+  grad: string;    // alias kept for older call sites
 }
 
+const S = (id: SectionId, label: string, blurb: string, icon: LucideIcon, art: ArtName, pastel: string, deep: string, color: string): SectionMeta =>
+  ({ id, label, blurb, icon, art, pastel, deep, color, soft: pastel, grad: pastel });
+
 export const SECTIONS: SectionMeta[] = [
-  { id: 'today', label: 'Today', blurb: 'Your daily brief', icon: Sun, color: '#F59E0B', soft: '#FEF3C7', grad: 'linear-gradient(135deg,#FBBF24,#F97316)' },
-  { id: 'money', label: 'Money', blurb: 'Cards & dues', icon: CreditCard, color: '#4F46E5', soft: '#E0E7FF', grad: 'linear-gradient(135deg,#6366F1,#4338CA)' },
-  { id: 'investments', label: 'Investments', blurb: 'Funds, stocks, gold', icon: TrendingUp, color: '#059669', soft: '#D1FAE5', grad: 'linear-gradient(135deg,#34D399,#059669)' },
-  { id: 'bills', label: 'Bills', blurb: 'Utilities, EMIs, insurance', icon: ReceiptText, color: '#EA580C', soft: '#FFEDD5', grad: 'linear-gradient(135deg,#FB923C,#EA580C)' },
-  { id: 'subscriptions', label: 'Subscriptions', blurb: 'Renewals & spend', icon: Repeat, color: '#7C3AED', soft: '#EDE9FE', grad: 'linear-gradient(135deg,#A78BFA,#7C3AED)' },
-  { id: 'orders', label: 'Orders', blurb: 'Deliveries & shipments', icon: Package, color: '#0D9488', soft: '#CCFBF1', grad: 'linear-gradient(135deg,#2DD4BF,#0D9488)' },
-  { id: 'travel', label: 'Travel', blurb: 'Flights, trains, stays', icon: Plane, color: '#0284C7', soft: '#E0F2FE', grad: 'linear-gradient(135deg,#38BDF8,#0284C7)' },
-  { id: 'health', label: 'Health', blurb: 'Medicines & check-ups', icon: HeartPulse, color: '#E11D48', soft: '#FFE4E6', grad: 'linear-gradient(135deg,#FB7185,#E11D48)' },
-  { id: 'people', label: 'People', blurb: 'Birthdays & occasions', icon: Users, color: '#DB2777', soft: '#FCE7F3', grad: 'linear-gradient(135deg,#F472B6,#DB2777)' },
-  { id: 'notes', label: 'Notes', blurb: 'Notes, reminders, documents', icon: NotebookPen, color: '#475569', soft: '#E2E8F0', grad: 'linear-gradient(135deg,#94A3B8,#475569)' }
+  S('today', 'Today', 'Your daily brief', Sun, 'sun', '#F3D9A4', '#E2BE72', '#8A5A12'),
+  S('money', 'Money', 'Cards & dues', CreditCard, 'card', '#BEC5F4', '#9EA8EE', '#3B4290'),
+  S('investments', 'Investments', 'Funds, stocks, gold', TrendingUp, 'plant', '#EAD67F', '#D4BC55', '#6B5A12'),
+  S('bills', 'Bills', 'Utilities, EMIs, insurance', ReceiptText, 'bulb', '#F2DED5', '#E6C3B5', '#8A4A33'),
+  S('subscriptions', 'Subscriptions', 'Renewals & validity', Repeat, 'loop', '#DCD6F7', '#C2B9F0', '#4F3F9A'),
+  S('orders', 'Orders', 'Deliveries & shipments', Package, 'parcel', '#CBE4DD', '#A9D2C7', '#1F6B5C'),
+  S('travel', 'Travel', 'Flights, trains, stays', Plane, 'plane', '#C9D9EE', '#A7C1E4', '#24527F'),
+  S('health', 'Health', 'Medicines & check-ups', HeartPulse, 'pill', '#FFD9C8', '#F5BBA2', '#9A3F1E'),
+  S('people', 'People', 'Birthdays & occasions', Users, 'gift', '#F8D7E3', '#EDB5C9', '#8E2E57'),
+  S('notes', 'Notes', 'Notes, reminders, documents', NotebookPen, 'notebook', '#D9E0C8', '#BCC8A3', '#4A5A2A')
 ];
 
 export const section = (id: SectionId) => SECTIONS.find(s => s.id === id)!;

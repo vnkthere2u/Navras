@@ -1,12 +1,13 @@
 import { useState } from 'react';
 import { ShieldCheck, KeyRound, Smartphone, Sparkles, ArrowRight, Fingerprint } from 'lucide-react';
 import { useStore } from '../lib/store';
+import { NavrasMark } from '../components/Art';
 import { Keypad } from '../components/Keypad';
 import { Button } from '../components/ui';
 import { SECTIONS } from '../lib/sections';
 
 export function Logo({ size = 44 }: { size?: number }) {
-  return <img src="/icon.svg" width={size} height={size} alt="Navras" style={{ borderRadius: size * 0.28, boxShadow: '0 10px 30px -10px rgba(79,70,229,.6)' }} />;
+  return <div className="grid place-items-center bg-white shadow-[0_10px_26px_-14px_rgba(80,50,30,.5)]" style={{ width: size, height: size, borderRadius: size * 0.32 }}><NavrasMark size={size * 0.7} /></div>;
 }
 
 export function Welcome() {
@@ -55,9 +56,9 @@ export function Welcome() {
         </div>
 
         <div className="rise rise-1 mt-10">
-          <h1 className="text-[36px] leading-[1.05] font-bold tracking-[-0.04em]">
-            Every due, trip, fund and reminder.<br />
-            <span className="bg-[linear-gradient(90deg,#4F46E5,#8B5CF6,#06B6D4)] bg-clip-text text-transparent">One calm morning screen.</span>
+          <h1 className="display text-[38px] leading-[1.04]">
+            <span className="font-light">Every due, trip, fund and reminder.</span><br />
+            <span className="font-extrabold">One calm morning screen.</span>
           </h1>
         </div>
 
@@ -65,8 +66,8 @@ export function Welcome() {
           {SECTIONS.map(s => {
             const Icon = s.icon;
             return (
-              <div key={s.id} className="grid aspect-square place-items-center rounded-xl text-white" style={{ background: s.grad }} title={s.label}>
-                <Icon size={16} />
+              <div key={s.id} className="grid aspect-square place-items-center rounded-xl text-[#191714]" style={{ background: s.pastel }} title={s.label}>
+                <Icon size={16} strokeWidth={1.7} />
               </div>
             );
           })}
@@ -79,7 +80,7 @@ export function Welcome() {
             { icon: Smartphone, t: 'All your inboxes, one view', d: 'Link any mix of Gmail, Outlook, Yahoo and iCloud accounts. You can see which inbox each item came from.' }
           ].map(({ icon: Icon, t, d }) => (
             <div key={t} className="flex gap-3">
-              <div className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-indigo-600 shadow-sm ring-1 ring-slate-900/5"><Icon size={18} /></div>
+              <div className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white shadow-sm"><Icon size={18} strokeWidth={1.7} /></div>
               <div>
                 <div className="text-[14.5px] font-semibold">{t}</div>
                 <div className="text-[12.5px] leading-snug text-slate-500">{d}</div>
@@ -91,7 +92,7 @@ export function Welcome() {
         <div className="flex-1" />
         <div className="rise rise-4 mt-8 space-y-2.5">
           <Button full onClick={() => { setDemo(false); setStep('set'); }}>Get started <ArrowRight size={18} /></Button>
-          <Button full variant="secondary" onClick={() => { setDemo(true); setStep('set'); }}><Sparkles size={17} className="text-violet-500" /> Explore with sample data</Button>
+          <Button full variant="secondary" onClick={() => { setDemo(true); setStep('set'); }}><Sparkles size={17} /> Explore with sample data</Button>
           <p className="pt-1 text-center text-[11px] text-slate-400">Shows information only. No investment advice and no payments.</p>
         </div>
       </div>

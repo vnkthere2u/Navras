@@ -18,7 +18,7 @@ export function Mailboxes() {
   const byProvider = PROVIDERS.map(p => ({ p, n: mailboxes.filter(m => m.provider === p.provider).length })).filter(x => x.n);
 
   return (
-    <Screen title="Inboxes" subtitle="Every linked inbox feeds one private view">
+    <Screen lead="Your linked" title="inboxes" subtitle="Every inbox feeds one private view.">
       <Card className="p-5">
         <div className="flex items-center gap-4">
           <div className="flex -space-x-2">
@@ -82,7 +82,7 @@ export function AddMailbox() {
   void go;
 
   return (
-    <Screen title="Add an inbox" subtitle="No password needed. You stay in control.">
+    <Screen lead="Add an" title="inbox" subtitle="No password needed. You stay in control.">
       <Card className="space-y-4 p-5">
         <Field label="Your email address" hint="Used only on this phone, to label where items come from.">
           <input className="field" type="email" inputMode="email" autoCapitalize="none" placeholder="you@gmail.com" value={address} onChange={e => { setAddress(e.target.value); setProvider(null); }} />

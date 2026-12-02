@@ -27,7 +27,7 @@ export function Settings() {
   }).then(() => toast('Saved. These details stay on this phone only.'));
 
   return (
-    <Screen title="Settings" subtitle="Everything stays on this phone">
+    <Screen lead="Settings &" title="security" subtitle="Everything stays on this phone.">
       <SectionTitle>Statement passwords</SectionTitle>
       <Card className="space-y-3.5 p-5">
         <p className="text-[12.5px] leading-relaxed text-slate-500">Banks and fund houses lock statement PDFs with simple passwords built from your PAN, date of birth or name. Navras builds those passwords from these details and opens the PDFs on this phone. These are not login passwords, and they never leave this device.</p>
@@ -210,8 +210,8 @@ export function Privacy() {
     ['Trips', data.trips.length], ['Medicines', data.medicines.length], ['People', data.people.length], ['Notes', data.notes.length]
   ] as const;
   return (
-    <Screen title="Privacy centre" subtitle="Exactly what Navras can and cannot do">
-      <div className="rise overflow-hidden rounded-[26px] p-5 text-white" style={{ background: 'radial-gradient(120% 140% at 0% 0%,#34D399 0%,transparent 55%),#047857' }}>
+    <Screen lead="Privacy," title="in plain words">
+      <div className="rise overflow-hidden rounded-[28px] bg-[#D9E0C8] p-5 [&_.text-white\/85]:text-[#191714]/75">
         <ShieldCheck size={28} />
         <div className="mt-3 text-[22px] font-bold tracking-[-0.02em]">Your data is locked on this phone</div>
         <div className="mt-1 text-[13px] text-white/85">AES-256 encrypted with a key from your passcode. {blocked} authentication email{blocked === 1 ? '' : 's'} blocked so far.</div>
@@ -277,7 +277,7 @@ export function Lab() {
   };
 
   return (
-    <Screen title="Test lab" subtitle="See how the pipeline handles real-world emails">
+    <Screen lead="Test" title="lab" subtitle="See how the pipeline handles real-world emails.">
       <Card className="space-y-3 p-5">
         <div className="text-[13.5px] font-bold">Pretend these arrived in</div>
         <select className="field" value={mbId} onChange={e => setMbId(e.target.value)}>

@@ -4,7 +4,7 @@ import { Pill as PillIcon, Check, CalendarClock, AlertTriangle, ChevronLeft, Che
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { todayIso, relDay, shortDate, longDate, addDays } from '../lib/format';
-import { Screen, Card, Pill, SectionTitle, Empty, Ring, Segmented, Sheet, Button } from '../components/ui';
+import { Screen, Card, Pill, SectionTitle, Empty, Ring, Segmented, Sheet, Button, StatTile } from '../components/ui';
 import { MedicineForm } from '../components/MedicineForm';
 import { medDueOn } from '../lib/notify';
 import { dosesOf, daysLabel } from '../lib/meds';
@@ -17,7 +17,7 @@ export function Health() {
   const meta = section('health');
   const female = gender === 'female';
   return (
-    <Screen title="Health" subtitle={female ? 'Medicines, check-ups and your cycle' : 'Medicines, refills and check-ups'} accent={meta}>
+    <Screen lead="Health &" title={female ? 'your cycle' : 'medicines'} accent={meta}>
       {female && <Segmented value={tab} onChange={setTab} options={[{ value: 'meds', label: 'Medicines' }, { value: 'cycle', label: 'P-Track' }]} />}
       {female && tab === 'cycle' ? <PTrack /> : <Medicines />}
     </Screen>
@@ -50,15 +50,15 @@ function Medicines() {
 
   return (
     <>
-      <Card className="flex items-center gap-5 p-5">
-        <Ring value={doses.length ? doneCount / doses.length : 0} size={84} stroke={9} color="#E11D48" track="#FFE4E6">
-          <div className="text-center"><div className="num text-[20px] font-bold">{doneCount}/{doses.length}</div><div className="text-[9.5px] font-semibold text-slate-400 uppercase">taken</div></div>
-        </Ring>
-        <div>
-          <div className="text-[17px] font-bold tracking-[-0.02em]">{doneCount === doses.length && doses.length ? 'All done for today' : 'Today’s doses'}</div>
-          <div className="text-[12.5px] text-slate-500">{active.length} due today · {meds.length} in total</div>
+      <div className="grid grid-cols-[1.3fr_1fr] gap-2">
+        <StatTile big label="Taken today" value={<>{doneCount}<span className="text-[24px] text-[#191714]/50">/{doses.length}</span></>} sub={doneCount === doses.length && doses.length ? 'all done for today' : `${doses.length - doneCount} still to take`} bg="#FFD9C8" art="pill" />
+        <div className="rise grid place-items-center rounded-[28px] bg-white p-3">
+          <Ring value={doses.length ? doneCount / doses.length : 0} size={86} stroke={8} color="#191714" track="rgba(25,23,20,.1)">
+            <div className="serif num text-[22px]">{doses.length ? Math.round((doneCount / doses.length) * 100) : 0}%</div>
+          </Ring>
+          <div className="kicker mt-1">{active.length} due · {meds.length} total</div>
         </div>
-      </Card>
+      </div>
       {doses.length > 0 && (<>
         <SectionTitle>Today</SectionTitle>
         <div className="card overflow-hidden">
@@ -160,21 +160,21 @@ function PTrack() {
           </div>
         </Card>
       ) : (
-        <div className="rise overflow-hidden rounded-[26px] p-5 text-white" style={{ background: `radial-gradient(120% 140% at 100% 0%, ${phase!.color}AA 0%, transparent 60%), ${st.phase === 'late' ? '#991B1B' : '#9D174D'}` }}>
+        <div className="rise overflow-hidden rounded-[28px] p-5 text-[#191714] [&_.text-white\/70]:text-[#191714]/60 [&_.text-white\/75]:text-[#191714]/60 [&_.text-white\/80]:text-[#191714]/60 [&_.text-white\/85]:text-[#191714]/75" style={{ background: phase!.soft }}>
           <div className="flex items-start justify-between">
             <div>
               <div className="text-[12px] font-semibold text-white/75 uppercase tracking-wider">{st.phase === 'late' ? 'Period expected' : `Cycle day ${st.day}`}</div>
               <div className="mt-1 text-[30px] leading-tight font-bold">{st.phase === 'late' ? `${st.lateBy} day${st.lateBy === 1 ? '' : 's'} late` : phase!.label}</div>
               <div className="mt-1 max-w-[230px] text-[12.5px] text-white/85">{phase!.note}</div>
             </div>
-            <Ring value={Math.min(1, (st.day ?? 0) / st.cycleLen)} size={78} stroke={8} color="#fff" track="rgba(255,255,255,.25)">
+            <Ring value={Math.min(1, (st.day ?? 0) / st.cycleLen)} size={78} stroke={8} color="#191714" track="rgba(25,23,20,.12)">
               <div className="text-center"><div className="num text-[18px] font-bold">{st.day}</div><div className="text-[9px] text-white/80">of {st.cycleLen}</div></div>
             </Ring>
           </div>
           <div className="mt-4 grid grid-cols-3 gap-2 text-[11px]">
-            <div className="rounded-xl p-2.5" style={{ background: 'rgba(255,255,255,.15)' }}><div className="text-white/70">Next period</div><div className="text-[14px] font-bold">{st.phase === 'late' ? 'Any day' : shortDate(st.nextStart)}</div></div>
-            <div className="rounded-xl p-2.5" style={{ background: 'rgba(255,255,255,.15)' }}><div className="text-white/70">Ovulation</div><div className="text-[14px] font-bold">{st.phase === 'late' ? '—' : shortDate(st.ovulation)}</div></div>
-            <div className="rounded-xl p-2.5" style={{ background: 'rgba(255,255,255,.15)' }}><div className="text-white/70">Cycle</div><div className="text-[14px] font-bold">{st.cycleLen} days</div></div>
+            <div className="rounded-xl p-2.5" style={{ background: 'rgba(255,255,255,.55)' }}><div className="text-white/70">Next period</div><div className="text-[14px] font-bold">{st.phase === 'late' ? 'Any day' : shortDate(st.nextStart)}</div></div>
+            <div className="rounded-xl p-2.5" style={{ background: 'rgba(255,255,255,.55)' }}><div className="text-white/70">Ovulation</div><div className="text-[14px] font-bold">{st.phase === 'late' ? '—' : shortDate(st.ovulation)}</div></div>
+            <div className="rounded-xl p-2.5" style={{ background: 'rgba(255,255,255,.55)' }}><div className="text-white/70">Cycle</div><div className="text-[14px] font-bold">{st.cycleLen} days</div></div>
           </div>
         </div>
       )}

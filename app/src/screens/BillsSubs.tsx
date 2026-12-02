@@ -1,15 +1,14 @@
 import { useState } from 'react';
-import clsx from 'clsx';
-import { ReceiptText, Repeat, CheckCircle2, ExternalLink, Zap, Shield, Landmark, Home, GraduationCap, FileText, CalendarCheck2 } from 'lucide-react';
+import { ReceiptText, Repeat, CheckCircle2, ExternalLink, CalendarCheck2 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { daysUntil, relDay, shortDate, todayIso, longDate } from '../lib/format';
 import { fmtMoney, toINR } from '../lib/money';
-import { Screen, Card, Pill, SectionTitle, Empty, Button, SourceChip, Segmented, dueTone } from '../components/ui';
+import { Screen, SectionTitle, Empty, Button, Segmented, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
+import { Art } from '../components/Art';
 import { DetailSheet } from '../components/Detail';
 import type { Bill, Subscription } from '../lib/types';
 
-const BILL_ICON = { utility: Zap, insurance: Shield, loan: Landmark, rent: Home, tax: FileText, education: GraduationCap, other: ReceiptText };
 
 export function Bills() {
   const bills = useStore(s => s.data.bills);
@@ -24,38 +23,41 @@ export function Bills() {
   const totalDue = due.reduce((s, b) => s + toINR(b.amount, b.currency, fx), 0);
   const overdue = due.filter(b => (daysUntil(b.dueDate) ?? 1) < 0).length;
   const noDate = due.filter(b => !b.dueDate).length;
+  const month = todayIso().slice(0, 7);
+  const paidThisMonth = paid.filter(b => (b.dueDate ?? b.createdAt).slice(0, 7) === month).reduce((s, b) => s + toINR(b.amount, b.currency, fx), 0);
 
   return (
-    <Screen title="Bills" subtitle="Utilities, EMIs, premiums and rent" accent={meta}>
+    <Screen lead="Bills that need" title="paying soon" accent={meta}>
       {bills.length === 0 ? (
         <Empty icon={<ReceiptText size={26} />} title="No bills yet" body="Electricity, broadband, insurance and loan emails from any company will appear here." />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3">
-            <Card className="p-4"><div className="text-[12px] font-semibold text-slate-500">To pay (in ₹)</div><div className="num text-[24px] font-bold">{fmtMoney(totalDue)}</div><div className="text-[11.5px] text-slate-400">{due.length} bills</div></Card>
-            <Card className="p-4"><div className="text-[12px] font-semibold text-slate-500">Overdue</div><div className={clsx('num text-[24px] font-bold', overdue ? 'text-red-600' : 'text-emerald-600')}>{overdue}</div><div className="text-[11.5px] text-slate-400">{noDate ? `${noDate} without a due date` : overdue ? 'need attention' : 'all on time'}</div></Card>
+          <div className="grid grid-cols-[1.3fr_1fr] gap-2">
+            <StatTile big label="To pay · in ₹" value={fmtMoney(totalDue)} sub={`${due.length} bill${due.length === 1 ? '' : 's'}${overdue ? ` · ${overdue} overdue` : ''}`} bg={meta.pastel} />
+            <StatTile big label={`Paid ${new Date().toLocaleDateString('en-IN', { month: 'short' })}`} value={fmtMoney(paidThisMonth, 'INR', { compact: true })} sub={noDate ? `${noDate} need a date` : 'all on time'} bg="#CBE4DD" art="bulb" />
           </div>
           <Segmented value={tab} onChange={setTab} options={[{ value: 'due', label: `Due (${due.length})` }, { value: 'paid', label: `Paid (${paid.length})` }]} />
-          <div className="card overflow-hidden">
-            {list.length === 0 && <div className="p-6 text-center text-[13px] text-slate-400">Nothing here</div>}
-            {list.map((b, i) => {
-              const Icon = BILL_ICON[b.category];
-              const d = daysUntil(b.dueDate);
-              return (
-                <div key={b.id} onClick={() => setOpen(b)} className={clsx('pressable flex cursor-pointer items-center gap-3 px-4 py-3.5 active:bg-slate-50', i && 'border-t border-slate-100')}>
-                  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl" style={{ background: meta.soft, color: meta.color }}><Icon size={18} /></div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14.5px] font-semibold">{b.payee}</div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-slate-500"><span className="capitalize">{b.category}</span><SourceChip source={b.source} /></div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="num text-[14.5px] font-bold">{fmtMoney(b.amount, b.currency)}</div>
-                    {b.paid ? <Pill tone="green">Paid</Pill> : b.dueDate ? <Pill tone={dueTone(d) as any}>{d! < 0 ? 'Overdue' : relDay(b.dueDate)}</Pill> : <Pill tone="amber">No due date</Pill>}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+          <SectionTitle action={<span>Amount</span>}>{tab === 'due' ? 'Due next' : 'Paid'}</SectionTitle>
+          {list.length === 0 ? <div className="px-3 text-[13px] text-[#6E675D]">Nothing here</div> : (
+            <Ledger>
+              {list.map(b => {
+                const d = daysUntil(b.dueDate);
+                const foreign = b.currency && b.currency !== 'INR';
+                return (
+                  <LedgerRow key={b.id} onClick={() => setOpen(b)} name={b.payee}
+                    detail={<>{b.category} · {b.paid ? 'paid' : b.dueDate ? (d! < 0 ? <span className="!text-[#B4441C]">overdue</span> : relDay(b.dueDate)) : <span className="!text-[#B4441C]">no due date</span>}{foreign ? ` · ≈ ${fmtMoney(toINR(b.amount, b.currency, fx))}` : ''}</>}
+                    tag={b.source.sample ? <SampleTag /> : undefined}
+                    amount={fmtMoney(b.amount, b.currency)} amountClass={!b.paid && d != null && d < 0 ? 'text-[#B4441C]' : undefined} />
+                );
+              })}
+            </Ledger>
+          )}
+          {noDate > 0 && tab === 'due' && (
+            <div className="rise relative flex items-center gap-3 rounded-[24px] bg-[#F3D9A4] p-4">
+              <Art name="bulb" size={42} />
+              <div className="serif text-[17px] leading-snug"><i>Tip:</i> {noDate} bill{noDate > 1 ? 's have' : ' has'} no due date in the email. Tap it to add one.</div>
+            </div>
+          )}
         </>
       )}
       {open && (
@@ -110,61 +112,30 @@ export function Subscriptions() {
   const unknownValidity = live.filter(s => !until(s)).length;
 
   return (
-    <Screen title="Subscriptions" subtitle="What’s active right now, and until when" accent={meta}>
+    <Screen lead="What’s active," title="and until when" accent={meta}>
       {subs.length === 0 ? (
         <Empty icon={<Repeat size={26} />} title="No subscriptions yet" body="Receipts from Google Play, the App Store, streaming apps and software services are picked up automatically." />
       ) : (
         <>
-          <div className="rise overflow-hidden rounded-[26px] p-5 text-white" style={{ background: 'radial-gradient(120% 140% at 100% 0%,#C084FC 0%,transparent 55%),#7C3AED' }}>
-            <div className="flex items-end justify-between">
-              <div>
-                <div className="text-[12.5px] text-white/80">Active now</div>
-                <div className="num text-[40px] leading-none font-bold">{live.length}</div>
-              </div>
-              <div className="text-right">
-                <div className="text-[12.5px] text-white/80">Spend (in ₹)</div>
-                <div className="num text-[22px] font-bold">{fmtMoney(perMonth)}<span className="text-[13px] font-semibold text-white/70"> /mo</span></div>
-                <div className="num text-[12px] text-white/75">{fmtMoney(perMonth * 12)} a year</div>
-              </div>
-            </div>
-            <div className="mt-4 flex h-2.5 overflow-hidden rounded-full bg-white/20">
-              {live.map((s, i) => <div key={s.id} style={{ width: `${(monthlyINR(s) / (perMonth || 1)) * 100}%`, background: `rgba(255,255,255,${Math.max(0.25, 0.95 - i * 0.1)})` }} />)}
-            </div>
+          <div className="grid grid-cols-[1fr_1.3fr] gap-2">
+            <StatTile big label="Active now" value={live.length} sub={unknownValidity ? `${unknownValidity} without end date` : 'all with validity'} bg={meta.pastel} art="loop" />
+            <StatTile big label="Spend · in ₹" value={<>{fmtMoney(perMonth)}<span className="text-[18px]">/mo</span></>} sub={`${fmtMoney(perMonth * 12)} a year`} bg="#F3D9A4" />
           </div>
-
-          <SectionTitle>Active now · sorted by valid-till</SectionTitle>
-          <div className="card overflow-hidden">
-            {live.map((s, i) => {
+          <SectionTitle action={<span>Price</span>}>Active · by valid-till</SectionTitle>
+          <Ledger>
+            {live.map(s => {
               const d = daysUntil(until(s));
               return (
-                <div key={s.id} onClick={() => setOpen(s)} className={clsx('pressable flex cursor-pointer items-center gap-3 px-4 py-3.5 active:bg-slate-50', i && 'border-t border-slate-100')}>
-                  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl text-[15px] font-bold text-white" style={{ background: `hsl(${[...s.merchant].reduce((a, c) => a + c.charCodeAt(0), 0) % 360} 62% 52%)` }}>{s.merchant[0]}</div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14.5px] font-semibold">{s.merchant}</div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-slate-500">
-                      <span>{fmtMoney(s.amount, s.currency)} / {s.cycle === 'unknown' ? 'period' : s.cycle.replace('ly', '')}</span>
-                      {s.store !== 'direct' && <Pill tone="slate">{s.store === 'google_play' ? 'Play Store' : 'App Store'}</Pill>}
-                      <SourceChip source={s.source} />
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right">
-                    <div className="text-[10.5px] font-semibold tracking-wide text-slate-400 uppercase">Valid till</div>
-                    <div className={clsx('text-[13px] font-bold', d != null && d <= 3 ? 'text-violet-600' : 'text-slate-800')}>{until(s) ? shortDate(until(s)) : '—'}</div>
-                    {s.validEstimated && <div className="text-[10px] font-semibold text-amber-600">estimated</div>}
-                  </div>
-                </div>
+                <LedgerRow key={s.id} onClick={() => setOpen(s)} name={s.merchant}
+                  detail={<>{until(s) ? <span className={d != null && d <= 3 ? '!text-[#B4441C]' : undefined}>valid till {shortDate(until(s))}{s.validEstimated ? ' (est.)' : ''}</span> : <span className="!text-[#B4441C]">no end date</span>}{s.store !== 'direct' ? ` · ${s.store === 'google_play' ? 'Play Store' : 'App Store'}` : ''}</>}
+                  tag={s.source.sample ? <SampleTag /> : undefined}
+                  amount={<>{fmtMoney(s.amount, s.currency)}<span className="text-[13px] text-[#6E675D]">/{s.cycle === 'yearly' ? 'yr' : s.cycle === 'quarterly' ? 'qtr' : s.cycle === 'weekly' ? 'wk' : 'mo'}</span></>} />
               );
             })}
-            {live.length === 0 && <div className="p-5 text-center text-[13px] text-slate-400">Nothing active</div>}
-          </div>
-          {unknownValidity > 0 && <p className="px-2 text-[11.5px] text-slate-400">{unknownValidity} subscription{unknownValidity > 1 ? 's have' : ' has'} no end date in its emails. Tap it to add one.</p>}
+          </Ledger>
           {ended.length > 0 && (<>
             <SectionTitle>Expired or cancelled</SectionTitle>
-            <div className="card overflow-hidden">{ended.map((s, i) => (
-              <div key={s.id} onClick={() => setOpen(s)} className={clsx('flex cursor-pointer items-center justify-between px-4 py-3 text-[14px] text-slate-500', i && 'border-t border-slate-100')}>
-                <span>{s.merchant}</span><span className="text-[12px]">{until(s) ? `ended ${shortDate(until(s))}` : 'cancelled'}</span>
-              </div>
-            ))}</div>
+            <Ledger>{ended.map(s => <LedgerRow key={s.id} onClick={() => setOpen(s)} name={<span className="text-[#6E675D]">{s.merchant}</span>} detail={until(s) ? `ended ${shortDate(until(s))}` : 'cancelled'} amount="—" />)}</Ledger>
           </>)}
         </>
       )}

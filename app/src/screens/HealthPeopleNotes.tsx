@@ -21,7 +21,7 @@ export function Notes() {
   const ordered = [...filtered].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || Number(!!a.done) - Number(!!b.done));
 
   return (
-    <Screen title="Notes" subtitle="Notes, reminders and document expiries" accent={meta}>
+    <Screen lead="Notes &" title="reminders" accent={meta}>
       <input className="field" placeholder="Search notes" value={q} onChange={e => setQ(e.target.value)} />
       {expiring.length > 0 && (
         <Card className="p-4">

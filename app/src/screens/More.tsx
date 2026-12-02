@@ -4,7 +4,8 @@ import { useStore } from '../lib/store';
 import { SECTIONS } from '../lib/sections';
 import { snapshot, buildTimeline } from '../lib/timeline';
 import { inr } from '../lib/format';
-import { Screen, IconTile, SectionTitle } from '../components/ui';
+import { Screen, SectionTitle } from '../components/ui';
+import { Art } from '../components/Art';
 
 export function More() {
   const data = useStore(s => s.data);
@@ -33,15 +34,13 @@ export function More() {
   ] as const;
 
   return (
-    <Screen title="Everything" subtitle="Today, plus your nine sections" back={false}>
-      <div className="grid grid-cols-3 gap-2.5">
+    <Screen lead="Everything," title="in one place" back={false}>
+      <div className="grid grid-cols-3 gap-2">
         {SECTIONS.map((s, i) => (
-          <button key={s.id} onClick={() => go({ name: s.id } as any)} className={clsx('pressable card rise flex flex-col items-start gap-3 p-3.5 text-left', `rise-${Math.min(6, i + 1)}`)}>
-            <IconTile meta={s} size={38} />
-            <div className="w-full">
-              <div className="text-[13.5px] font-bold tracking-[-0.01em]">{s.label}</div>
-              <div className="num truncate text-[11px] font-medium text-slate-500">{stat[s.id]}</div>
-            </div>
+          <button key={s.id} onClick={() => go({ name: s.id } as any)} className={clsx('pressable rise relative h-[118px] overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
+            <div className="display text-[14px] font-bold">{s.label}</div>
+            <div className="num truncate text-[11px] font-medium text-[#191714]/65">{stat[s.id]}</div>
+            <Art name={s.art} size={44} className="absolute right-2 bottom-2" />
           </button>
         ))}
       </div>

@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import clsx from 'clsx';
-import { Package, Truck, CheckCircle2, ExternalLink, UtensilsCrossed, ShoppingBasket, XCircle, Clock } from 'lucide-react';
+import { Package, CheckCircle2, ExternalLink, Clock } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { relDay, shortDate, longDate, todayIso, daysUntil, timeOf } from '../lib/format';
 import { fmtMoney } from '../lib/money';
 import { STATUS_LABEL } from '../lib/ingest/orders';
-import { Screen, Card, Pill, Empty, Segmented, SourceChip, CopyButton, Button } from '../components/ui';
+import { Screen, Pill, Empty, Segmented, CopyButton, Button, StatTile, SectionTitle, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { DetailSheet } from '../components/Detail';
 import type { Order, OrderStatus } from '../lib/types';
 
@@ -15,13 +15,6 @@ const CLOSED: OrderStatus[] = ['delivered', 'cancelled', 'returned', 'refunded']
 export const isActive = (o: Order) => !CLOSED.includes(o.status);
 export const arrivingToday = (o: Order, t = todayIso()) => isActive(o) && (o.status === 'out_for_delivery' && o.statusAt.slice(0, 10) === t || o.expected === t);
 
-function KindIcon({ o, size = 18 }: { o: Order; size?: number }) {
-  if (o.kind === 'food') return <UtensilsCrossed size={size} />;
-  if (o.kind === 'grocery') return <ShoppingBasket size={size} />;
-  if (o.status === 'cancelled') return <XCircle size={size} />;
-  return o.status === 'shipped' || o.status === 'out_for_delivery' ? <Truck size={size} /> : <Package size={size} />;
-}
-
 export function Progress({ o }: { o: Order }) {
   if (['cancelled', 'returned', 'refunded'].includes(o.status)) return <Pill tone="slate">{STATUS_LABEL[o.status]}</Pill>;
   const idx = Math.max(0, STEPS.indexOf(o.status === 'delayed' ? 'shipped' : o.status));
@@ -29,7 +22,7 @@ export function Progress({ o }: { o: Order }) {
     <div className="flex items-center gap-1">
       {STEPS.map((s, i) => (
         <div key={s} className="flex flex-1 items-center gap-1">
-          <div className={clsx('h-1.5 flex-1 rounded-full', i <= idx ? 'bg-teal-500' : 'bg-slate-200')} />
+          <div className={clsx('h-1.5 flex-1 rounded-full', i <= idx ? 'bg-[#191714]' : 'bg-[#191714]/10')} />
         </div>
       ))}
     </div>
@@ -49,39 +42,33 @@ export function Orders() {
   const list = tab === 'active' ? active : done;
 
   return (
-    <Screen title="Orders" subtitle="Shopping, food and parcel deliveries" accent={meta}>
+    <Screen lead="Parcels and" title="deliveries" accent={meta}>
       {orders.length === 0 ? (
         <Empty icon={<Package size={26} />} title="No orders yet" body="Order, shipping and delivery emails from any store, food app or courier show up here with live status. Anything arriving today also shows on your home screen." />
       ) : (
         <>
-          <div className="grid grid-cols-3 gap-2.5">
-            <Card className="p-3.5"><div className="text-[11px] font-semibold text-slate-500">Arriving today</div><div className="num text-[24px] font-bold text-teal-600">{today.length}</div></Card>
-            <Card className="p-3.5"><div className="text-[11px] font-semibold text-slate-500">On the way</div><div className="num text-[24px] font-bold">{active.length}</div></Card>
-            <Card className="p-3.5"><div className="text-[11px] font-semibold text-slate-500">Delivered (30d)</div><div className="num text-[24px] font-bold">{done.filter(o => o.status === 'delivered' && (daysUntil(o.statusAt) ?? -99) >= -30).length}</div></Card>
+          <div className="grid grid-cols-[1.3fr_1fr] gap-2">
+            <StatTile big label="Arriving today" value={today.length} sub={today[0] ? today[0].items.slice(0, 28) : 'nothing today'} bg={meta.pastel} art="parcel" />
+            <StatTile big label="On the way" value={active.length} sub={`${done.filter(o => o.status === 'delivered' && (daysUntil(o.statusAt) ?? -99) >= -30).length} delivered in 30 days`} bg="#C9D9EE" />
           </div>
           <Segmented value={tab} onChange={setTab} options={[{ value: 'active', label: `On the way (${active.length})` }, { value: 'done', label: 'Delivered & closed' }]} />
-          <div className="space-y-3">
-            {list.length === 0 && <Card className="p-5 text-center text-[13px] text-slate-400">Nothing here</Card>}
-            {list.map(o => {
-              const isToday = arrivingToday(o, t);
-              return (
-                <Card key={o.id} onClick={() => setOpen(o)} className={clsx('p-4', isToday && 'ring-2 ring-teal-400')}>
-                  <div className="flex items-start gap-3">
-                    <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl" style={{ background: meta.soft, color: meta.color }}><KindIcon o={o} /></div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-[14.5px] font-semibold">{o.items}</div>
-                      <div className="flex flex-wrap items-center gap-x-2 text-[12px] text-slate-500"><span>{o.merchant}</span>{o.amount ? <span>· {fmtMoney(o.amount, o.currency)}</span> : null}<SourceChip source={o.source} /></div>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <Pill tone={o.status === 'delivered' ? 'green' : o.status === 'delayed' ? 'amber' : isToday ? 'sky' : o.status === 'cancelled' ? 'slate' : 'indigo'}>{isToday && o.status !== 'out_for_delivery' ? 'Arriving today' : STATUS_LABEL[o.status]}</Pill>
-                      {isActive(o) && o.expected && !isToday && <div className="mt-1 text-[11.5px] font-semibold text-slate-500">ETA {relDay(o.expected)}</div>}
-                    </div>
+          <SectionTitle action={<span>Status</span>}>{tab === 'active' ? 'Arriving next' : 'Recently closed'}</SectionTitle>
+          {list.length === 0 ? <div className="px-3 text-[13px] text-[#6E675D]">Nothing here</div> : (
+            <Ledger>
+              {list.map(o => {
+                const isToday = arrivingToday(o, t);
+                return (
+                  <div key={o.id} onClick={() => setOpen(o)} className="pressable cursor-pointer border-b border-[#DED5C7] pb-2.5 last:border-0 [&_.ledger-row]:border-0">
+                    <LedgerRow name={o.items}
+                      detail={<>{o.merchant}{o.amount ? ` · ${fmtMoney(o.amount, o.currency)}` : ''}{isActive(o) && o.expected ? <> · <span className={isToday ? '!text-[#1F6B5C]' : undefined}>eta {relDay(o.expected).toLowerCase()}</span></> : ''}</>}
+                      tag={o.source.sample ? <SampleTag /> : undefined}
+                      amount={<i className={o.status === 'delivered' ? 'text-[#2F6B2A]' : o.status === 'delayed' || o.status === 'cancelled' ? 'text-[#B4441C]' : 'text-[#1F6B5C]'}>{isToday && o.status !== 'out_for_delivery' ? 'today' : STATUS_LABEL[o.status].toLowerCase()}</i>} />
+                    {isActive(o) && <div className="-mt-1 pb-1"><Progress o={o} /></div>}
                   </div>
-                  {isActive(o) && <div className="mt-3"><Progress o={o} /></div>}
-                </Card>
-              );
-            })}
-          </div>
+                );
+              })}
+            </Ledger>
+          )}
         </>
       )}
       {open && (

@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
-import { ChevronLeft, X, Check, Copy, Mail } from 'lucide-react';
+import { ChevronLeft, X, Check, Copy, Mail, ArrowUpRight } from 'lucide-react';
+import { Art, type ArtName } from './Art';
 import { useStore } from '../lib/store';
 import type { SectionMeta } from '../lib/sections';
 import type { SourceRef, Provider } from '../lib/types';
 
-export function Screen({ title, subtitle, accent, back = true, actions, children, hero }: {
-  title: string; subtitle?: string; accent?: SectionMeta; back?: boolean; actions?: ReactNode; children: ReactNode; hero?: ReactNode;
+export function Screen({ title, lead, subtitle, accent, back = true, actions, children, hero }: {
+  title: string; lead?: string; subtitle?: string; accent?: SectionMeta; back?: boolean; actions?: ReactNode; children: ReactNode; hero?: ReactNode;
 }) {
   const goBack = useStore(s => s.back);
   const [scrolled, setScrolled] = useState(false);
@@ -18,37 +19,37 @@ export function Screen({ title, subtitle, accent, back = true, actions, children
   }, []);
   return (
     <div className="relative z-10 min-h-dvh" style={{ paddingBottom: 'calc(150px + var(--safe-bottom))' }}>
-      <header className={clsx('sticky top-0 z-30 transition-all', scrolled ? 'glass shadow-[0_1px_0_rgba(15,23,42,.06)]' : '')} style={{ paddingTop: 'var(--safe-top)' }}>
-        <div className="flex h-12 items-center gap-2 px-4">
-          {back && (
-            <button onClick={goBack} className="pressable -ml-2 grid h-9 w-9 place-items-center rounded-full text-slate-700 hover:bg-slate-900/5" aria-label="Back">
-              <ChevronLeft size={22} />
-            </button>
-          )}
-          <div className={clsx('flex-1 truncate text-[15px] font-semibold transition-opacity', scrolled ? 'opacity-100' : 'opacity-0')}>{title}</div>
-          {actions}
+      <header className={clsx('sticky top-0 z-30 transition-all', scrolled ? 'glass shadow-[0_1px_0_rgba(25,23,20,.06)]' : '')} style={{ paddingTop: 'var(--safe-top)' }}>
+        <div className="flex h-14 items-center gap-2 px-4">
+          <div className="w-11">
+            {back && (
+              <button onClick={goBack} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Back">
+                <ChevronLeft size={20} />
+              </button>
+            )}
+          </div>
+          <div className="kicker flex-1 truncate text-center">{scrolled ? `${lead ? lead + ' ' : ''}${title}` : accent?.label ?? ''}</div>
+          <div className="flex min-w-11 justify-end gap-2">{actions}</div>
         </div>
       </header>
-      <div className="px-5 pt-1 pb-4 rise">
-        <div className="flex items-center gap-3">
-          {accent && <IconTile meta={accent} size={40} />}
-          <div className="min-w-0">
-            <h1 className="text-[28px] leading-tight font-bold tracking-[-0.03em]">{title}</h1>
-            {subtitle && <p className="text-[13.5px] text-slate-500">{subtitle}</p>}
-          </div>
-        </div>
+      <div className="rise px-6 pt-3 pb-5">
+        <h1 className="display text-[33px] leading-[1.06]">
+          {lead ? <><span className="font-light">{lead}</span><br /><span className="font-extrabold">{title}</span></> : <span className="font-extrabold">{title}</span>}
+        </h1>
+        {subtitle && <p className="mt-2 text-[13.5px] text-[#6E675D]">{subtitle}</p>}
       </div>
       {hero}
-      <div className="space-y-4 px-4">{children}</div>
+      <div className="space-y-4 px-3">{children}</div>
     </div>
   );
 }
 
+/** Pastel square with the section's line icon. */
 export function IconTile({ meta, size = 36, className }: { meta: SectionMeta; size?: number; className?: string }) {
   const Icon = meta.icon;
   return (
-    <div className={clsx('grid shrink-0 place-items-center text-white shadow-sm', className)} style={{ width: size, height: size, borderRadius: size * 0.32, background: meta.grad, boxShadow: `0 6px 16px -6px ${meta.color}88` }}>
-      <Icon size={size * 0.5} strokeWidth={2.2} />
+    <div className={clsx('grid shrink-0 place-items-center', className)} style={{ width: size, height: size, borderRadius: size * 0.34, background: meta.pastel, color: '#191714' }}>
+      <Icon size={size * 0.48} strokeWidth={1.7} />
     </div>
   );
 }
@@ -61,13 +62,50 @@ export function Card({ children, className, onClick, style }: { children: ReactN
   );
 }
 
+/** Newspaper-style section label: double rule, small caps in vermilion. */
 export function SectionTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
   return (
-    <div className="flex items-end justify-between px-1 pt-2">
-      <h2 className="text-[13px] font-semibold tracking-wide text-slate-500 uppercase">{children}</h2>
-      {action}
+    <div className="rule-double mx-3 flex items-center justify-between pt-2">
+      <h2 className="kicker !text-[#B4441C]">{children}</h2>
+      {action && <div className="kicker">{action}</div>}
     </div>
   );
+}
+
+/** Pastel summary tile (Blend 1): small-caps label, serif number, optional line art + arrow. */
+export function StatTile({ label, value, sub, bg, deep, art, onClick, className, big }: {
+  label: string; value: ReactNode; sub?: ReactNode; bg: string; deep?: string; art?: ArtName; onClick?: () => void; className?: string; big?: boolean;
+}) {
+  return (
+    <div onClick={onClick} className={clsx('rise relative overflow-hidden rounded-[28px] p-4', onClick && 'pressable cursor-pointer', className)} style={{ background: bg, minHeight: big ? 150 : 124 }}>
+      <div className="kicker !text-[#191714]/60">{label}</div>
+      <div className={clsx('serif num mt-1.5 leading-none', big ? 'text-[42px]' : 'text-[32px]')}>{value}</div>
+      {sub && <div className={clsx('mt-1.5 text-[12px] font-semibold text-[#191714]/65', art && 'pr-14')}>{sub}</div>}
+      {art && <Art name={art} size={big ? 52 : 44} className="absolute right-3 bottom-2.5 opacity-90" />}
+      {onClick && !art && deep && <div className="absolute right-3 bottom-3 grid h-9 w-9 place-items-center rounded-full" style={{ background: deep }}><ArrowUpRight size={16} /></div>}
+    </div>
+  );
+}
+
+/** One ledger line: serif name + small-caps detail, dotted leader, serif amount. */
+export function LedgerRow({ name, detail, amount, amountClass, tag, onClick, trailing }: {
+  name: ReactNode; detail?: ReactNode; amount?: ReactNode; amountClass?: string; tag?: ReactNode; onClick?: () => void; trailing?: ReactNode;
+}) {
+  return (
+    <div onClick={onClick} className={clsx('ledger-row', onClick && 'pressable cursor-pointer')}>
+      <div className="min-w-0 shrink">
+        <div className="serif truncate text-[19px] leading-tight">{name}</div>
+        {(detail || tag) && <div className="kicker mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 !text-[9.5px]">{detail}{tag}</div>}
+      </div>
+      <span className="ledger-leader" />
+      {amount != null && <span className={clsx('serif num shrink-0 text-[19px]', amountClass)}>{amount}</span>}
+      {trailing}
+    </div>
+  );
+}
+
+export function Ledger({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={clsx('px-3 [&>.ledger-row:last-child]:border-b-0', className)}>{children}</div>;
 }
 
 export function Pill({ children, tone = 'slate', className }: { children: ReactNode; tone?: 'slate' | 'red' | 'amber' | 'green' | 'indigo' | 'violet' | 'sky' | 'rose'; className?: string }) {
@@ -176,13 +214,13 @@ export function Button({ children, onClick, variant = 'primary', className, disa
   children: ReactNode; onClick?: () => void; variant?: 'primary' | 'secondary' | 'ghost' | 'danger'; className?: string; disabled?: boolean; type?: 'button' | 'submit'; full?: boolean;
 }) {
   const v = {
-    primary: 'text-white bg-[linear-gradient(135deg,#6366F1,#4F46E5)] shadow-[0_8px_20px_-8px_rgba(79,70,229,.7)]',
-    secondary: 'bg-white text-slate-800 ring-1 ring-slate-900/10',
-    ghost: 'bg-slate-900/5 text-slate-700',
+    primary: 'text-white bg-[#191714] shadow-[0_10px_22px_-12px_rgba(25,23,20,.8)]',
+    secondary: 'bg-white text-[#191714] ring-1 ring-[#191714]/12',
+    ghost: 'bg-[#191714]/5 text-[#191714]',
     danger: 'bg-red-50 text-red-600'
   }[variant];
   return (
-    <button type={type} disabled={disabled} onClick={onClick} className={clsx('pressable inline-flex h-11 items-center justify-center gap-2 rounded-2xl px-5 text-[14.5px] font-semibold disabled:opacity-50', v, full && 'w-full', className)}>
+    <button type={type} disabled={disabled} onClick={onClick} className={clsx('pressable inline-flex h-11 items-center justify-center gap-2 rounded-2xl px-5 text-[14.5px] font-semibold display disabled:opacity-50', v, full && 'w-full', className)}>
       {children}
     </button>
   );
@@ -206,7 +244,7 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
           <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-slate-200" />
           {title && (
             <div className="mb-4 flex items-center justify-between gap-3">
-              <h3 className="min-w-0 truncate text-[19px] font-bold tracking-[-0.02em]">{title}</h3>
+              <h3 className="display min-w-0 truncate text-[21px] font-extrabold">{title}</h3>
               <button onClick={onClose} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500" aria-label="Close"><X size={17} /></button>
             </div>
           )}
@@ -234,9 +272,9 @@ export function Field({ label, children, hint, group }: { label: string; childre
 
 export function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void }) {
   return (
-    <div className="flex rounded-2xl bg-slate-900/5 p-1">
+    <div className="flex rounded-2xl bg-[#191714]/[.06] p-1">
       {options.map(o => (
-        <button key={o.value} onClick={() => onChange(o.value)} className={clsx('flex-1 rounded-xl py-2 text-[13px] font-semibold transition-all', value === o.value ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500')}>
+        <button key={o.value} onClick={() => onChange(o.value)} className={clsx('flex-1 rounded-xl py-2 text-[13px] font-semibold transition-all', value === o.value ? 'bg-[#191714] text-white shadow-sm' : 'text-[#6E675D]')}>
           {o.label}
         </button>
       ))}
@@ -249,7 +287,7 @@ export function CopyButton({ text, label = 'Copy' }: { text: string; label?: str
   return (
     <button
       onClick={async e => { e.stopPropagation(); try { await navigator.clipboard.writeText(text); } catch { /* ignore */ } setDone(true); setTimeout(() => setDone(false), 1400); }}
-      className="pressable inline-flex items-center gap-1.5 rounded-xl bg-indigo-50 px-3 py-1.5 text-[12.5px] font-semibold text-indigo-700"
+      className="pressable inline-flex items-center gap-1.5 rounded-xl bg-[#191714] px-3 py-1.5 text-[12.5px] font-semibold text-white"
     >
       {done ? <Check size={14} /> : <Copy size={14} />} {done ? 'Copied' : label}
     </button>

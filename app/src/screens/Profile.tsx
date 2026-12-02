@@ -34,7 +34,7 @@ export function Profile() {
   };
 
   return (
-    <Screen title="Profile" subtitle="Personalises reminders, health and safety features">
+    <Screen lead="You," title="your profile" subtitle="Personalises reminders, health and safety features.">
       <Card className="space-y-4 p-5">
         <div className="flex items-center gap-3">
           <div className="grid h-12 w-12 place-items-center rounded-full bg-indigo-50 text-indigo-600"><UserRound size={22} /></div>

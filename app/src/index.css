@@ -1,10 +1,28 @@
 @import "tailwindcss";
 @import "@fontsource-variable/inter";
+@import "@fontsource-variable/urbanist";
+@import "@fontsource/instrument-serif/latin-400.css";
+@import "@fontsource/instrument-serif/latin-400-italic.css";
 
+/* ---------- Navras design system: "Studio home, paper inside" ---------- */
 @theme {
   --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --color-ink: #0B1020;
-  --color-canvas: #F5F6FA;
+  --font-display: "Urbanist Variable", "Inter Variable", ui-sans-serif, sans-serif;
+  --font-serif: "Instrument Serif", ui-serif, Georgia, serif;
+  --color-ink: #191714;
+  --color-paper: #F6F1EC;
+  --color-muted: #6E675D;
+  --color-rule: #DED5C7;
+  --color-vermilion: #B4441C;
+  --color-periwinkle: #BEC5F4;
+  --color-butter: #EAD67F;
+  --color-mint: #CBE4DD;
+  --color-blush: #F2DED5;
+  --color-sand: #F3D9A4;
+  --color-sky: #C9D9EE;
+  --color-lilac: #DCD6F7;
+  --color-peach: #FFD9C8;
+  --color-sage: #D9E0C8;
   --ease-spring: cubic-bezier(.2, .9, .25, 1.15);
 }
 
@@ -18,57 +36,43 @@
 html, body, #root { min-height: 100%; }
 body {
   margin: 0;
-  background: var(--color-canvas);
+  background: var(--color-paper);
   color: var(--color-ink);
-  font-feature-settings: "cv11", "ss01", "ss03";
+  font-feature-settings: "cv11", "ss01";
   -webkit-font-smoothing: antialiased;
   overscroll-behavior-y: none;
 }
 
-/* Soft aurora behind the content */
+/* Warm blush glow at the top of every screen */
 .aurora::before {
   content: "";
   position: fixed;
-  inset: -20vh -20vw auto -20vw;
-  height: 70vh;
+  inset: -10vh -10vw auto -10vw;
+  height: 46vh;
   z-index: 0;
   pointer-events: none;
-  background:
-    radial-gradient(40% 50% at 15% 20%, rgba(99, 102, 241, .16), transparent 70%),
-    radial-gradient(35% 45% at 85% 10%, rgba(6, 182, 212, .14), transparent 70%),
-    radial-gradient(40% 40% at 60% 55%, rgba(168, 85, 247, .10), transparent 70%);
-  filter: blur(10px);
+  background: radial-gradient(60% 70% at 50% 0%, rgba(234, 217, 207, .9), transparent 72%);
 }
 
-.glass {
-  background: rgba(255, 255, 255, .72);
-  backdrop-filter: saturate(180%) blur(20px);
-  -webkit-backdrop-filter: saturate(180%) blur(20px);
-}
+.glass { background: rgba(255, 255, 255, .82); backdrop-filter: saturate(160%) blur(18px); -webkit-backdrop-filter: saturate(160%) blur(18px); }
 
 .card {
   background: #fff;
-  border-radius: 22px;
-  box-shadow: 0 0 0 1px rgba(15, 23, 42, .045), 0 1px 2px rgba(15, 23, 42, .04), 0 12px 32px -18px rgba(15, 23, 42, .18);
+  border-radius: 24px;
+  box-shadow: 0 0 0 1px rgba(25, 23, 20, .04), 0 10px 28px -20px rgba(80, 50, 30, .28);
 }
 
-.num { font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.num { font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 
-.hero-gradient {
-  background:
-    radial-gradient(120% 140% at 0% 0%, #6366F1 0%, transparent 55%),
-    radial-gradient(120% 140% at 100% 0%, #06B6D4 0%, transparent 55%),
-    radial-gradient(140% 120% at 50% 120%, #8B5CF6 0%, transparent 60%),
-    #4F46E5;
-}
+/* Type roles */
+.display { font-family: var(--font-display); letter-spacing: -.02em; }
+.serif { font-family: var(--font-serif); font-weight: 400; letter-spacing: -.005em; }
+.kicker { font: 600 10px/1.3 var(--font-sans); letter-spacing: .13em; text-transform: uppercase; color: var(--color-muted); }
 
-.grid-sheen {
-  background-image:
-    linear-gradient(rgba(255,255,255,.08) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255,255,255,.08) 1px, transparent 1px);
-  background-size: 22px 22px;
-  mask-image: radial-gradient(ellipse at top right, black 10%, transparent 70%);
-}
+/* Ledger (Blend 1 "paper inside") */
+.rule-double { border-top: 3px double var(--color-ink); }
+.ledger-row { display: flex; align-items: baseline; gap: 8px; padding: 11px 0; border-bottom: 1px solid var(--color-rule); }
+.ledger-leader { flex: 1; min-width: 12px; border-bottom: 1.5px dotted #A79E8E; transform: translateY(-5px); }
 
 .pressable { transition: transform .18s var(--ease-spring), box-shadow .2s ease, background-color .2s; }
 .pressable:active { transform: scale(.975); }
@@ -86,7 +90,7 @@ body {
 .sheet { animation: sheet-in .38s var(--ease-spring) both; }
 .fade { animation: fade-in .25s ease both; }
 
-@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(99,102,241,.45); } 100% { box-shadow: 0 0 0 14px rgba(99,102,241,0); } }
+@keyframes pulse-ring { 0% { box-shadow: 0 0 0 0 rgba(25,23,20,.35); } 100% { box-shadow: 0 0 0 14px rgba(25,23,20,0); } }
 .pulse-ring { animation: pulse-ring 1.8s ease-out infinite; }
 
 @keyframes shake { 10%, 90% { transform: translateX(-2px); } 20%, 80% { transform: translateX(4px); } 30%, 50%, 70% { transform: translateX(-8px); } 40%, 60% { transform: translateX(8px); } }
@@ -100,9 +104,20 @@ input, textarea, select { font: inherit; }
   width: 100%;
   border-radius: 14px;
   padding: 12px 14px;
-  background: #F3F4F8;
+  background: #F1ECE6;
   border: 1px solid transparent;
   outline: none;
   transition: border-color .15s, background .15s, box-shadow .15s;
 }
-.field:focus { background: #fff; border-color: #A5B4FC; box-shadow: 0 0 0 4px rgba(99,102,241,.12); }
+.field:focus { background: #fff; border-color: #191714; box-shadow: 0 0 0 4px rgba(25,23,20,.07); }
+
+/* Legacy accent utilities used across screens → mapped to the new palette */
+.bg-indigo-600 { background-color: var(--color-ink) !important; }
+.text-indigo-600, .text-indigo-700 { color: var(--color-vermilion) !important; }
+.bg-indigo-50 { background-color: #EFE8E1 !important; }
+.accent-indigo-600 { accent-color: var(--color-ink) !important; }
+.ring-indigo-500 { --tw-ring-color: var(--color-ink) !important; }
+
+/* Older hero blocks → ink panels */
+.hero-gradient { background: #191714; }
+.grid-sheen { display: none; }

@@ -24,7 +24,7 @@ export function Inbox() {
   }
 
   return (
-    <Screen title="Review" subtitle="Confirm once, fix anything that’s wrong, and Navras remembers">
+    <Screen lead="New things to" title="review" subtitle="Confirm once, fix anything that’s wrong, and Navras remembers.">
       {pending.length === 0 && <Empty icon={<InboxIcon size={26} />} title="All caught up" body="Items from senders Navras hasn’t seen before, and locked statements, wait here for one tap." />}
 
       {locked.length > 0 && (
