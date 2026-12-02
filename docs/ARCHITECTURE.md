@@ -1,4 +1,4 @@
-# Navras — Architecture & Execution Blueprint (v0.1)
+# Navras — Architecture & Execution Blueprint (v0.2)
 
 > **Nav** (9, the largest single digit = every domain of personal life) + **Ras** (essence/juice).
 > One private, read-only, local-first command centre for a person's life admin. Information only — no advice, no transactions.
@@ -22,7 +22,7 @@
 
 | Ras | Domain | Primary data sources | Example outputs |
 |-----|--------|---------------------|-----------------|
-| **Dhan** | Cards, bank, dues | Credit-card statement emails (PDF), bank alert emails, Android bank SMS (OTP-filtered) | Total outstanding, min due, due date, utilisation per card |
+| **Dhan** | Cards, bank, dues | Statement & alert emails from any issuer (PDF/HTML) | Total outstanding, min due, due date, utilisation per card |
 | **Nivesh** | MF / stocks / gold / NPS | CAMS+KFintech CAS, NSDL/CDSL CAS (emailed, PAN-locked PDF); AMFI NAV file; NSE/BSE bhavcopy | Consolidated holdings, XIRR, monthly/EOD revaluation |
 | **Sadasyata** | Subscriptions | Google Play / Apple / Netflix / OTT receipt emails | Active subs, last charge, renewal date, annualised spend |
 | **Kartavya** | Bills & obligations | Utility, insurance premium, loan EMI, rent, tax emails | Due-date timeline, overdue flags |
@@ -43,71 +43,111 @@
  │       │                                                                              │
  │  Domain engine ── normalised entities (Obligation, Holding, Event, Reminder, Doc)    │
  │       │                                                                              │
- │  Parser pipeline (on-device)                                                         │
- │    1. Sender allow-list router  2. Deterministic templates (per bank/AMC/airline)    │
- │    3. PDF unlock (passwords from Keychain/Keystore)  4. JSON-LD extractor            │
- │    5. On-device LLM fallback (Gemini Nano / Apple Foundation Models) — never cloud   │
+ │  Parser pipeline (on-device, sender-agnostic)                                        │
+ │    0. OTP/auth firewall (destroy unread)  1. schema.org JSON-LD  2. generic extractor│
+ │    3. Precision templates for high-volume senders (booster, not gate)               │
+ │    4. PDF unlock (identity-profile pattern family, Keychain/Keystore)                │
+ │    5. On-device LLM classifier (Gemini Nano / Apple Foundation Models) — never cloud   │
  │       │                                                                              │
  │  Vault: SQLite + SQLCipher (AES-256), key in Secure Enclave / StrongBox, biometric   │
  │  Local notifications scheduler (meds, dues, trips, birthdays)                        │
- │  Android only: SMS reader → OTP firewall → on-device parse → raw SMS discarded       │
  └───────────────▲──────────────────────────────────────────────▲───────────────────────┘
                  │ pull ciphertext (TLS)                        │ public prices (no user data)
  ┌───────────────┴──────────────────┐            ┌──────────────┴───────────────────────┐
- │  INBOUND RELAY (serverless)       │            │  MARKET-DATA CACHE (serverless cron) │
+ │  INBOUND RELAY (one alias / mbx)  │            │  MARKET-DATA CACHE (serverless cron) │
  │  Cloudflare Email Routing →       │            │  AMFI NAVAll.txt (daily)             │
  │  Email Worker:                    │            │  NSE/BSE bhavcopy (EOD)              │
- │   • look up alias → device pubkey │            │  IBJA gold/silver, RBI ref USD/INR   │
+ │   • alias → per-mailbox pubkey    │            │  IBJA gold/silver, RBI ref USD/INR   │
  │   • sealed-box encrypt (X25519)   │            │  Served as static CDN JSON; device   │
  │   • store blob in R2, TTL 30 days │            │  fetches the full file → server never│
  │   • content-free FCM/APNs ping    │            │  learns which ISINs a user holds     │
  └───────────────▲──────────────────┘            └──────────────────────────────────────┘
-                 │ auto-forward (user-created filter)
-        User's Gmail / Outlook (unchanged, user keeps full control)
+                 │ auto-forward (intent filter, OTP-excluded) — one alias per mailbox
+   Gmail #1 · Gmail #2 · Outlook · iCloud · Zoho · Yahoo(Plus) …  (user keeps full control)
 ```
 
 **Key property:** a full server breach yields only ciphertext blobs + random aliases. No PAN, no names, no holdings.
 
 ---
 
-## 3. The Ingestion Layer — Solving "minimal setup + no passwords"
+## 3. The Ingestion Layer — Email Only, Any Sender, Many Mailboxes
 
-### 3.1 Email: the *Navras Relay Address* (recommended primary channel)
+**Scope decision (v0.2):** email is the *sole* automated channel. **SMS is out** — the Android build declares no `READ_SMS`/`RECEIVE_SMS` permission at all (publicly verifiable on the Play listing, which is itself a trust signal). A future paid tier may revisit SMS only behind the same OTP firewall described in §3.2 (Layer 2).
 
-Each install generates an anonymous alias, e.g. `k7f3x9qp@in.navras.app`, bound only to the device's public key. The user's own mailbox **forwards** only matching financial/travel senders to it.
+### 3.1 Multi-mailbox model: one vault, one relay address per mailbox
 
-**Why forwarding beats "Sign in with Google" (Gmail API):**
-- `gmail.readonly` / `gmail.metadata` are **restricted scopes**. Shipping them beyond 100 test users requires Google's annual **CASA security assessment** (third-party audited, recurring cost) — incompatible with a free app.
-- OAuth read access = access to the *entire* mailbox, including OTP emails. Forwarding = user-defined, least-privilege, revocable in one click.
-- IMAP + app password violates Axiom A2. Rejected.
+```
+            Vault (device master key K)
+     ┌───────────────┼────────────────┬──────────────────┐
+  Mailbox #1      Mailbox #2       Mailbox #3        Mailbox #n
+  Gmail personal  Gmail old        Yahoo             Outlook / iCloud / Zoho / Rediff
+     │               │                │                  │
+  alias a1@…      alias a2@…       alias a3@…         alias an@…
+  keypair HKDF(K,"mbx1")  …  (independent X25519 keypair per alias)
+```
 
-**Onboarding flow (≈ 3 minutes):**
-1. App shows the alias + a "Set up Gmail" button (opens Gmail web settings).
-2. User adds the alias as a forwarding address → Gmail sends a verification email to the alias → relay encrypts it → app decrypts locally, extracts the code and shows it with a copy button.
-3. User imports a **Navras-generated `mailFilters.xml`** (Gmail → Settings → Filters → Import) containing the curated sender allow-list with forward action. One file, ~150 senders (banks, card issuers, CAMS, KFintech, NSDL, CDSL, airlines, IRCTC, Google Play, Apple, OTT, utilities, insurers). If the import does not carry the forward action in a given Gmail build, fallback is a single manual filter with an `OR`-joined `from:` query that the app copies to clipboard.
-4. Outlook/Yahoo: equivalent rule instructions.
+- Each linked mailbox gets its **own random alias** (`q8m2ta@in.navras.app`, `zr41kd@in.navras.app`, …). Not `+tags` on one alias: some providers reject `+` in forwarding targets, and a shared prefix lets the server link mailboxes.
+- Each alias has its **own keypair derived from the device master key** → the relay cannot even tell that two aliases belong to the same person.
+- Benefits: **provenance** (every item shows which mailbox it came from), **per-mailbox revoke** (burn one alias without touching the others), **per-mailbox health monitoring**.
+- **Cross-mailbox dedup:** the same statement often reaches two inboxes. Primary key = original `Message-ID` header; fallback = hash(sender domain, normalised subject, date, attachment SHA-256).
+- **Silent-failure detection:** providers sometimes disable forwarding without notice. If a mailbox that normally delivers N items/week goes silent for 10+ days, the brief shows "Mailbox #2 may have stopped forwarding — re-check".
 
-**Backfill problem (forwarding only applies to new mail) — solutions:**
-- **MF/Stocks:** trigger an on-demand CAS (CAMS/KFintech "mailback" and NSDL/CDSL CAS request) — it lands in the inbox, gets forwarded, portfolio is live in minutes.
-- **Cards/bills:** next statement cycle (≤ 30 days), or user shares last statement PDF via the phone share sheet → Navras (parsed locally, never uploaded).
-- **Travel/subscriptions:** user forwards existing confirmations manually, or share sheet.
+### 3.2 Open-world capture: filter by *intent*, not by sender
 
-### 3.2 Statement passwords (the only "secrets" we touch)
-Indian statements use **derivable, low-sensitivity** passwords (PAN; PAN+DOB; first-4-of-name+DDMM; etc.). User enters PAN, DOB, name once → stored in Keychain/Keystore only → app derives per-issuer password patterns locally. These are not authentication credentials to any account.
+No fixed bank/airline allow-list. The mailbox-side filter captures **any sender** whose mail looks transactional, and explicitly excludes authentication mail. Three-layer funnel:
 
-### 3.3 SMS (Android only — iOS gives no third-party SMS access)
-- Google Play restricts `READ_SMS`; the **"SMS-based money management"** exception exists but needs a Permissions Declaration Form approval. Ship v1 without SMS; add in Phase 2.
-- **OTP firewall** (runs before anything is stored): only DLT sender IDs on the allow-list (e.g. `*-HDFCBK`); drop any message matching OTP/`one time`/`do not share`/`verification code`/4–8-digit standalone-code patterns; parse to a structured transaction; raw text discarded.
+**Layer 1 — Mailbox filter (broad, sender-agnostic).** Navras generates one provider-specific rule, roughly:
 
-### 3.4 Other channels
-- **Share sheet** (any PDF/image/email → Navras, parsed locally).
-- **Device calendar & contacts** (read-only, for birthdays and events).
-- **`.ics` upload** for family calendars.
+```
+(statement OR invoice OR receipt OR "payment due" OR "amount due" OR "due date"
+ OR renewal OR subscription OR "auto-debit" OR mandate OR premium OR EMI
+ OR booking OR "e-ticket" OR itinerary OR PNR OR reservation OR "boarding pass"
+ OR order OR "tax invoice" OR "policy" OR "contract note" OR CAS OR folio OR NAV
+ OR appointment OR "lab report" OR prescription)
+ -OTP -"one time password" -"verification code" -"security code" -"login code"
+ -"sign-in" -"password reset" -"reset your password" -"do not share"
+```
+plus `has:attachment filename:pdf` as a parallel rule (statements, e-tickets, invoices). Over-capture is acceptable; Layers 2–3 discard noise. Under-capture is fixed by the user forwarding any one-off mail manually to the same alias.
+
+**Layer 2 — On-device OTP / auth firewall (hard gate, runs before anything is stored).** Any decrypted email matching auth patterns (OTP keywords in any of EN/HI + regional variants, standalone 4–8 digit codes near "code/OTP", magic-login links, password-reset flows) is **destroyed unread** — not stored, not indexed, not shown. The relay copy is already gone after device ACK.
+
+**Layer 3 — Universal extraction (sender-agnostic, on-device).** In order of precision:
+1. **schema.org JSON-LD / microdata** embedded in HTML mail (`FlightReservation`, `TrainReservation`, `LodgingReservation`, `EventReservation`, `Invoice`, `Order`, `ParcelDelivery`). Most airlines, OTAs, e-commerce and many billers emit this for Gmail — works for senders we have never seen.
+2. **Generic financial-document extractor**: amount/currency, due date, min due, statement period, masked account/card numbers, PNR/flight-number regexes, policy/folio numbers — language-independent heuristics.
+3. **On-device LLM** (Gemini Nano / Apple Foundation Models) to classify into a Ras and fill the entity schema when 1–2 are inconclusive. Never a cloud model.
+4. **Precision templates** for high-volume senders (top card issuers, CAMS/KFintech, NSDL/CDSL CAS) — a *booster*, not a gate.
+
+**Learning loop (local only):** first item from an unknown sender lands in a **"New sources" tray** → user taps *Track / Ignore / Wrong category*. The choice becomes a local sender profile; "Ignore" also adds the sender to an auto-generated exclusion list the user can push back into the mailbox filter (Navras regenerates the rule). The app gets sharper per user without any data leaving the device.
+
+### 3.3 Provider capability matrix (to be verified hands-on in P0)
+
+| Provider | Filtered auto-forward | Notes / fallback |
+|---|---|---|
+| **Gmail** (incl. Workspace personal) | Yes — filter → "Forward to" (verified address) | Verification mail auto-captured by app. Filter importable via `mailFilters.xml`. |
+| **Outlook.com / Hotmail** | Yes — Inbox rule → "Forward to" | Microsoft restricts forwarding on some new/flagged accounts; work (M365) tenants usually block external auto-forward by policy — out of scope (personal only). |
+| **Yahoo Mail** | **Weak.** Free tier lost auto-forwarding (2021); filters can only move to folders | Options: (a) Yahoo Mail Plus forwarding (all mail → Layer 2 firewall does the heavy lifting), (b) manual forward of key mails, (c) share-sheet PDF import. No IMAP/app-password route (violates A2). |
+| **iCloud Mail** | Rules on iCloud.com support forwarding | Verify rule-level vs account-level forwarding behaviour. |
+| **Zoho Mail** | Filter → forward (verified address) | — |
+| **Rediffmail** | Unverified | Common among older Indian users; test in P0. |
+
+The onboarding screen is a **"+ Add mailbox"** loop: pick provider → app mints a new alias → shows provider-specific 3-step guide → auto-captures verification code → marks mailbox *Live* on first forwarded item.
+
+### 3.4 Statement passwords for unknown issuers
+Open-world senders mean unknown PDF password conventions. The user stores a small **identity profile** once (PAN, DOB, name, mobile last-4, card last-4s) in Keychain/Keystore. On a locked PDF the app tries the common Indian pattern family locally (PAN; PAN+DDMMYYYY; first-4-of-name + DDMM; DOB variants; mobile/card last-4 combos). On failure it asks once for that sender and remembers the *pattern*, not a plaintext copy per document. These are document-open passwords, not credentials to any account.
+
+### 3.5 Backfill (forwarding only covers new mail)
+- **Investments:** trigger an on-demand CAS (CAMS/KFintech mailback, NSDL/CDSL) → arrives in minutes → portfolio live.
+- **Cards/bills:** next cycle (≤ 30 days), or share last statement PDF to Navras.
+- **Travel/subscriptions:** manually forward existing confirmations to the mailbox's alias, or share sheet.
+
+### 3.6 Other (non-email) channels
+- **Share sheet** — any PDF/image/.eml → parsed locally.
+- **Device calendar & contacts** (read-only) for events and birthdays; **`.ics` upload** for family calendars.
 - **Health Connect / HealthKit** (optional).
-- **Account Aggregator (RBI AA framework)** — Phase 3 only. Becoming an FIU requires being a regulated entity; a free app must partner with a licensed FIU/TSP (Setu, Finvu, OneMoney, etc.). Doing so routes data through a third party → evaluate against Axiom A1 before adopting.
+- **Account Aggregator** — deferred (needs a licensed FIU partner; data would transit a third party, conflicting with A1).
 
-### 3.5 Subscriptions — the honest constraint
-There is **no public API** to read a user's Google Play / App Store subscriptions. Source of truth = receipt emails (`googleplay-noreply@google.com`, Apple `no_reply@email.apple.com`, merchant emails) + card-statement line-item recurrence detection (same merchant, ~30/365-day period). Deep-link to the Play/App Store subscription page for cancellation.
+### 3.7 Subscriptions — the honest constraint
+No public API exposes a user's Play Store / App Store subscriptions. Source of truth = receipt emails from *any* merchant (Layer 3 handles Google Play, Apple, OTT, SaaS uniformly) + recurrence detection on card-statement line items (same merchant, ~7/30/90/365-day period). Deep-link to the store's subscription page for cancellation.
 
 ---
 
@@ -127,7 +167,9 @@ There is **no public API** to read a user's Google Play / App Store subscription
 ## 5. Data Model (normalised)
 
 ```
-Source(id, channel[email|sms|share|manual|calendar], sender, received_at, hash)
+Mailbox(id, provider, label, alias, pubkey_ref, status[pending|live|silent|revoked], last_item_at)
+SenderProfile(id, sender_domain, decision[track|ignore], ras, pdf_pw_pattern)
+Source(id, channel[email|share|manual|calendar], mailbox_id, message_id, sender, received_at, hash)
 Obligation(id, ras, payee, amount, min_amount, currency, due_date, status, source_id)
 Account(id, type[card|bank|demat|folio|nps], institution, masked_no, limit)
 Holding(id, account_id, isin, scheme_or_symbol, units, avg_cost, last_price, priced_at)
@@ -138,16 +180,17 @@ Reminder(id, ras, title, rrule, next_fire_at, payload)   // meds, birthdays, doc
 Document(id, kind, title, expiry, encrypted_blob_ref)
 Note(id, body, tags, linked_entity)
 ```
-All tables live in SQLCipher. `Source.hash` dedupes re-forwarded emails.
+All tables live in SQLCipher. `Source.message_id` (fallback `hash`) dedupes the same email arriving via multiple mailboxes.
 
 ---
 
 ## 6. Security & Compliance
 
 - **Crypto:** libsodium — X25519 sealed boxes for relay; XChaCha20-Poly1305 for local blobs; DB key wrapped by Secure Enclave/StrongBox; biometric unlock; auto-lock.
-- **Relay hardening:** relay holds only `{alias → public key}`; blobs deleted after device ACK or 30 days; no logging of subjects/bodies; content-free push.
+- **Relay hardening:** relay holds only `{alias → public key}` (per-mailbox keys, unlinkable across aliases); blobs deleted after device ACK or 30 days; no logging of subjects/bodies; content-free push.
 - **Backup:** encrypted export to the user's own Google Drive `appDataFolder` / iCloud, with a user-held recovery phrase. Navras cannot restore without it (by design).
-- **Alias rotation / kill switch:** one tap burns the alias; forwarding then bounces.
+- **Alias rotation / kill switch:** one tap burns one mailbox's alias (or all); forwarding then bounces.
+- **No SMS permission** in either build; OTP/auth emails destroyed unread on device.
 - **India DPDP Act 2023 + DPDP Rules 2025:** as server never processes personal data in plaintext, Navras's role as Data Fiduciary is minimised; still publish a notice, consent screen, grievance contact, and deletion flow.
 - **Regulatory positioning:** information aggregation only → no SEBI IA/RA licence; no payments → no RBI PA licence; no AA → no NBFC-AA/FIU licence (until Phase 3).
 - **Open-source the parser + crypto modules** — the strongest trust signal for a free privacy app.
@@ -174,12 +217,12 @@ All tables live in SQLCipher. `Source.hash` dedupes re-forwarded emails.
 
 | Phase | Scope | Exit criterion |
 |------|-------|----------------|
-| **P0 — Foundations** (wks 1–3) | Vault, crypto, alias + relay, Gmail forwarding onboarding, parser framework | Forwarded email decrypts & renders on device; server holds only ciphertext |
-| **P1 — MVP "Morning Screen"** (wks 4–9) | Dinacharya, Dhan (top 10 card issuers), Sadasyata, Yatra, Kutumb, Swasthya meds, Smriti notes | 20 beta users onboard in < 5 min; daily brief accurate |
-| **P2 — Nivesh** (wks 10–14) | CAMS/KFin/NSDL/CDSL CAS parsers, AMFI/NSE revaluation, XIRR; Android SMS (post Play approval) | Portfolio matches CAS to the rupee |
+| **P0 — Foundations** (wks 1–3) | Vault, crypto, multi-alias relay, "+ Add mailbox" onboarding, OTP firewall, provider matrix verified hands-on | Mail from 2+ providers decrypts on device; zero OTP mails survive the firewall test corpus |
+| **P1 — MVP "Morning Screen"** (wks 4–9) | Universal extractor (JSON-LD + generic + on-device LLM), New-sources tray, Dinacharya, Dhan, Sadasyata, Yatra, Kutumb, Swasthya meds, Smriti notes | 20 beta users onboard in < 5 min; daily brief accurate |
+| **P2 — Nivesh** (wks 10–14) | CAMS/KFin/NSDL/CDSL CAS parsers, AMFI/NSE revaluation, XIRR | Portfolio matches CAS to the rupee |
 | **P3 — Depth** | Widgets, Wear OS/watchOS, multi-device E2E sync, document-expiry vault, optional AA partner | Public release on Play Store / App Store |
 
-**Parser coverage is the moat.** Each new bank/AMC/airline template is a small, testable unit; build a fixture corpus of redacted real emails and run it in CI.
+**Universal extraction is the moat.** Sender-agnostic Layer 3 must handle unseen senders; templates only raise precision. Maintain a redacted fixture corpus (incl. an adversarial OTP corpus for the firewall) and run it in CI.
 
 ---
 
@@ -189,6 +232,8 @@ All tables live in SQLCipher. `Source.hash` dedupes re-forwarded emails.
 |------|-----------|
 | Issuers change statement layouts | Template versioning + on-device LLM fallback + user "report parse error" (sends nothing; logs template id only) |
 | Gmail forwarding UX friction | Auto-captured verification code; filter XML import; video walkthrough |
-| Play SMS policy rejection | SMS is additive, not core; email covers ~80% of signal |
+| Open-world filter leaks a sensitive mail | Layer-2 firewall destroys auth mail unread; New-sources tray requires explicit Track; exclusion list fed back to the mailbox rule |
+| Yahoo free tier cannot auto-forward | Manual forward + share sheet; document clearly in onboarding |
+| Duplicate items across mailboxes | Message-ID + content-hash dedup |
 | Relay domain marked as spam/forwarding abuse | SPF/DKIM aligned domain, low-volume per alias, sender allow-list |
 | Lost phone = lost data | Encrypted user-owned backup + recovery phrase |
