@@ -9,7 +9,7 @@ import { convertEntity } from './convert';
 import { ruleCandidates } from './ingest/pwrule';
 import type { SectionId, EntityType } from './types';
 import { fxFromRates } from './money';
-import { registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
+import { lastStats, registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain } from './ingest/extract';
 import { scheduleAll } from './notify';
@@ -329,7 +329,23 @@ export const useStore = create<State>((set, get) => ({
     const seen = new Set(d.seenMessageIds);
     const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek) };
     const r = await ingestRawEmail(raw, ctx);
-    await get().update(v => { applyResult(v, r, mailboxId); v.seenMessageIds = [...seen].slice(-5000); });
+    await get().update(v => {
+      applyResult(v, r, mailboxId);
+      v.seenMessageIds = [...seen].slice(-5000);
+      // What happened to this mail, shown on the inbox page ("Recent mail").
+      const mb = mailboxId ? v.mailboxes.find(x => x.id === mailboxId) : undefined;
+      if (mb) {
+        const outcome = r.verification ? 'Forwarding confirmation captured'
+          : r.blocked.length ? 'Login/OTP email — destroyed unread'
+          : r.duplicates ? 'Duplicate of a mail already read'
+          : r.ignored ? 'Sender is ignored — kept under Review → Ignored'
+          : r.autoCommit.length ? `Added automatically (${r.autoCommit.map(x => x.section).join(', ')})`
+          : r.items.length ? `Waiting in Review (${r.items.map(x => x.section).join(', ')})`
+          : 'Nothing found in it';
+        const subj = r.blocked.length ? '(hidden)' : r.mails?.[0]?.subject || r.items[0]?.source.subject || '(no subject)';
+        mb.recent = [{ at: new Date().toISOString(), subject: subj, from: r.mails?.[0]?.from, outcome }, ...(mb.recent ?? [])].slice(0, 20);
+      }
+    });
     return r;
   },
 
@@ -499,7 +515,10 @@ export const useStore = create<State>((set, get) => ({
           total++;
         }
       }
-      await get().update(healthCheck);
+      await get().update(d => {
+        healthCheck(d);
+        for (const m of d.mailboxes) { const st = lastStats[m.alias]; if (st) m.relay = { received: st.received ?? 0, last: st.last, rejected: st.rejected, reason: st.reason, checkedAt: new Date().toISOString() }; }
+      });
       if (total || !silent) get().toast(total ? `${total} new email${total > 1 ? 's' : ''} processed on this phone` : 'All mailboxes up to date');
     } catch (e: any) {
       if (!silent) get().toast(`Sync failed: ${e.message}`, 'err');

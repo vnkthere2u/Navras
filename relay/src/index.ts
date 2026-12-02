@@ -82,6 +82,15 @@ async function confirmGmailForwarding(u: URL): Promise<{ ok: boolean; step: stri
   return { ok: !!r && r.ok, step: 'posted', status: r?.status };
 }
 
+/** Per-address delivery counter (no content, no sender): lets the phone tell "Gmail never forwarded" apart from "arrived". */
+async function aliasStat(env: Env, alias: string, ev: { rejected?: string }) {
+  const key = `aliasstat/${alias}`;
+  const cur = await env.BLOBS.get(key).then(o => (o ? o.json<{ received: number; last?: string; rejected?: number; lastRejected?: string; reason?: string }>() : { received: 0 })).catch(() => ({ received: 0 } as any));
+  const now = new Date().toISOString();
+  const next = ev.rejected ? { ...cur, rejected: (cur.rejected ?? 0) + 1, lastRejected: now, reason: ev.rejected } : { ...cur, received: (cur.received ?? 0) + 1, last: now };
+  await env.BLOBS.put(key, JSON.stringify(next));
+}
+
 /** Daily FX reference rates with INR as base. */
 async function refreshFx(env: Env): Promise<string> {
   const r = await fetch('https://open.er-api.com/v6/latest/INR', { headers: UA });
@@ -175,6 +184,7 @@ export default {
       if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
       await deleteAllForAlias(env, alias);
       await env.ALIASES.delete(`alias:${alias}`);
+      await env.BLOBS.delete(`aliasstat/${alias}`);
       return json({ ok: true });
     }
 
@@ -186,7 +196,8 @@ export default {
       if (id && !/^[\w-]+$/.test(id)) return json({ error: 'bad_id' }, 400);
       if (req.method === 'GET' && !id) {
         const list = await env.BLOBS.list({ prefix: `inbox/${alias}/`, limit: 200 });
-        return json({ items: list.objects.map(o => ({ id: o.key.split('/').pop(), size: o.size, at: o.uploaded })) });
+        const st = await env.BLOBS.get(`aliasstat/${alias}`);
+        return json({ items: list.objects.map(o => ({ id: o.key.split('/').pop(), size: o.size, at: o.uploaded })), stats: st ? await st.json() : { received: 0 } });
       }
       if (req.method === 'GET' && id) {
         const obj = await env.BLOBS.get(`inbox/${alias}/${id}`);
@@ -287,13 +298,14 @@ export default {
     const local = message.to.split('@')[0].toLowerCase().split('+')[0];
     const rec = await env.ALIASES.get<AliasRecord>(`alias:${local}`, 'json');
     if (!rec) { message.setReject('Unknown recipient'); return; }
-    if (message.rawSize > Number(env.MAX_MAIL_BYTES)) { message.setReject('Message too large'); return; }
-    if (await overLimit(env)) { message.setReject('Mailbox storage full (owner notified)'); return; }
+    if (message.rawSize > Number(env.MAX_MAIL_BYTES)) { await aliasStat(env, local, { rejected: 'too_large' }); message.setReject('Message too large'); return; }
+    if (await overLimit(env)) { await aliasStat(env, local, { rejected: 'storage_full' }); message.setReject('Mailbox storage full (owner notified)'); return; }
     const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
     const sealed = await sealToPublicKey(rec.pub, raw);
     raw.fill(0);
     const id = `${Date.now()}-${randomAlias(6)}`;
     await env.BLOBS.put(`inbox/${local}/${id}`, JSON.stringify(sealed), { httpMetadata: { contentType: 'application/json' } });
+    await aliasStat(env, local, {});
   },
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {

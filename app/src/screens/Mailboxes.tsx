@@ -265,6 +265,7 @@ export function MailboxDetail({ id }: { id: string }) {
 
       {mb.provider === 'gmail' && relayUrl && <GmailConnect id={mb.id} />}
       {verifyBlock}
+      <DeliveryCard mb={mb} />
       {mb.provider === 'gmail' ? (
         <details className="rounded-[22px] bg-[#191714]/[.03] px-4 py-3">
           <summary className="cursor-pointer text-[13.5px] font-bold text-[#6E675D]">Set it up by hand instead (needs a computer)</summary>
@@ -388,3 +389,42 @@ function GmailConnect({ id }: { id: string }) {
 const GoogleG = () => (
   <svg width="17" height="17" viewBox="0 0 48 48" aria-hidden><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
 );
+
+/** Did mail reach Navras, and what happened to it? Answers "why didn't my mail show up". */
+function DeliveryCard({ mb }: { mb: Mailbox }) {
+  const r = mb.relay;
+  const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
+  return (
+    <Card className="p-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-[14.5px] font-bold">Mail received</div>
+        <button onClick={() => useStore.getState().syncAll()} className="text-[12.5px] font-semibold underline">Check now</button>
+      </div>
+      {!r ? (
+        <p className="mt-1 text-[12.5px] text-slate-500">Tap Check now to see what has reached Navras.</p>
+      ) : r.received === 0 ? (
+        <div className="mt-2 rounded-2xl bg-[#F3D9A4]/60 p-3 text-[12.5px] leading-relaxed text-[#5A3A00]">
+          <b>No email has reached Navras from this inbox yet</b>, so {mb.provider === 'gmail' ? 'Gmail' : 'your mail service'} isn’t forwarding. Check:
+          <ol className="mt-1 list-decimal space-y-0.5 pl-4">
+            {mb.provider === 'gmail' && <li>Gmail (desktop site) → Settings → <b>Filters and Blocked Addresses</b> has a filter that says <b>Forward to {mb.alias}</b>. If not, import the Navras filter file (steps below).</li>}
+            <li>Forwarding only applies to emails that arrive <b>after</b> the filter was made — send a new test.</li>
+            <li>The test email should look like a bill or booking (words like bill, invoice, statement, booking, itinerary, PNR).</li>
+          </ol>
+        </div>
+      ) : (
+        <p className="mt-1 text-[12.5px] text-slate-500">{r.received} email{r.received === 1 ? '' : 's'} reached Navras · last {when(r.last)}{r.rejected ? ` · ${r.rejected} refused (${r.reason === 'too_large' ? 'too large' : 'storage full'})` : ''}</p>
+      )}
+      {(mb.recent?.length ?? 0) > 0 && (
+        <div className="mt-3 border-t border-[#EAE2D7] pt-2">
+          <div className="text-[12px] font-semibold text-[#6E675D]">Recent mail on this phone</div>
+          {mb.recent!.slice(0, 8).map((x, i) => (
+            <div key={i} className="border-b border-[#EAE2D7] py-2 last:border-0">
+              <div className="truncate text-[13px] font-semibold">{x.subject}</div>
+              <div className="text-[11.5px] text-[#6E675D]">{when(x.at)} · {x.outcome}</div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}

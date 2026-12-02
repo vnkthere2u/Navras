@@ -22,6 +22,8 @@ export interface Mailbox {
   lastItemAt?: string;
   itemCount: number;
   verification?: { code?: string; link?: string; at: string };
+  relay?: { received: number; last?: string; rejected?: number; reason?: string; checkedAt: string };   // what reached the server
+  recent?: { at: string; subject: string; from?: string; outcome: string }[];                          // last mails processed on this phone
   connected?: { via: 'gmail-api'; forwarding: 'accepted' | 'pending'; filter: boolean; at: string };
   sample?: boolean;
 }

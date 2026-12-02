@@ -17,11 +17,15 @@ export async function registerAlias(relayUrl: string): Promise<RelayAlias> {
   return { alias: j.alias, token: j.token, privateJwk };
 }
 
+export interface AliasStats { received: number; last?: string; rejected?: number; lastRejected?: string; reason?: string }
+export let lastStats: Record<string, AliasStats> = {};
+
 export async function pullInbox(relayUrl: string, alias: string, token: string, privateJwk: JsonWebKey): Promise<{ id: string; raw: Uint8Array }[]> {
   const headers = { authorization: `Bearer ${token}` };
   const list = await fetch(`${base(relayUrl)}/v1/inbox/${encodeURIComponent(alias)}`, { headers });
   if (!list.ok) throw new Error(`Inbox list failed (${list.status})`);
-  const { items } = (await list.json()) as { items: { id: string }[] };
+  const { items, stats } = (await list.json()) as { items: { id: string }[]; stats?: AliasStats };
+  if (stats) lastStats = { ...lastStats, [alias]: stats };
   const out: { id: string; raw: Uint8Array }[] = [];
   for (const it of items) {
     const r = await fetch(`${base(relayUrl)}/v1/inbox/${encodeURIComponent(alias)}/${encodeURIComponent(it.id)}`, { headers });

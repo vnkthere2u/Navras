@@ -36,6 +36,7 @@ export interface IngestResult {
   blocked: { subject: string; reason: string }[];
   ignored: number;
   ignoredItems?: PendingItem[];
+  mails?: { from?: string; subject: string }[];
   duplicates: number;
   verification?: { code?: string; link?: string };
   learnedPassword?: { sender: string; pattern?: string; password?: string };
@@ -87,6 +88,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     m.html = redactCodes(m.html);
     res.log.push('Delivery code removed from an order email');
   }
+  (res.mails ??= []).push({ from: m.from, subject: m.subject });
   const key = await dedupKey(m);
   if (ctx.seen.has(key)) { res.duplicates++; return; }
   ctx.seen.add(key);
@@ -182,6 +184,11 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     }
   }
 
+  // Never drop a mail silently: if nothing could be read from it, it still goes to Review.
+  if (drafts.length === 0) {
+    const body = (m.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
+    push(forced ?? 'notes', `Couldn’t tell what this is: ${m.subject || '(no subject)'}`, 0.2, 'note', { title: m.subject || 'Email', body });
+  }
   if (muted) { res.ignored++; (res.ignoredItems ??= []).push(...drafts.filter(d => !d.locked)); return; }
   if (profile?.decision === 'track' && drafts.every(d => !d.locked && !(d.missing?.length))) res.autoCommit.push(...drafts);
   else res.items.push(...drafts);
