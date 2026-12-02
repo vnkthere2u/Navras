@@ -4,7 +4,7 @@ import { Lock, Download, Upload, Bell, Server, KeyRound, Trash2, ShieldCheck, Sh
 import { useStore } from '../lib/store';
 import { exportVaultFile, importVaultFile } from '../lib/vault';
 import { planNotifications } from '../lib/notify';
-import { enablePush, disablePush, syncPushSchedule, pushSupported } from '../lib/push';
+import { enablePush, disablePush, syncPushSchedule, pushSupported, subscribeOwnerAlerts, fetchUsage } from '../lib/push';
 import { sampleEmails } from '../lib/demo';
 import { passwordCandidates } from '../lib/ingest/passwords';
 import { shortDate, timeOf } from '../lib/format';
@@ -71,6 +71,9 @@ export function Settings() {
         <Button full variant="secondary" onClick={() => update(d => { d.settings.relayUrl = relay.trim(); }).then(() => toast('Relay saved'))}><Server size={16} /> Save relay</Button>
       </Card>
 
+      <SectionTitle>Owner · server storage</SectionTitle>
+      <OwnerCard />
+
       <SectionTitle>Backup</SectionTitle>
       <Card className="space-y-2.5 p-5">
         <p className="text-[12.5px] text-slate-500">The backup file stays locked. Restoring it needs your passcode, so keep both safe.</p>
@@ -85,6 +88,53 @@ export function Settings() {
       </div>
       <p className="text-center text-[11px] text-slate-400">Navras v0.1 · information only, no advice or payments</p>
     </Screen>
+  );
+}
+
+function OwnerCard() {
+  const data = useStore(s => s.data);
+  const update = useStore(s => s.update);
+  const toast = useStore(s => s.toast);
+  const [code, setCode] = useState(data.admin?.code ?? '');
+  const [busy, setBusy] = useState(false);
+  const relay = data.settings.relayUrl;
+  const u = data.admin?.lastUsage;
+  const load = async (refresh = false, c = code) => {
+    if (!relay) return;
+    setBusy(true);
+    try {
+      const r = await fetchUsage(relay, c.trim(), refresh);
+      await update(d => { d.admin = { ...(d.admin ?? {}), code: c.trim(), lastUsage: { bytes: r.bytes, at: r.at, limitBytes: r.limitBytes, pct: r.pct, blocked: r.blocked } }; });
+    } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  const mb = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)} GB` : `${(b / 1024 ** 2).toFixed(1)} MB`);
+  return (
+    <Card className="space-y-3 p-5">
+      <p className="text-[12.5px] leading-relaxed text-slate-500">For the app owner. The relay checks storage every hour against your 10 GB plan. It alerts at 50% and then at 60, 70, 80, 90 and 100%, and pauses new data at 95% so the plan is never exceeded.</p>
+      {!data.admin?.code ? (
+        <div className="flex gap-2">
+          <input className="field" placeholder="Owner code (NAV-XXXX-XXXX)" value={code} onChange={e => setCode(e.target.value.toUpperCase())} autoCapitalize="characters" />
+          <Button onClick={() => load(false)} disabled={!code || busy}>Pair</Button>
+        </div>
+      ) : (
+        <>
+          {u && (
+            <div>
+              <div className="flex items-end justify-between"><span className="num text-[22px] font-bold">{u.pct}%</span><span className="text-[12px] text-slate-500">{mb(u.bytes)} of {mb(u.limitBytes)} · checked {timeOf(u.at)}</span></div>
+              <div className="mt-2 h-2.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full" style={{ width: `${Math.max(1, Math.min(100, u.pct))}%`, background: u.pct >= 90 ? '#DC2626' : u.pct >= 50 ? '#F59E0B' : '#10B981' }} /></div>
+              {u.blocked && <div className="mt-2 text-[12px] font-semibold text-red-600">New data is paused (storage above 95%).</div>}
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-2.5">
+            <Button variant="secondary" disabled={busy} onClick={() => load(true, data.admin!.code!)}>Check now</Button>
+            <Button variant={data.admin?.alertsOnThisPhone ? 'ghost' : 'primary'} disabled={busy} onClick={async () => {
+              try { await subscribeOwnerAlerts(relay!, data.admin!.code!); await update(d => { d.admin = { ...d.admin, alertsOnThisPhone: true }; }); toast('Storage alerts will come to this phone'); } catch (e: any) { toast(e.message, 'err'); }
+            }}>{data.admin?.alertsOnThisPhone ? 'Alerts on ✓' : 'Alert this phone'}</Button>
+          </div>
+        </>
+      )}
+    </Card>
   );
 }
 

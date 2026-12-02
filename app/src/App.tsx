@@ -6,7 +6,10 @@ import { Money } from './screens/Money';
 import { Investments } from './screens/Investments';
 import { Bills, Subscriptions } from './screens/BillsSubs';
 import { Travel } from './screens/Travel';
-import { Health, Notes } from './screens/HealthPeopleNotes';
+import { Notes } from './screens/HealthPeopleNotes';
+import { Health } from './screens/Health';
+import { Profile } from './screens/Profile';
+import { Orders } from './screens/Orders';
 import { People } from './screens/People';
 import { Mailboxes, AddMailbox, MailboxDetail } from './screens/Mailboxes';
 import { Inbox } from './screens/Inbox';
@@ -72,6 +75,8 @@ export default function App() {
     case 'settings': screen = <Settings />; break;
     case 'privacy': screen = <Privacy />; break;
     case 'lab': screen = <Lab />; break;
+    case 'profile': screen = <Profile />; break;
+    case 'orders': screen = <Orders />; break;
   }
 
   return (

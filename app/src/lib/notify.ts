@@ -6,6 +6,8 @@ import { Capacitor } from '@capacitor/core';
 import type { VaultData } from './types';
 import { addDays, todayIso, nextAnnual } from './format';
 import { fmtMoney } from './money';
+import { dosesOf } from './meds';
+import { status as cycleStatus } from './cycle';
 
 /** Is this medicine scheduled on that day (date range + chosen weekdays)? */
 export function medDueOn(m: { startDate: string; endDate?: string; days?: number[] }, day: string): boolean {
@@ -30,7 +32,7 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
     add(`brief-${day}`, 'Your Navras brief is ready', 'Today’s dues, trips, medicines and birthdays in one view.', atTime(day, v.settings.morningBriefTime));
     for (const m of v.medicines) {
       if (!medDueOn(m, day)) continue;
-      for (const time of m.times) add(`med-${m.id}-${day}-${time}`, `💊 Time for ${m.name}`, m.withFood && m.withFood !== 'any' ? `Take it ${m.withFood} food` : 'Tap to mark as taken', atTime(day, time));
+      for (const d of dosesOf(m, v.settings.mealTimes)) add(`med-${m.id}-${day}-${d.time}`, `💊 Time for ${m.name}`, d.slot ? d.label : 'Tap to mark as taken', atTime(day, d.time));
     }
   }
   const dueSoon = (due: string | undefined, key: string, title: string, body: string) => {
@@ -55,6 +57,15 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
       const day = addDays(t, i);
       if (new Date(`${day}T00:00:00`).getDay() === 0) add(`sweep-${mb.id}-${day}`, `1-minute sweep: ${mb.label}`, 'Search your inbox with the Navras query and forward new bills and statements.', atTime(day, '10:30'));
     }
+  }
+  for (const o of v.orders ?? []) {
+    if (!o.expected || ['delivered', 'cancelled', 'returned', 'refunded'].includes(o.status)) continue;
+    add(`order-${o.id}-${o.expected}`, `📦 Arriving today: ${o.items.slice(0, 40)}`, `${o.merchant}${o.courier ? ' via ' + o.courier : ''}`, atTime(o.expected, '08:00'));
+  }
+  // P-Track: discreet wording on purpose (lock screens are visible to others).
+  if (v.cycle?.remind && v.identity.gender === 'female') {
+    const st = cycleStatus(v.cycle);
+    if (st.nextStart && !st.lateBy) add(`cycle-${st.nextStart}`, 'Cycle reminder', 'Open Navras → Health → P-Track', atTime(addDays(st.nextStart, -2), '09:00'));
   }
   for (const n of v.notes) if (n.remindAt) add(`note-${n.id}`, n.title, n.body.slice(0, 80), atTime(n.remindAt.slice(0, 10), n.remindAt.length > 10 ? n.remindAt.slice(11, 16) : '09:00'));
   return out.sort((a, b) => +a.at - +b.at).slice(0, max); // iOS caps pending local notifications at 64

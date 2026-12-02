@@ -18,7 +18,7 @@ const MAX_ITEMS = 150;
 const MAX_AHEAD_MS = 15 * 864e5;
 
 const b64u = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...(b instanceof Uint8Array ? b : new Uint8Array(b)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-const fromB64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const fromB64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
 
 const slot = (ms: number) => {
   const d = new Date(ms);
@@ -48,7 +48,7 @@ async function clearSchedule(env: PushEnv, deviceId: string) {
 }
 
 /** Replace a device's whole schedule. */
-export async function putSchedule(env: PushEnv, deviceId: string, body: { endpoint: string; items: { id: string; at: number; body: string; urgent?: boolean }[] }): Promise<number> {
+export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string, body: { endpoint: string; items: { id: string; at: number; body: string; urgent?: boolean }[] }): Promise<number> {
   let host: string;
   try { const u = new URL(body.endpoint); if (u.protocol !== 'https:') throw 0; host = u.hostname; } catch { throw new Error('bad_endpoint'); }
   if (!PUSH_HOSTS.some(re => re.test(host))) throw new Error('unsupported_push_service');
@@ -69,6 +69,41 @@ export async function putSchedule(env: PushEnv, deviceId: string, body: { endpoi
 export async function deleteDevice(env: PushEnv, deviceId: string) {
   await clearSchedule(env, deviceId);
   await env.ALIASES.delete(`dev:${deviceId}`);
+}
+
+const te = new TextEncoder();
+const concat = (...p: Uint8Array[]) => { const o = new Uint8Array(p.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of p) { o.set(x, i); i += x.length; } return o; };
+async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, n: number) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, n * 8));
+}
+/** RFC 8291 aes128gcm (same as the app's encryptPush) — used only for owner system alerts. */
+export async function encryptPush(payload: string, uaPublic: Uint8Array, auth: Uint8Array): Promise<Uint8Array> {
+  const as = (await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
+  const asPublic = new Uint8Array((await crypto.subtle.exportKey('raw', as.publicKey)) as ArrayBuffer);
+  const uaKey = await crypto.subtle.importKey('raw', uaPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ecdh = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey } as any, as.privateKey, 256));
+  const ikm = await hkdf(auth, ecdh, concat(te.encode('WebPush: info\0'), uaPublic, asPublic), 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, concat(te.encode(payload), new Uint8Array([2]))));
+  const header = new Uint8Array(21); header.set(salt, 0); new DataView(header.buffer).setUint32(16, 4096); header[20] = 65;
+  return concat(header, asPublic, ct);
+}
+
+async function deliver(env: PushEnv, endpoint: string, body: Uint8Array): Promise<Response> {
+  return fetch(endpoint, {
+    method: 'POST',
+    headers: { authorization: `vapid t=${await vapidJwt(env, new URL(endpoint).origin)}, k=${env.VAPID_PUBLIC}`, 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '86400', urgency: 'high' },
+    body
+  });
+}
+
+export async function pushToSubscription(env: PushEnv, sub: { endpoint: string; p256dh: string; auth: string }, msg: object): Promise<number> {
+  const body = await encryptPush(JSON.stringify(msg), fromB64(sub.p256dh), fromB64(sub.auth));
+  return (await deliver(env, sub.endpoint, body)).status;
 }
 
 let signingKey: CryptoKey | undefined;

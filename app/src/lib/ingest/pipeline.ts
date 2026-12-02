@@ -8,6 +8,7 @@ import type { IdentityProfile, PendingItem, SenderProfile, SourceRef, SectionId,
 import { parseMime, type ParsedMail } from './mime';
 import { otpFirewall, isForwardingVerification, extractVerification } from './firewall';
 import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
+import { ldToOrder, STATUS_LABEL } from './orders';
 import { extractGeneric, senderDomain, senderName, classify } from './extract';
 import { extractPdfText } from './pdf';
 import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } from './invest';
@@ -94,6 +95,8 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   for (const e of extractJsonLd(m.html)) {
     const trip = ldToTrip(e);
     if (trip?.start) { push('travel', `${trip.title}${trip.pnr ? ' · PNR ' + trip.pnr : ''}`, 0.95, 'trip', trip); continue; }
+    const ord = ldToOrder(e, m.date ?? new Date().toISOString());
+    if (ord) { push('orders', `${ord.merchant}: ${ord.items} · ${STATUS_LABEL[ord.status]}`, 0.95, 'order', ord); continue; }
     const inv = ldToInvoice(e);
     if (inv) push(forced ?? 'bills', inv.payee, 0.9, 'bill', { ...inv, category: 'other' }, { missing: inv.dueDate ? [] : ['dueDate'] });
   }

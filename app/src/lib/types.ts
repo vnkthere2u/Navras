@@ -2,7 +2,7 @@
 
 export type SectionId =
   | 'today' | 'money' | 'investments' | 'bills' | 'subscriptions'
-  | 'travel' | 'health' | 'people' | 'notes';
+  | 'travel' | 'health' | 'people' | 'notes' | 'orders';
 
 export type Provider = 'gmail' | 'outlook' | 'yahoo' | 'icloud' | 'zoho' | 'rediff' | 'other';
 
@@ -110,7 +110,8 @@ export interface Trip extends Base {
 export interface Medicine extends Base {
   name: string;
   dose?: string;
-  times: string[];
+  times: string[];            // custom clock times (HH:MM)
+  slots?: MealSlot[];         // meal-relative times, resolved with the profile's meal times
   days?: number[];            // 0=Sun … 6=Sat; empty/undefined = every day            // "08:00", "21:00"
   startDate: string;
   endDate?: string;
@@ -156,10 +157,45 @@ export interface PendingItem {
   locked?: { blobId: string; filename: string; sender: string }; // password-protected PDF waiting for the user
 }
 
-export type EntityType = 'card' | 'bill' | 'subscription' | 'holding' | 'trip' | 'person' | 'note' | 'locked';
+export type EntityType = 'card' | 'bill' | 'subscription' | 'holding' | 'trip' | 'person' | 'note' | 'order' | 'locked';
+
+export type MealSlot = 'wake' | 'before_breakfast' | 'after_breakfast' | 'before_lunch' | 'after_lunch' | 'before_dinner' | 'after_dinner' | 'bedtime';
+
+export interface MealTimes { wake: string; breakfast: string; lunch: string; dinner: string; bedtime: string; beforeMins: number; afterMins: number }
+
+export type OrderStatus = 'ordered' | 'shipped' | 'out_for_delivery' | 'delivered' | 'cancelled' | 'returned' | 'refunded' | 'delayed';
+
+export interface Order extends Base {
+  merchant: string;
+  orderId?: string;
+  items: string;
+  status: OrderStatus;
+  statusAt: string;
+  expected?: string;          // expected delivery date (YYYY-MM-DD)
+  courier?: string;
+  trackingNo?: string;
+  trackUrl?: string;
+  amount?: number;
+  currency?: string;
+  kind?: 'shopping' | 'food' | 'grocery' | 'parcel';
+  history: { status: OrderStatus; at: string; note?: string }[];
+}
+
+export interface CycleData {
+  periods: { start: string; end?: string }[];   // logged periods (YYYY-MM-DD)
+  cycleLength?: number;       // user override, else learned from history
+  periodLength?: number;
+  remind?: boolean;           // discreet reminder before the expected start
+  skipped?: string[];         // expected starts the user marked as missed/skipped
+}
+
+export interface SosContact { id: string; name: string; phone: string; relation?: string }
+
+export type Gender = 'female' | 'male' | 'other';
 
 export interface IdentityProfile {
   fullName?: string;
+  gender?: Gender;
   pan?: string;
   dob?: string;               // YYYY-MM-DD
   mobileLast4?: string;
@@ -169,6 +205,9 @@ export interface IdentityProfile {
 
 export interface Settings {
   relayUrl?: string;
+  mealTimes?: MealTimes;
+  sosEnabled?: boolean;
+  theme?: string;
   relayDomain: string;
   morningBriefTime: string;
   currency: 'INR';
@@ -194,5 +233,9 @@ export interface VaultData {
   log: { at: string; text: string; kind: 'info' | 'blocked' | 'error' }[];
   history: { date: string; value: number; invested: number }[]; // daily portfolio snapshots
   fx?: { inrPer: Record<string, number>; at: string; source: 'live' | 'fallback' };
+  orders?: Order[];
+  cycle?: CycleData;
+  sos?: { contacts: SosContact[]; message?: string; lastUsed?: string };
+  admin?: { code?: string; alertsOnThisPhone?: boolean; lastUsage?: { bytes: number; at: string; limitBytes: number; pct: number; blocked: boolean } };
   push?: { deviceId: string; token: string; endpoint?: string; enabled: boolean; lastSync?: string };
 }

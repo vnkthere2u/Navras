@@ -3,7 +3,7 @@
 import type { EntityType, SectionId } from './types';
 
 export const SECTION_ENTITY: Partial<Record<SectionId, EntityType>> = {
-  money: 'card', bills: 'bill', subscriptions: 'subscription', travel: 'trip', health: 'note', notes: 'note', investments: 'holding', people: 'person'
+  money: 'card', orders: 'order', bills: 'bill', subscriptions: 'subscription', travel: 'trip', health: 'note', notes: 'note', investments: 'holding', people: 'person'
 };
 
 /** Categories an item can be moved to from the Review tray or a detail sheet. */

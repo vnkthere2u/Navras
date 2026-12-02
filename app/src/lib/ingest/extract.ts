@@ -3,6 +3,7 @@
 
 import type { SectionId, EntityType } from '../types';
 import { parseMoney, allMoney, dominantCurrency, type Money } from '../money';
+import { parseOrder, STATUS_LABEL } from './orders';
 
 const MONTHS: Record<string, number> = {
   jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11
@@ -170,7 +171,8 @@ const SIGNALS: Record<Exclude<SectionId, 'today' | 'people' | 'notes'>, RegExp[]
   subscriptions: [/subscription/i, /renew(al|ed|s)?/i, /membership/i, /google\s+play/i, /app\s+store|apple\s+(services|media)/i, /your\s+plan/i, /recurring/i, /auto[\s-]?renew/i, /billing\s+cycle/i, /\/\s?(mo|month|yr|year)\b/i],
   travel: [/e-?ticket/i, /\bPNR\b/, /boarding\s+pass/i, /itinerary/i, /flight/i, /booking\s+confirm/i, /hotel/i, /web\s+check-?in/i, /IRCTC/i, /reservation/i, /departure/i],
   bills: [/\bbill\b/i, /invoice/i, /premium/i, /\bEMI\b/i, /electricity/i, /broadband|fibre|fiber/i, /postpaid/i, /insurance/i, /\brent\b/i, /property\s+tax/i, /gas\s+connection/i, /water\s+bill/i, /school\s+fee/i, /due\s+date/i],
-  health: [/appointment/i, /lab\s+report/i, /prescription/i, /pharmacy/i, /diagnostic/i, /consultation/i, /vaccin/i]
+  health: [/appointment/i, /lab\s+report/i, /prescription/i, /pharmacy/i, /diagnostic/i, /consultation/i, /vaccin/i],
+  orders: [/order\s+(?:placed|confirmed|#|id|no|number|received|delivered)/i, /\bshipped\b|dispatched/i, /out\s+for\s+delivery/i, /\bdelivered\b/i, /tracking\s+(?:id|number|no)|\bAWB\b/i, /arriving/i, /your\s+(?:order|package|parcel|shipment)/i, /swiggy|zomato|blinkit|zepto|instamart|bigbasket/i]
 };
 
 export function classify(subject: string, text: string): { section: SectionId; scores: Record<string, number> } {
@@ -181,6 +183,9 @@ export function classify(subject: string, text: string): { section: SectionId; s
   }
   if (scores.money >= 4) scores.bills -= 2;
   if (scores.subscriptions >= 4 && !/\bbill\b|due\s+date/i.test(subject)) scores.bills -= 1;
+  // Shipment wording in the subject beats generic 'invoice'/'booking' words in order emails.
+  if (/shipped|dispatched|out for delivery|delivered|arriving|order (?:placed|confirmed)|your order/i.test(subject)) scores.orders += 4;
+  if (scores.orders >= 4) { scores.bills -= 2; scores.travel -= 2; }
   const best = Object.entries(scores).sort((a, b) => b[1] - a[1])[0];
   return { section: (best && best[1] > 0 ? best[0] : 'notes') as SectionId, scores };
 }
@@ -284,6 +289,11 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
     };
     const missing = (['amount', 'dueDate'] as const).filter(k => data[k] == null && !(k === 'dueDate' && data.paid));
     return { section, confidence: missing.length ? 0.55 : 0.85, entity: { type: 'bill', data }, summary: `${who}`, missing };
+  }
+  if (section === 'orders') {
+    const o = parseOrder(who, from, subject, text, receivedAt ?? new Date().toISOString());
+    if (!o) return undefined;
+    return { section, confidence: 0.85, entity: { type: 'order', data: o }, summary: `${o.merchant}: ${o.items} · ${STATUS_LABEL[o.status]}`, missing: [] };
   }
   if (section === 'investments') return undefined; // handled by the investments extractor
   return { section: 'notes', confidence: 0.2, entity: { type: 'note', data: { title: subject || 'Email', body: text.slice(0, 800) } }, summary: subject || 'Unclassified email' };

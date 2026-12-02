@@ -220,13 +220,15 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
   );
 }
 
-export function Field({ label, children, hint }: { label: string; children: ReactNode; hint?: string }) {
+export function Field({ label, children, hint, group }: { label: string; children: ReactNode; hint?: string; group?: boolean }) {
+  // `group` = a set of buttons: render a <div> so tapping the caption doesn't press the first button.
+  const Tag = group ? 'div' : 'label';
   return (
-    <label className="block">
+    <Tag className="block">
       <div className="mb-1.5 text-[12.5px] font-semibold text-slate-600">{label}</div>
       {children}
       {hint && <div className="mt-1 text-[11.5px] text-slate-400">{hint}</div>}
-    </label>
+    </Tag>
   );
 }
 

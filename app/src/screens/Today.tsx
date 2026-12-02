@@ -1,5 +1,10 @@
 import { useMemo, useState } from 'react';
 import { WishSheet } from './People';
+import { SosButton, useSos } from '../components/Sos';
+import { arrivingToday, Progress } from './Orders';
+import { STATUS_LABEL } from '../lib/ingest/orders';
+import { Package } from 'lucide-react';
+import { UserRound } from 'lucide-react';
 import clsx from 'clsx';
 import { RefreshCw, Inbox, AlertTriangle, ChevronRight, Check, Pill as PillIcon, ShieldCheck, Plane } from 'lucide-react';
 import { useStore } from '../lib/store';
@@ -9,6 +14,7 @@ import { SECTIONS, section } from '../lib/sections';
 import { Card, IconTile, SectionTitle, Pill, SourceChip, Sparkline, dueTone, SampleTag } from '../components/ui';
 import { fmtMoney } from '../lib/money';
 import { medDueOn } from '../lib/notify';
+import { dosesOf } from '../lib/meds';
 import { Logo } from './Welcome';
 import type { SectionId } from '../lib/types';
 
@@ -19,6 +25,7 @@ export function Today() {
   const syncing = useStore(s => s.syncing);
   const update = useStore(s => s.update);
   const [wishId, setWishId] = useState<string | null>(null);
+  const sos = useSos();
   const t = todayIso();
   const snap = useMemo(() => snapshot(data), [data]);
   const timeline = useMemo(() => buildTimeline(data, 21), [data]);
@@ -26,7 +33,7 @@ export function Today() {
   const pendingMb = data.mailboxes.filter(m => m.status === 'pending');
   const name = data.identity.fullName?.split(' ')[0];
 
-  const meds = data.medicines.flatMap(m => medDueOn(m, t) ? m.times.map(time => ({ m, time, done: m.taken[t]?.includes(time) })) : [])
+  const meds = data.medicines.flatMap(m => medDueOn(m, t) ? dosesOf(m, data.settings.mealTimes).map(d => ({ m, time: d.time, label: d.slot ? d.label : '', done: m.taken[t]?.includes(d.time) })) : [])
     .sort((a, b) => a.time.localeCompare(b.time));
 
   const toggleMed = (id: string, time: string) => update(d => {
@@ -60,6 +67,8 @@ export function Today() {
           {data.settings.demo && <Pill tone="violet">Sample</Pill>}
         </div>
         <div className="flex gap-2">
+          {sos.visible && !sos.senior && <SosButton compact />}
+          <button onClick={() => go({ name: 'profile' })} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-sm ring-1 ring-slate-900/5" aria-label="Profile"><UserRound size={18} className="text-slate-600" /></button>
           <button onClick={() => go({ name: 'inbox' })} className="pressable relative grid h-10 w-10 place-items-center rounded-full bg-white shadow-sm ring-1 ring-slate-900/5" aria-label="New sources">
             <Inbox size={18} className="text-slate-600" />
             {data.pending.length > 0 && <span className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-rose-500 px-1 text-[10.5px] font-bold text-white ring-2 ring-white">{data.pending.length}</span>}
@@ -109,6 +118,23 @@ export function Today() {
             </div>
           </div>
         </div>
+
+        {sos.senior && <div className="rise rise-1"><SosButton /></div>}
+
+        {/* Deliveries arriving today */}
+        {(data.orders ?? []).filter(o => arrivingToday(o, t)).length > 0 && (
+          <Card onClick={() => go({ name: 'orders' })} className="rise-2 p-4" style={{ background: 'linear-gradient(135deg,#F0FDFA,#fff)' }}>
+            <div className="mb-2 flex items-center gap-2 text-[13px] font-bold text-teal-700"><Package size={16} /> Arriving today</div>
+            {(data.orders ?? []).filter(o => arrivingToday(o, t)).map(o => (
+              <div key={o.id} className="border-t border-teal-100 py-2.5 first:border-0">
+                <div className="flex items-center justify-between gap-2"><span className="truncate text-[14px] font-semibold">{o.items}</span><span className="shrink-0 text-[11.5px] font-semibold text-teal-700">{STATUS_LABEL[o.status]}</span></div>
+                <div className="mb-1.5 text-[12px] text-slate-500">{o.merchant}{o.courier ? ` · ${o.courier}` : ''}</div>
+                <Progress o={o} />
+              </div>
+            ))}
+          </Card>
+        )}
+
 
         {data.settings.demo && (
           <Card className="rise-2 flex items-center gap-3 border border-dashed border-amber-300 p-4" style={{ background: '#FFFBEB' }}>
@@ -163,14 +189,14 @@ export function Today() {
           <>
             <SectionTitle action={<button onClick={() => go({ name: 'health' })} className="text-[12.5px] font-semibold text-rose-600">Health</button>}>Medicines today</SectionTitle>
             <div className="no-scrollbar -mx-4 flex gap-2.5 overflow-x-auto px-4 pb-1">
-              {meds.map(({ m, time, done }) => (
+              {meds.map(({ m, time, label, done }) => (
                 <button key={m.id + time} onClick={() => toggleMed(m.id, time)} className={clsx('pressable card flex min-w-[150px] items-center gap-3 p-3 text-left', done && 'opacity-60')}>
                   <div className={clsx('grid h-9 w-9 place-items-center rounded-xl transition-colors', done ? 'bg-emerald-500 text-white' : 'bg-rose-50 text-rose-600')}>
                     {done ? <Check size={18} strokeWidth={3} /> : <PillIcon size={18} />}
                   </div>
                   <div>
                     <div className={clsx('text-[13.5px] font-semibold', done && 'line-through')}>{m.name}</div>
-                    <div className="num text-[11.5px] text-slate-500">{time}{m.withFood && m.withFood !== 'any' ? ` · ${m.withFood} food` : ''}</div>
+                    <div className="num text-[11.5px] text-slate-500">{time}{label ? ` · ${label}` : ''}</div>
                   </div>
                 </button>
               ))}
@@ -220,7 +246,7 @@ export function Today() {
 
         {/* Sections */}
         <SectionTitle>Everything</SectionTitle>
-        <div className="grid grid-cols-4 gap-2.5">
+        <div className="grid grid-cols-3 gap-2.5">
           {SECTIONS.filter(s => s.id !== 'today').map((s, i) => (
             <button key={s.id} onClick={() => go(routeFor(s.id))} className={clsx('pressable card rise flex flex-col items-center gap-2 px-1 py-3.5', `rise-${Math.min(6, i + 1)}`)}>
               <IconTile meta={s} size={38} />

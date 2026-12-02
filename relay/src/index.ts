@@ -10,6 +10,7 @@
 
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { registerDevice, authDevice, putSchedule, deleteDevice, sendDue } from './push';
+import { checkUsage, currentUsage, overLimit, addAdminSub, HARD_STOP_PCT } from './usage';
 
 export interface Env {
   ALIASES: KVNamespace;
@@ -19,6 +20,10 @@ export interface Env {
   RETENTION_DAYS: string;
   VAPID_PUBLIC: string;
   VAPID_PRIVATE_JWK: string;
+  STORAGE_LIMIT_GB?: string;
+  ADMIN_CODE?: string;
+  ALERT_EMAIL?: string;
+  ALERT_MAILER?: SendEmail;
 }
 
 interface AliasRecord { pub: JsonWebKey; tokenHash: string; createdAt: string }
@@ -180,6 +185,20 @@ export default {
       return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600', ...cors } });
     }
 
+    // ---- Owner: storage usage ----
+    if (parts[1] === 'admin') {
+      const code = req.headers.get('x-admin-code') ?? '';
+      if (!env.ADMIN_CODE || code !== env.ADMIN_CODE) return json({ error: 'unauthorised' }, 401);
+      if (parts[2] === 'usage' && req.method === 'GET') return json((await currentUsage(env)) ?? (await checkUsage(env)));
+      if (parts[2] === 'usage' && req.method === 'POST') return json(await checkUsage(env));
+      if (parts[2] === 'subscribe' && req.method === 'POST') {
+        const b = await req.json<{ endpoint: string; p256dh: string; auth: string }>();
+        if (!/^https:\/\//.test(b.endpoint ?? '') || !b.p256dh || !b.auth) return json({ error: 'bad_request' }, 400);
+        await addAdminSub(env, b);
+        return json({ ok: true });
+      }
+    }
+
     // ---- Push reminders ----
     if (parts[1] === 'push' && parts[2] === 'vapid' && req.method === 'GET') return json({ publicKey: env.VAPID_PUBLIC });
     if (parts[1] === 'devices' && req.method === 'POST' && parts.length === 2) {
@@ -193,6 +212,7 @@ export default {
     }
     if (parts[1] === 'push' && parts[2] && parts[3] === 'schedule' && req.method === 'PUT') {
       if (!(await authDevice(env, parts[2], req))) return json({ error: 'unauthorised' }, 401);
+      if (await overLimit(env)) return json({ error: 'storage_full', message: `Server storage is above ${HARD_STOP_PCT}% — reminders paused` }, 507);
       try {
         const n = await putSchedule(env, parts[2], await req.json());
         return json({ ok: true, scheduled: n });
@@ -222,6 +242,7 @@ export default {
     const rec = await env.ALIASES.get<AliasRecord>(`alias:${local}`, 'json');
     if (!rec) { message.setReject('Unknown recipient'); return; }
     if (message.rawSize > Number(env.MAX_MAIL_BYTES)) { message.setReject('Message too large'); return; }
+    if (await overLimit(env)) { message.setReject('Mailbox storage full (owner notified)'); return; }
     const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
     const sealed = await sealToPublicKey(rec.pub, raw);
     raw.fill(0);
@@ -231,6 +252,7 @@ export default {
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
     if (controller.cron === '* * * * *') { await sendDue(env); return; }
+    if (controller.cron === '17 * * * *') { await checkUsage(env); return; }
     await refreshAmfi(env).catch(() => { /* retry next night; last good copy keeps serving */ });
     await refreshEquity(env).catch(() => {});
     await refreshFx(env).catch(() => {});

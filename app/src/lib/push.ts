@@ -100,3 +100,24 @@ export async function syncPushSchedule(v: VaultData, extra: { id: string; at: Da
   lastHash = hash;
   return items.length;
 }
+
+/** Owner only: receive server alerts (storage) on this phone. Shares this browser's push keys with the relay. */
+export async function subscribeOwnerAlerts(relayUrl: string, code: string): Promise<void> {
+  if (!pushSupported()) throw new Error('This browser can’t receive push notifications');
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Allow notifications for Navras first');
+  const sub = await subscription(relayUrl, true);
+  if (!sub) throw new Error('Could not subscribe to push');
+  const r = await fetch(`${base(relayUrl)}/v1/admin/subscribe`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-admin-code': code },
+    body: JSON.stringify({ endpoint: sub.endpoint, p256dh: b64u(sub.getKey('p256dh')!), auth: b64u(sub.getKey('auth')!) })
+  });
+  if (r.status === 401) throw new Error('Wrong owner code');
+  if (!r.ok) throw new Error(`Relay error ${r.status}`);
+}
+
+export async function fetchUsage(relayUrl: string, code: string, refresh = false) {
+  const r = await fetch(`${base(relayUrl)}/v1/admin/usage`, { method: refresh ? 'POST' : 'GET', headers: { 'x-admin-code': code } });
+  if (r.status === 401) throw new Error('Wrong owner code');
+  if (!r.ok) throw new Error(`Relay error ${r.status}`);
+  return (await r.json()) as { bytes: number; limitBytes: number; pct: number; at: string; blocked: boolean; alerted: number };
+}

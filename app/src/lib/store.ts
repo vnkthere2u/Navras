@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note } from './types';
+import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order } from './types';
+import { STATUS_RANK } from './ingest/orders';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob } from './vault';
 import { demoVault } from './demo';
 import { ingestRawEmail, ingestFile, unlockPdf, type IngestResult, type IngestContext } from './ingest/pipeline';
@@ -18,7 +19,7 @@ export type Route =
   | { name: 'today' } | { name: 'money' } | { name: 'investments' } | { name: 'bills' } | { name: 'subscriptions' }
   | { name: 'travel' } | { name: 'health' } | { name: 'people' } | { name: 'notes' } | { name: 'more' }
   | { name: 'mailboxes' } | { name: 'addMailbox' } | { name: 'mailbox'; id: string } | { name: 'inbox' }
-  | { name: 'settings' } | { name: 'privacy' } | { name: 'lab' };
+  | { name: 'settings' } | { name: 'privacy' } | { name: 'lab' } | { name: 'profile' } | { name: 'orders' };
 
 interface Toast { id: number; text: string; tone?: 'ok' | 'warn' | 'err' }
 
@@ -100,6 +101,24 @@ function commit(d: VaultData, p: PendingItem) {
     }
     case 'person': d.people.push({ ...base, ...e } as Person); break;
     case 'note': d.notes.push({ ...base, body: '', ...e } as Note); break;
+    case 'order': {
+      d.orders ??= [];
+      const at = p.source.receivedAt ?? new Date().toISOString();
+      const norm = (s?: string) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 30);
+      const existing = d.orders.find(o => (e.orderId && o.orderId === e.orderId) || (!e.orderId && o.merchant === e.merchant && norm(o.items) === norm(e.items) && o.status !== 'delivered'))
+        ?? (e.trackingNo ? d.orders.find(o => o.trackingNo === e.trackingNo) : undefined);
+      if (existing) {
+        const newer = at >= existing.statusAt || STATUS_RANK[e.status as Order['status']] > STATUS_RANK[existing.status];
+        for (const k of ['expected', 'courier', 'trackingNo', 'trackUrl', 'amount', 'currency', 'orderId'] as const) if (e[k] != null && (newer || existing[k] == null)) (existing as any)[k] = e[k];
+        if (existing.items.length < 4 || /^(order|your order)/i.test(existing.items)) existing.items = e.items;
+        if (newer) { existing.status = e.status; existing.statusAt = at; }
+        if (!existing.history.some(h => h.status === e.status)) existing.history = [...existing.history, { status: e.status, at }].sort((a, b) => a.at.localeCompare(b.at));
+        existing.source = p.source;
+      } else {
+        d.orders.push({ ...base, ...e, statusAt: at, history: [{ status: e.status, at }] } as Order);
+      }
+      break;
+    }
     case 'locked': break;
   }
 }
@@ -348,9 +367,9 @@ export const useStore = create<State>((set, get) => ({
     let n = 0;
     await get().update(d => {
       const isSample = (x: { source?: { sample?: boolean } }) => !!x.source?.sample;
-      for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending'] as const) {
-        const before = (d[k] as any[]).length;
-        (d as any)[k] = (d[k] as any[]).filter(x => !isSample(x));
+      for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders'] as const) {
+        const before = ((d[k] ?? []) as any[]).length;
+        (d as any)[k] = ((d[k] ?? []) as any[]).filter(x => !isSample(x));
         n += before - (d[k] as any[]).length;
       }
       const sampleMb = d.mailboxes.filter(m => (m as any).sample);

@@ -7,6 +7,7 @@ export const INTENT_TERMS = [
   'statement', 'invoice', 'receipt', '"payment due"', '"amount due"', '"due date"', 'renewal', 'subscription',
   '"auto-debit"', 'mandate', 'premium', 'EMI', 'booking', '"e-ticket"', 'itinerary', 'PNR', 'reservation',
   '"boarding pass"', '"tax invoice"', '"contract note"', 'folio', 'NAV', '"order confirmation"',
+  'shipped', 'dispatched', '"out for delivery"', 'delivered', '"your order"', 'tracking', 'arriving',
   'appointment', '"lab report"', 'prescription', 'bill'
 ];
 
@@ -55,7 +56,7 @@ export const RULE_EXCEPTIONS = EXCLUDE_TERMS.map(t => t.replace(/"/g, ''));
 
 /** Yahoo Mail search (free tier cannot auto-forward): user runs this search, selects, forwards. */
 export function yahooSearch(): string {
-  return 'statement OR invoice OR receipt OR "payment due" OR renewal OR subscription OR premium OR booking OR "e-ticket" OR PNR OR folio OR bill';
+  return 'statement OR invoice OR receipt OR "payment due" OR renewal OR subscription OR premium OR booking OR "e-ticket" OR PNR OR folio OR bill OR shipped OR delivered OR "your order"';
 }
 
 export interface ProviderGuide {

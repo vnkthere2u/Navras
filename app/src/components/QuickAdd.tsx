@@ -4,6 +4,7 @@ import { useStore } from '../lib/store';
 import { randomId } from '../lib/crypto';
 import { todayIso } from '../lib/format';
 import { Sheet, Field, Button, Segmented } from './ui';
+import { MedicineForm } from './MedicineForm';
 
 type Kind = 'note' | 'reminder' | 'medicine' | 'person' | 'bill' | 'subscription' | 'holding' | 'trip' | 'card';
 
@@ -43,7 +44,7 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
             );
           })}
         </div>
-      ) : <Form kind={kind} done={close} />}
+      ) : kind === 'medicine' ? <MedicineForm onDone={close} /> : <Form kind={kind} done={close} />}
     </Sheet>
   );
 }
@@ -63,7 +64,6 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
         switch (kind) {
           case 'note': need('title', 'Title'); d.notes.unshift({ ...base(), title: f.title, body: f.body ?? '', expiry: f.expiry || undefined, color: f.color as any }); break;
           case 'reminder': need('title', 'Title'); d.notes.unshift({ ...base(), title: f.title, body: f.body ?? '', remindAt: `${f.date}T${f.time || '09:00'}`, color: 'violet' }); break;
-          case 'medicine': need('name', 'Name'); if (f.days === '') { toast('Pick at least one day', 'warn'); throw 0; } d.medicines.push({ ...base(), name: f.name, times: f.times.split(/[,\s]+/).map(t => t.padStart(5, '0')).filter(t => /^\d{2}:\d{2}$/.test(t)), days: (f.days ?? '0123456').split('').map(Number), startDate: f.date, endDate: f.endDate || undefined, withFood: f.withFood as any, stock: num('stock'), taken: {} }); break;
           case 'person': need('name', 'Name'); d.people.push({ ...base(), name: f.name, relation: f.relation, ...(f.occasion === 'anniversary' ? { anniversary: f.date } : { birthday: f.date }) }); break;
           case 'bill': need('payee', 'Payee'); d.bills.push({ ...base(), payee: f.payee, amount: num('amount'), currency: f.currency ?? 'INR', dueDate: f.date, category: f.category as any, recurring: (f.recurring as any) || 'monthly' }); break;
           case 'subscription': need('merchant', 'Name'); d.subscriptions.push({ ...base(), merchant: f.merchant, amount: num('amount'), currency: f.currency ?? 'INR', cycle: f.cycle as any, renewsOn: f.date, validTill: f.date, autoRenew: true, store: 'direct', active: true }); break;
@@ -91,25 +91,6 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
       {kind === 'reminder' && <>
         <Field label="Remind me to"><input className="field" value={f.title ?? ''} onChange={set('title')} autoFocus /></Field>
         <div className="grid grid-cols-2 gap-3">{date()}<Field label="Time"><input className="field" type="time" value={f.time ?? '09:00'} onChange={set('time')} /></Field></div>
-      </>}
-      {kind === 'medicine' && <>
-        <Field label="Medicine"><input className="field" value={f.name ?? ''} onChange={set('name')} autoFocus /></Field>
-        <Field label="Times (comma separated)" hint="e.g. 08:30, 20:30"><input className="field" value={f.times} onChange={set('times')} /></Field>
-        <Field label="Days">
-          <div className="flex gap-1.5">
-            {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => {
-              const days = (f.days ?? '0123456').split('').map(Number);
-              const on = days.includes(i);
-              return <button key={i} type="button" onClick={() => setF(x => ({ ...x, days: (on ? days.filter(z => z !== i) : [...days, i]).sort().join('') }))} className={`h-10 flex-1 rounded-xl text-[13px] font-bold transition-colors ${on ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-400'}`}>{d}</button>;
-            })}
-          </div>
-          <div className="mt-2 flex gap-2 text-[12px] font-semibold">
-            {[['Every day', '0123456'], ['Weekdays', '12345'], ['Weekends', '06'], ['Once a week', String(new Date().getDay())]].map(([l, v]) => <button key={l} type="button" onClick={() => setF(x => ({ ...x, days: v }))} className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">{l}</button>)}
-          </div>
-        </Field>
-        <Segmented value={f.withFood as 'before' | 'after' | 'any'} onChange={v => setF(x => ({ ...x, withFood: v }))} options={[{ value: 'before', label: 'Before food' }, { value: 'after', label: 'After food' }, { value: 'any', label: 'Any time' }]} />
-        <div className="grid grid-cols-2 gap-3">{date('Start')}<Field label="End (optional)"><input className="field" type="date" value={f.endDate ?? ''} onChange={set('endDate')} /></Field></div>
-        <Field label="Tablets in stock (optional)" hint="We’ll remind you to refill"><input className="field" inputMode="numeric" value={f.stock ?? ''} onChange={set('stock')} /></Field>
       </>}
       {kind === 'person' && <>
         <Field label="Name"><input className="field" value={f.name ?? ''} onChange={set('name')} autoFocus /></Field>

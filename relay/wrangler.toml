@@ -17,7 +17,12 @@ bucket_name = "navras-blobs"          # wrangler r2 bucket create navras-blobs
 MAIL_DOMAIN = "navras.org"
 MAX_MAIL_BYTES = "20000000"
 RETENTION_DAYS = "30"
+STORAGE_LIMIT_GB = "10"   # alerts at 50%, then every +10%; new data paused at 95%
 
 # 18:45 UTC = 00:15 IST: refresh NAV / stock / FX files. Every minute: deliver due push reminders.
+# Optional owner e-mail alerts (ALERT_EMAIL secret must be a verified Email Routing destination)
+[[send_email]]
+name = "ALERT_MAILER"
+
 [triggers]
-crons = ["45 18 * * *", "* * * * *"]
+crons = ["45 18 * * *", "* * * * *", "17 * * * *"]

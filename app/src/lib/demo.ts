@@ -58,9 +58,9 @@ export function demoVault(): VaultData {
     { id: 't4', mode: 'train', title: 'SBC → MAS', carrier: 'IRCTC', number: '12028', pnr: '4521889031', from: 'SBC', to: 'MAS', start: `${at(34)}T06:00:00+05:30`, seat: 'C3 / 42', createdAt: now, source: src('m3', 'IRCTC <ticketadmin@irctc.co.in>', 'Booking Confirmation') }
   ];
   v.medicines = [
-    { id: 'md1', name: 'Vitamin D3', times: ['09:00'], days: [0], startDate: at(-40), withFood: 'after', stock: 3, taken: {}, createdAt: now, source: { channel: 'manual' } },
-    { id: 'md2', name: 'Metformin', times: ['08:30', '20:30'], startDate: at(-90), withFood: 'after', stock: 24, taken: { [t]: ['08:30'] }, createdAt: now, source: { channel: 'manual' } },
-    { id: 'md3', name: 'Omega-3', times: ['13:30'], days: [1, 3, 5], startDate: at(-20), withFood: 'after', stock: 40, taken: {}, createdAt: now, source: { channel: 'manual' } }
+    { id: 'md1', name: 'Vitamin D3', times: [], slots: ['after_breakfast'], days: [0, 3], startDate: at(-40), withFood: 'after', stock: 3, taken: {}, createdAt: now, source: { channel: 'manual' } },
+    { id: 'md2', name: 'Metformin', times: [], slots: ['after_breakfast', 'after_dinner'], startDate: at(-90), withFood: 'after', stock: 24, taken: { [t]: ['08:45'] }, createdAt: now, source: { channel: 'manual' } },
+    { id: 'md3', name: 'Omega-3', times: [], slots: ['after_lunch'], days: [1, 3, 5], startDate: at(-20), withFood: 'after', stock: 40, taken: {}, createdAt: now, source: { channel: 'manual' } }
   ];
   const bd = (n: number, year: number) => `${year}-${at(n).slice(5)}`;
   v.people = [
@@ -100,10 +100,18 @@ export function demoVault(): VaultData {
     const drift = invested * (1 + 0.14 * k) + Math.sin(i * 1.3) * finalInvested * 0.018 + Math.cos(i * 0.7) * finalInvested * 0.012;
     return { date: at(-7 * (25 - i)), value: i === 25 ? finalValue : drift, invested: i === 25 ? finalInvested : invested };
   });
+  const nowIso = new Date().toISOString();
+  v.orders = [
+    { id: 'o1', merchant: 'Amazon', orderId: '408-1234567-7654321', items: 'boAt Airdopes 141', status: 'out_for_delivery', statusAt: nowIso, expected: t, courier: 'Amazon Logistics', trackingNo: 'TBA328765412000', amount: 1299, currency: 'INR', kind: 'shopping', history: [{ status: 'ordered', at: `${at(-3)}T10:00:00Z` }, { status: 'shipped', at: `${at(-1)}T09:00:00Z` }, { status: 'out_for_delivery', at: nowIso }], createdAt: now, source: src('m1', 'Amazon.in <shipment-tracking@amazon.in>', 'Out for delivery: boAt Airdopes 141', 0) },
+    { id: 'o2', merchant: 'Myntra', orderId: '1187263540921', items: 'Levi’s 511 Slim Jeans', status: 'shipped', statusAt: `${at(-1)}T12:00:00Z`, expected: at(2), courier: 'Ekart', trackingNo: 'FMPC2345678901', amount: 2499, currency: 'INR', kind: 'shopping', history: [{ status: 'ordered', at: `${at(-2)}T08:00:00Z` }, { status: 'shipped', at: `${at(-1)}T12:00:00Z` }], createdAt: now, source: src('m1', 'Myntra <updates@myntra.com>', 'Your order has been shipped', -1) },
+    { id: 'o3', merchant: 'Swiggy', items: 'Dinner from Meghana Foods', status: 'delivered', statusAt: `${at(-1)}T15:30:00Z`, expected: at(-1), amount: 642, currency: 'INR', kind: 'food', history: [{ status: 'ordered', at: `${at(-1)}T14:50:00Z` }, { status: 'delivered', at: `${at(-1)}T15:30:00Z` }], createdAt: now, source: src('m1', 'Swiggy <noreply@swiggy.in>', 'Your Swiggy order was delivered', -1) },
+    { id: 'o4', merchant: 'IKEA', orderId: 'IK99812', items: 'MALM bed frame', status: 'ordered', statusAt: `${at(-1)}T10:00:00Z`, expected: at(6), amount: 15990, currency: 'INR', kind: 'shopping', history: [{ status: 'ordered', at: `${at(-1)}T10:00:00Z` }], createdAt: now, source: src('m3', 'IKEA <noreply@ikea.in>', 'Order confirmation IK99812', -1) }
+  ];
+  v.identity.gender = 'male';
   // Every sample record carries a SAMPLE tag so it is never confused with real data.
   for (const s of v.subscriptions) { s.validTill = s.renewsOn; s.autoRenew = true; }
-  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending'] as const) {
-    for (const x of v[k] as { source: { sample?: boolean } }[]) x.source = { ...x.source, sample: true };
+  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders'] as const) {
+    for (const x of (v[k] ?? []) as { source: { sample?: boolean } }[]) x.source = { ...x.source, sample: true };
   }
   v.mailboxes.forEach(m => (m.sample = true));
   v.senders.forEach(s => ((s as any).sample = true));
@@ -136,6 +144,16 @@ export function sampleEmails(): { label: string; raw: string }[] {
       label: 'Yahoo manual forward (electricity)',
       raw: hdr('Aarav <aarav_old@yahoo.com>', 'Fwd: Electricity Bill', 'fwd1') +
         `---------- Forwarded message ---------\nFrom: Tata Power <billing@tatapower.com>\nDate: ${new Date().toDateString()}\nSubject: Your electricity bill\nTo: aarav_old@yahoo.com\n\nDear Consumer, Consumer No: 900012345\nBill Amount: Rs. 2,148.00\nDue Date: ${d(9)}\n`
+    },
+    {
+      label: 'Amazon shipment (arriving tomorrow)',
+      raw: hdr('Amazon.in <shipment-tracking@amazon.in>', 'Your Amazon.in order of "Prestige Induction Cooktop" has shipped', 'amz1') +
+        `Hello Aarav,\nYour package has been shipped and is on the way.\nArriving tomorrow\nOrder #408-9988776-1234567\nCarrier: Delhivery  Tracking ID: 1490812345678\nOrder Total: ₹2,899.00\n`
+    },
+    {
+      label: 'Same order: out for delivery',
+      raw: hdr('Amazon.in <shipment-tracking@amazon.in>', 'Out for delivery: Prestige Induction Cooktop', 'amz2') +
+        `Your package is out for delivery today.\nOrder #408-9988776-1234567\n`
     },
     {
       label: 'OTP email (must be destroyed)',

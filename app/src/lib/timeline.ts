@@ -33,6 +33,10 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso())
     if (!s.active || !inRange(until)) continue;
     out.push({ key: `s${s.id}`, date: until!, section: 'subscriptions', title: s.merchant, detail: s.autoRenew === false ? 'Expires' : `Renews · ${s.cycle}`, amount: s.amount, currency: s.currency, source: s.source });
   }
+  for (const o of v.orders ?? []) {
+    if (['delivered', 'cancelled', 'returned', 'refunded'].includes(o.status) || !inRange(o.expected)) continue;
+    out.push({ key: `o${o.id}`, date: o.expected!, section: 'orders', title: o.items, detail: `${o.merchant} · delivery`, source: o.source });
+  }
   for (const t of v.trips) {
     if (!inRange(t.start)) continue;
     out.push({ key: `t${t.id}`, date: t.start.slice(0, 10), time: t.start.length > 10 ? t.start.slice(11, 16) : undefined, section: 'travel', title: t.title, detail: [t.carrier, t.number, t.pnr && `PNR ${t.pnr}`].filter(Boolean).join(' · '), source: t.source });

@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { ChevronRight, Mail, Inbox, Settings as SettingsIcon, ShieldCheck, FlaskConical } from 'lucide-react';
+import { ChevronRight, Mail, Inbox, Settings as SettingsIcon, ShieldCheck, FlaskConical, UserRound } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { SECTIONS } from '../lib/sections';
 import { snapshot, buildTimeline } from '../lib/timeline';
@@ -20,9 +20,11 @@ export function More() {
     travel: `${data.trips.filter(t => t.start.slice(0, 10) >= new Date().toISOString().slice(0, 10)).length} upcoming`,
     health: `${data.medicines.length} medicines`,
     people: `${data.people.length} people`,
-    notes: `${data.notes.length} notes`
+    notes: `${data.notes.length} notes`,
+    orders: `${(data.orders ?? []).filter(o => !['delivered', 'cancelled', 'returned', 'refunded'].includes(o.status)).length} on the way`
   };
   const system = [
+    { icon: UserRound, label: 'Profile', detail: 'Gender, age, meal times, SOS contacts', route: 'profile', color: '#0F172A' },
     { icon: Mail, label: 'Inboxes', detail: `${data.mailboxes.length} linked`, route: 'mailboxes', color: '#4F46E5' },
     { icon: Inbox, label: 'Review new senders', detail: data.pending.length ? `${data.pending.length} waiting` : 'All caught up', route: 'inbox', color: '#E11D48' },
     { icon: ShieldCheck, label: 'Privacy centre', detail: 'What is stored, and what was blocked', route: 'privacy', color: '#059669' },
@@ -31,7 +33,7 @@ export function More() {
   ] as const;
 
   return (
-    <Screen title="Everything" subtitle="Your nine sections" back={false}>
+    <Screen title="Everything" subtitle="Today, plus your nine sections" back={false}>
       <div className="grid grid-cols-3 gap-2.5">
         {SECTIONS.map((s, i) => (
           <button key={s.id} onClick={() => go({ name: s.id } as any)} className={clsx('pressable card rise flex flex-col items-start gap-3 p-3.5 text-left', `rise-${Math.min(6, i + 1)}`)}>

@@ -1,99 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import clsx from 'clsx';
-import { Pill as PillIcon, Check, Pin, CalendarClock, FileWarning, NotebookPen, Bell, AlertTriangle } from 'lucide-react';
+import { Pin, FileWarning, NotebookPen, Bell } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
-import { todayIso, daysUntil, relDay, shortDate, longDate } from '../lib/format';
-import { Screen, Card, Pill, SectionTitle, Empty, Ring, SourceChip } from '../components/ui';
+import { daysUntil, relDay, shortDate, longDate } from '../lib/format';
+import { Screen, Card, Pill, Empty, SourceChip } from '../components/ui';
 import { DetailSheet } from '../components/Detail';
-import type { Medicine, Note } from '../lib/types';
-import { medDueOn } from '../lib/notify';
-
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-export const daysLabel = (d?: number[]) => (!d?.length || d.length === 7 ? 'Every day' : d.length === 5 && !d.includes(0) && !d.includes(6) ? 'Weekdays' : [...d].sort().map(i => DAY_NAMES[i]).join(', '));
-
-export function Health() {
-  const meds = useStore(s => s.data.medicines);
-  const allNotes = useStore(s => s.data.notes);
-  const notes = useMemo(() => allNotes.filter(n => n.color === 'rose'), [allNotes]);
-  const update = useStore(s => s.update);
-  const [open, setOpen] = useState<Medicine | null>(null);
-  const meta = section('health');
-  const t = todayIso();
-  const active = meds.filter(m => medDueOn(m, t));
-  const doses = active.flatMap(m => m.times.map(time => ({ m, time, done: !!m.taken[t]?.includes(time) }))).sort((a, b) => a.time.localeCompare(b.time));
-  const doneCount = doses.filter(d => d.done).length;
-  const now = new Date().toTimeString().slice(0, 5);
-
-  const toggle = (id: string, time: string) => update(d => {
-    const m = d.medicines.find(x => x.id === id)!;
-    const list = m.taken[t] ?? [];
-    const has = list.includes(time);
-    m.taken[t] = has ? list.filter(x => x !== time) : [...list, time];
-    if (m.stock != null) m.stock = Math.max(0, m.stock + (has ? 1 : -1));
-  });
-
-  return (
-    <Screen title="Health" subtitle="Medicines, refills and check-ups" accent={meta}>
-      {meds.length === 0 && notes.length === 0 ? (
-        <Empty icon={<PillIcon size={26} />} title="No medicines yet" body="Add a medicine with the + button. Reminders go off at the right time even without internet." />
-      ) : (
-        <>
-          <Card className="flex items-center gap-5 p-5">
-            <Ring value={doses.length ? doneCount / doses.length : 0} size={84} stroke={9} color="#E11D48" track="#FFE4E6">
-              <div className="text-center"><div className="num text-[20px] font-bold">{doneCount}/{doses.length}</div><div className="text-[9.5px] font-semibold text-slate-400 uppercase">taken</div></div>
-            </Ring>
-            <div>
-              <div className="text-[17px] font-bold tracking-[-0.02em]">{doneCount === doses.length && doses.length ? 'All done for today' : 'Today’s doses'}</div>
-              <div className="text-[12.5px] text-slate-500">{active.length} due today · {meds.length} in total</div>
-            </div>
-          </Card>
-          <SectionTitle>Schedule</SectionTitle>
-          <div className="card overflow-hidden">
-            {doses.map(({ m, time, done }, i) => (
-              <div key={m.id + time} className={clsx('flex items-center gap-3 px-4 py-3', i && 'border-t border-slate-100')}>
-                <div className={clsx('num w-12 text-[13px] font-bold', !done && time < now ? 'text-rose-600' : 'text-slate-500')}>{time}</div>
-                <div className="min-w-0 flex-1" onClick={() => setOpen(m)}>
-                  <div className={clsx('text-[14.5px] font-semibold', done && 'text-slate-400 line-through')}>{m.name}</div>
-                  <div className="text-[12px] text-slate-500">{daysLabel(m.days)}{m.withFood && m.withFood !== 'any' ? ` · ${m.withFood} food` : ''}</div>
-                </div>
-                <button onClick={() => toggle(m.id, time)} className={clsx('pressable grid h-9 w-9 place-items-center rounded-full border-2 transition-all', done ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-slate-200 text-transparent')} aria-label="Mark taken">
-                  <Check size={17} strokeWidth={3} />
-                </button>
-              </div>
-            ))}
-          </div>
-          {meds.filter(m => !medDueOn(m, t)).length > 0 && (
-            <div className="px-1 text-[12px] text-slate-400">Not today: {meds.filter(m => !medDueOn(m, t)).map(m => `${m.name} (${daysLabel(m.days)})`).join(' · ')}</div>
-          )}
-          {active.some(m => m.stock != null && m.stock <= m.times.length * 5) && (
-            <Card className="flex items-center gap-3 p-4">
-              <div className="grid h-10 w-10 place-items-center rounded-2xl bg-amber-50 text-amber-600"><AlertTriangle size={18} /></div>
-              <div className="text-[13px]"><b>Refill soon:</b> {active.filter(m => m.stock != null && m.stock <= m.times.length * 5).map(m => `${m.name} (${m.stock} left)`).join(', ')}</div>
-            </Card>
-          )}
-          {notes.length > 0 && (<>
-            <SectionTitle>Appointments & reports</SectionTitle>
-            <div className="card overflow-hidden">
-              {notes.map((n, i) => (
-                <div key={n.id} className={clsx('flex items-center gap-3 px-4 py-3', i && 'border-t border-slate-100')}>
-                  <CalendarClock size={18} className="text-rose-500" />
-                  <div className="min-w-0 flex-1"><div className="truncate text-[14px] font-semibold">{n.title}</div><div className="truncate text-[12px] text-slate-500">{n.body}</div></div>
-                  {n.remindAt && <Pill tone="rose">{relDay(n.remindAt)}</Pill>}
-                </div>
-              ))}
-            </div>
-          </>)}
-        </>
-      )}
-      {open && (
-        <DetailSheet open onClose={() => setOpen(null)} title={open.name}
-          rows={[['Days', daysLabel(open.days)], ['Times', open.times.join(', ')], ['With food', open.withFood], ['Since', shortDate(open.startDate)], ['Until', open.endDate ? shortDate(open.endDate) : 'Ongoing'], ['Stock left', open.stock]]}
-          onDelete={() => update(d => { d.medicines = d.medicines.filter(x => x.id !== open.id); })} />
-      )}
-    </Screen>
-  );
-}
+import type { Note } from '../lib/types';
 
 const NOTE_COLORS: Record<NonNullable<Note['color']>, string> = { plain: '#FFFFFF', amber: '#FEF3C7', sky: '#E0F2FE', rose: '#FFE4E6', emerald: '#D1FAE5', violet: '#EDE9FE' };
 
