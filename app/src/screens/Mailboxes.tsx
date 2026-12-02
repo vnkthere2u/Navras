@@ -171,6 +171,7 @@ export function MailboxDetail({ id }: { id: string }) {
           ))}
         </ol>
         {g.note && <div className="mt-4 flex gap-2 rounded-2xl bg-amber-50 p-3 text-[12px] leading-relaxed text-amber-900"><AlertTriangle size={15} className="mt-0.5 shrink-0" />{g.note}</div>}
+        {g.iosNote && /iPhone|iPad|iPod|Macintosh.*Mobile/.test(navigator.userAgent) && <div className="mt-2 flex gap-2 rounded-2xl bg-[#F3D9A4]/60 p-3 text-[12px] leading-relaxed text-[#5A3A00]"><AlertTriangle size={15} className="mt-0.5 shrink-0" />{g.iosNote}</div>}
         <div className="mt-5 space-y-2.5">
           {g.settingsUrl && <Button full variant="secondary" onClick={() => window.open(g.settingsUrl, '_blank')}><ExternalLink size={16} /> Open {g.name} settings</Button>}
           {mb.provider === 'gmail' && <Button full onClick={() => downloadText(`navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-')}.xml`, gmailFilterXml(mb.alias, ignored))}><Download size={16} /> Download Gmail filter file</Button>}

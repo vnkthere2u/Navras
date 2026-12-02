@@ -78,6 +78,7 @@ export interface ProviderGuide {
   settingsUrl?: string;
   steps: string[];
   note?: string;
+  iosNote?: string;           // shown on iPhone/iPad only
 }
 
 export const PROVIDERS: ProviderGuide[] = [
@@ -90,7 +91,8 @@ export const PROVIDERS: ProviderGuide[] = [
       'Settings → "Filters and Blocked Addresses" → Import filters → choose the Navras filter file → tick "Apply" → Create.',
       'Leave "Forwarding" itself OFF — only the filter forwards, so nothing else ever leaves your inbox.'
     ],
-    note: 'On a phone, open Gmail in the browser and choose "Desktop version" — filter import is not in the Gmail app.'
+    note: 'On a phone, open Gmail in the browser and choose "Desktop version" — filter import is not in the Gmail app.',
+    iosNote: 'iPhone: Gmail asks you to sign in again in a pop-up, and Safari blocks pop-ups, so the screen goes blank. Fix: (1) iPhone Settings → Apps → Safari → turn OFF "Block Pop-ups". (2) If a blank tab appears after signing in, close it and go back to the Gmail tab. (3) Tap "Add a forwarding address" again — you are now signed in, so the "Proceed" button shows straight away. Turn "Block Pop-ups" back on afterwards if you like.'
   },
   {
     provider: 'outlook', name: 'Outlook / Hotmail', autoForward: 'yes', color: '#0A64D8',
