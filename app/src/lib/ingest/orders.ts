@@ -23,6 +23,10 @@ export function detectStatus(subject: string, text: string): OrderStatus | undef
   if (test(/return (?:has been |was )?(?:picked up|received|completed)|return(?:ed)? successfully/)) return 'returned';
   if (test(/(?:has been|was|got|is) delivered|delivered successfully|successfully delivered|^delivered\b|delivered:|order delivered|enjoy your (?:meal|order|food)/)) return 'delivered';
   if (test(/out for delivery|arriving today|will be delivered today|is on (?:the|its) way to you today/)) return 'out_for_delivery';
+  // Plain "… delivered" (subject or body), but not future tense ("will be delivered by Fri").
+  const future = /(?:will|to|can|should|shall) be delivered|being delivered|expected[^.\n]{0,25}delivered|delivered (?:by|on|within|between|in \d)/;
+  if (/\bdelivered\b/.test(s) && !future.test(s)) return 'delivered';
+  if (/\bdelivered\b/.test(all) && !future.test(all) && /order|package|parcel|item|shipment|food/.test(all)) return 'delivered';
   if (test(/delay(?:ed)?|running late|rescheduled/) && /deliver|ship|order/.test(all)) return 'delayed';
   if (test(/shipped|dispatched|in transit|on (?:its|the) way|handed (?:over )?to (?:the )?courier|picked up by/)) return 'shipped';
   if (test(/order (?:placed|confirmed|received|successful)|thank(?:s| you) for (?:your )?(?:order|shopping)|we(?:'ve| have) received your order|order confirmation|your order (?:#|no|id)/)) return 'ordered';

@@ -22,6 +22,12 @@ export function gmailQuery(ignoredSenders: string[] = []): string {
   return `{${INTENT_TERMS.join(' ')}} ${ex}${ign}`;
 }
 
+/** Shipment updates often include a delivery OTP, so this rule only excludes account-login mail. */
+export function gmailOrdersQuery(ignoredSenders: string[] = []): string {
+  const ign = ignoredSenders.length ? ` -from:(${ignoredSenders.join(' OR ')})` : '';
+  return `{"out for delivery" delivered shipped dispatched "arriving today" "your order" "your package"} -"sign-in" -"sign in" -"password" -"verification code" -"login code" -"new device"${ign}`;
+}
+
 export function gmailPdfQuery(ignoredSenders: string[] = []): string {
   const ex = EXCLUDE_TERMS.map(t => `-${t}`).join(' ');
   const ign = ignoredSenders.length ? ` -from:(${ignoredSenders.join(' OR ')})` : '';
@@ -46,6 +52,7 @@ export function gmailFilterXml(alias: string, ignoredSenders: string[] = []): st
   <title>Navras forwarding filters</title>
 ${entry(gmailQuery(ignoredSenders))}
 ${entry(gmailPdfQuery(ignoredSenders))}
+${entry(gmailOrdersQuery(ignoredSenders))}
 </feed>
 `;
 }

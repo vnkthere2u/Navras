@@ -127,7 +127,7 @@ describe('filters', () => {
   it('produces importable XML with forwardTo', () => {
     const x = gmailFilterXml('abc@in.navras.app');
     expect(x).toContain("name='forwardTo' value='abc@in.navras.app'");
-    expect(x.match(/<entry>/g)).toHaveLength(2);
+    expect(x.match(/<entry>/g)).toHaveLength(3);
   });
   it('guesses providers', () => {
     expect(guessProvider('a@ymail.com')).toBe('yahoo');

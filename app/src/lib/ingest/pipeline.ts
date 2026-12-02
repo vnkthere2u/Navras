@@ -6,7 +6,7 @@
 
 import type { IdentityProfile, PendingItem, SenderProfile, SourceRef, SectionId, EntityType } from '../types';
 import { parseMime, type ParsedMail } from './mime';
-import { otpFirewall, isForwardingVerification, extractVerification } from './firewall';
+import { otpFirewall, isForwardingVerification, extractVerification, redactCodes } from './firewall';
 import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
 import { ldToOrder, STATUS_LABEL } from './orders';
 import { extractGeneric, senderDomain, senderName, classify } from './extract';
@@ -76,6 +76,12 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     res.blocked.push({ subject: '(hidden)', reason: fw.reason ?? 'auth' });
     res.log.push('Authentication email destroyed by firewall');
     return;
+  }
+  if (fw.redact) {
+    m.subject = redactCodes(m.subject) ?? '';
+    m.text = redactCodes(m.text) ?? '';
+    m.html = redactCodes(m.html);
+    res.log.push('Delivery code removed from an order email');
   }
   const key = await dedupKey(m);
   if (ctx.seen.has(key)) { res.duplicates++; return; }

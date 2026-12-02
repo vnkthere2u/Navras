@@ -46,7 +46,24 @@ export function extractVerification(m: FirewallInput): { code?: string; link?: s
   return { code, link };
 }
 
-export interface FirewallVerdict { blocked: boolean; reason?: string }
+export interface FirewallVerdict { blocked: boolean; reason?: string; redact?: boolean }
+
+const SHIPMENT = /out for delivery|\bdelivered\b|\bshipped\b|dispatched|arriving|on (?:its|the) way|your (?:order|package|parcel|shipment)|courier|delivery (?:agent|partner|executive|boy)/i;
+const ACCOUNT_AUTH = /sign[\s-]?in|log[\s-]?in|password|verify your (?:account|email|identity)|account (?:access|recovery)|two[\s-]factor|\b2FA\b|new device|security alert/i;
+
+/** Order/shipment mail whose only "OTP" is the one you hand to the delivery agent. */
+export function isDeliveryMail(m: FirewallInput): boolean {
+  const all = `${m.subject ?? ''}\n${(m.text ?? '').slice(0, 2500)}`;
+  return SHIPMENT.test(all) && !ACCOUNT_AUTH.test(all);
+}
+
+/** Replace any code that sits next to OTP/code/PIN wording with dots, so it is never stored. */
+export function redactCodes(s: string | undefined): string | undefined {
+  if (!s) return s;
+  return s
+    .replace(/(otp|one[\s-]?time[\s-]?(?:password|code|pin)|delivery (?:code|pin)|\bcode\b|\bpin\b)([^\d\n]{0,40}?)(\d{4,8})\b/gi, '$1$2••••')
+    .replace(/\b(\d{4,8})(\s*(?:is|as) (?:your|the) [^\n]{0,25}(?:otp|code|pin))/gi, '••••$2');
+}
 
 export function otpFirewall(m: FirewallInput): FirewallVerdict {
   if (isForwardingVerification(m)) return { blocked: false };
@@ -54,6 +71,10 @@ export function otpFirewall(m: FirewallInput): FirewallVerdict {
   // Only inspect the first ~1500 chars of body: auth mails put the code up top, while long
   // statements may mention "OTP" in boilerplate footers ("never share your OTP").
   const head = (m.text ?? '').slice(0, 1500);
+  // Delivery OTPs ("share OTP 4821 with the delivery agent"): keep the order update, drop the code.
+  if (isDeliveryMail(m) && (AUTH_PHRASES.some(re => re.test(subject) || re.test(head)) || CODE_NEAR_KEYWORD.test(subject + '\n' + head))) {
+    return { blocked: false, redact: true, reason: 'delivery code redacted' };
+  }
   for (const re of AUTH_PHRASES) {
     if (re.test(subject)) return { blocked: true, reason: `subject matched ${re.source}` };
   }

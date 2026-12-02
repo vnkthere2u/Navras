@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useStore } from './lib/store';
+import { useStore, lastSync } from './lib/store';
 import { Welcome, Lock } from './screens/Welcome';
 import { Today } from './screens/Today';
 import { Money } from './screens/Money';
@@ -36,6 +36,7 @@ export default function App() {
     const on = () => {
       if (document.hidden) hiddenAt = Date.now();
       else if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS && useStore.getState().phase === 'ready') useStore.getState().lock();
+      else if (useStore.getState().phase === 'ready' && Date.now() - lastSync > 2 * 60e3) useStore.getState().syncAll(true).catch(() => {});
     };
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);

@@ -91,7 +91,7 @@ export function Today() {
             <Inbox size={18} />
             {data.pending.length > 0 && <span className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-[#B4441C] px-1 text-[10.5px] font-bold text-white ring-2 ring-[#F6F1EC]">{data.pending.length}</span>}
           </button>
-          <button onClick={syncAll} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Sync"><RefreshCw size={18} className={clsx(syncing && 'spin')} /></button>
+          <button onClick={() => syncAll()} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Sync"><RefreshCw size={18} className={clsx(syncing && 'spin')} /></button>
         </div>
       </div>
 

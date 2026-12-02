@@ -49,7 +49,7 @@ interface State {
   moveItem(type: EntityType, id: string, to: SectionId): Promise<void>;
   clearSample(): Promise<number>;
   refreshFx(force?: boolean): Promise<void>;
-  syncAll(): Promise<void>;
+  syncAll(silent?: boolean): Promise<void>;
   refreshPrices(): Promise<void>;
 }
 
@@ -169,6 +169,7 @@ function healthCheck(d: VaultData) {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+export let lastSync = 0;
 
 const blobSaver = (dek?: CryptoKey) => dek ? async (bytes: Uint8Array) => { const id = randomId(16); await saveBlob(dek, id, bytes); return id; } : undefined;
 
@@ -202,6 +203,7 @@ export const useStore = create<State>((set, get) => ({
       set({ dek, data, phase: 'ready' });
       scheduleAll(data).catch(() => {});
       get().refreshFx().catch(() => {});
+      setTimeout(() => get().syncAll(true).catch(() => {}), 400);
       return true;
     } catch {
       return false;
@@ -393,11 +395,13 @@ export const useStore = create<State>((set, get) => ({
     } catch { /* offline — keep previous/fallback rates */ }
   },
 
-  async syncAll() {
+  async syncAll(silent) {
     const { data } = get();
+    if (get().syncing) return;
+    lastSync = Date.now();
     if (!data.settings.relayUrl) {
       await get().update(healthCheck);
-      get().toast(data.settings.demo ? 'Sample mode — connect a relay in Settings to fetch real mail' : 'No relay configured yet (Settings → Relay)', 'warn');
+      if (!silent) get().toast(data.settings.demo ? 'Sample mode — connect a relay in Settings to fetch real mail' : 'No relay configured yet (Settings → Relay)', 'warn');
       return;
     }
     set({ syncing: true });
@@ -413,9 +417,9 @@ export const useStore = create<State>((set, get) => ({
         }
       }
       await get().update(healthCheck);
-      get().toast(total ? `${total} new email${total > 1 ? 's' : ''} processed on this phone` : 'All mailboxes up to date');
+      if (total || !silent) get().toast(total ? `${total} new email${total > 1 ? 's' : ''} processed on this phone` : 'All mailboxes up to date');
     } catch (e: any) {
-      get().toast(`Sync failed: ${e.message}`, 'err');
+      if (!silent) get().toast(`Sync failed: ${e.message}`, 'err');
     } finally {
       set({ syncing: false });
     }
