@@ -1,0 +1,39 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import { VitePWA } from 'vite-plugin-pwa';
+
+export default defineConfig({
+  plugins: [
+    react(),
+    tailwindcss(),
+    VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
+      registerType: 'autoUpdate',
+      injectManifest: { maximumFileSizeToCacheInBytes: 6 * 1024 * 1024 },
+      manifest: {
+        name: 'Navras',
+        short_name: 'Navras',
+        description: 'Your private life dashboard — every due, trip, investment and reminder in one place.',
+        theme_color: '#F6F7FB',
+        background_color: '#F6F7FB',
+        display: 'standalone',
+        orientation: 'portrait',
+        start_url: '/',
+        icons: [
+          { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: '/icon-maskable.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'maskable' }
+        ],
+        share_target: {
+          action: '/share-target',
+          method: 'POST',
+          enctype: 'multipart/form-data',
+          params: { title: 'title', text: 'text', files: [{ name: 'files', accept: ['application/pdf', 'message/rfc822', '.eml', 'text/calendar', '.ics', 'image/*'] }] }
+        }
+      } as any
+    })
+  ],
+  test: { environment: 'node', include: ['tests/**/*.test.ts'] }
+} as any);

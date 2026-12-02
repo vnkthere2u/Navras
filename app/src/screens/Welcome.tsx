@@ -1,0 +1,126 @@
+import { useState } from 'react';
+import { ShieldCheck, KeyRound, Smartphone, Sparkles, ArrowRight, Fingerprint } from 'lucide-react';
+import { useStore } from '../lib/store';
+import { Keypad } from '../components/Keypad';
+import { Button } from '../components/ui';
+import { SECTIONS } from '../lib/sections';
+
+export function Logo({ size = 44 }: { size?: number }) {
+  return <img src="/icon.svg" width={size} height={size} alt="Navras" style={{ borderRadius: size * 0.28, boxShadow: '0 10px 30px -10px rgba(79,70,229,.6)' }} />;
+}
+
+export function Welcome() {
+  const createVault = useStore(s => s.createVault);
+  const [step, setStep] = useState<'intro' | 'set' | 'confirm'>('intro');
+  const [demo, setDemo] = useState(false);
+  const [first, setFirst] = useState('');
+  const [err, setErr] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  if (step !== 'intro') {
+    return (
+      <div className="aurora relative flex min-h-dvh flex-col items-center px-6" style={{ paddingTop: 'calc(56px + var(--safe-top))' }}>
+        <div className="relative z-10 flex flex-col items-center">
+          <div className="mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-indigo-50 text-indigo-600"><Fingerprint size={28} /></div>
+          <h1 className="text-[24px] font-bold tracking-[-0.03em]">{step === 'set' ? 'Create your passcode' : 'Confirm passcode'}</h1>
+          <p className="mt-1.5 mb-10 max-w-[290px] text-center text-[13.5px] text-slate-500">
+            {step === 'set' ? 'It encrypts everything on this phone. We never see it, and cannot reset it.' : 'Enter the same 6 digits again.'}
+          </p>
+          <Keypad
+            error={err}
+            busy={busy}
+            onComplete={async code => {
+              setErr(false);
+              if (step === 'set') { setFirst(code); setStep('confirm'); return; }
+              if (code !== first) { setErr(true); setStep('set'); setFirst(''); return; }
+              setBusy(true);
+              await createVault(code, demo);
+            }}
+          />
+          <button onClick={() => { setStep('intro'); setFirst(''); }} className="mt-8 text-[13px] font-semibold text-slate-400">Back</button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="aurora relative min-h-dvh overflow-hidden px-6" style={{ paddingTop: 'calc(40px + var(--safe-top))', paddingBottom: 'calc(28px + var(--safe-bottom))' }}>
+      <div className="relative z-10 mx-auto flex min-h-[calc(100dvh-80px)] max-w-md flex-col">
+        <div className="rise flex items-center gap-3">
+          <Logo />
+          <div>
+            <div className="text-[20px] font-bold tracking-[-0.03em]">Navras</div>
+            <div className="text-[12px] font-medium text-slate-500">Your life, in one private view</div>
+          </div>
+        </div>
+
+        <div className="rise rise-1 mt-10">
+          <h1 className="text-[36px] leading-[1.05] font-bold tracking-[-0.04em]">
+            Every due, trip, fund and reminder.<br />
+            <span className="bg-[linear-gradient(90deg,#4F46E5,#8B5CF6,#06B6D4)] bg-clip-text text-transparent">One calm morning screen.</span>
+          </h1>
+        </div>
+
+        <div className="rise rise-2 mt-7 grid grid-cols-9 gap-1.5">
+          {SECTIONS.map(s => {
+            const Icon = s.icon;
+            return (
+              <div key={s.id} className="grid aspect-square place-items-center rounded-xl text-white" style={{ background: s.grad }} title={s.label}>
+                <Icon size={16} />
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="rise rise-3 mt-7 space-y-3.5">
+          {[
+            { icon: ShieldCheck, t: 'Lives only on your phone', d: 'Encrypted with your passcode. Our server stores only data it cannot read.' },
+            { icon: KeyRound, t: 'No passwords. No OTPs. No SMS.', d: 'Your email forwards only bills, statements and tickets. Login and OTP emails are deleted unread.' },
+            { icon: Smartphone, t: 'All your inboxes, one view', d: 'Link any mix of Gmail, Outlook, Yahoo and iCloud accounts. You can see which inbox each item came from.' }
+          ].map(({ icon: Icon, t, d }) => (
+            <div key={t} className="flex gap-3">
+              <div className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white text-indigo-600 shadow-sm ring-1 ring-slate-900/5"><Icon size={18} /></div>
+              <div>
+                <div className="text-[14.5px] font-semibold">{t}</div>
+                <div className="text-[12.5px] leading-snug text-slate-500">{d}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex-1" />
+        <div className="rise rise-4 mt-8 space-y-2.5">
+          <Button full onClick={() => { setDemo(false); setStep('set'); }}>Get started <ArrowRight size={18} /></Button>
+          <Button full variant="secondary" onClick={() => { setDemo(true); setStep('set'); }}><Sparkles size={17} className="text-violet-500" /> Explore with sample data</Button>
+          <p className="pt-1 text-center text-[11px] text-slate-400">Shows information only. No investment advice and no payments.</p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function Lock() {
+  const unlock = useStore(s => s.unlock);
+  const wipe = useStore(s => s.wipe);
+  const [err, setErr] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [confirmWipe, setConfirmWipe] = useState(false);
+  return (
+    <div className="aurora relative flex min-h-dvh flex-col items-center px-6" style={{ paddingTop: 'calc(64px + var(--safe-top))' }}>
+      <div className="relative z-10 flex flex-col items-center">
+        <Logo size={56} />
+        <h1 className="mt-5 text-[22px] font-bold tracking-[-0.03em]">Welcome back</h1>
+        <p className="mt-1 mb-10 text-[13.5px] text-slate-500">Enter your passcode to unlock your data</p>
+        <Keypad error={err} busy={busy} onComplete={async code => {
+          setBusy(true); setErr(false);
+          const ok = await unlock(code);
+          setBusy(false);
+          if (!ok) setErr(true);
+        }} />
+        <button onClick={() => (confirmWipe ? wipe() : setConfirmWipe(true))} className="mt-10 text-[12.5px] font-semibold text-slate-400">
+          {confirmWipe ? 'Tap again to erase this phone’s data and start over' : 'Forgot passcode?'}
+        </button>
+      </div>
+    </div>
+  );
+}

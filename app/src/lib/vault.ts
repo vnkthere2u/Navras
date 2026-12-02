@@ -1,0 +1,60 @@
+// Encrypted persistence. The vault is a single AES-GCM sealed JSON document in IndexedDB.
+// Passcode-derived key wraps a random data key; nothing is ever stored in plaintext.
+
+import { get, set, del } from 'idb-keyval';
+import { createVaultKey, unlockVaultKey, sealJson, openJson, type VaultEnvelope } from './crypto';
+import type { VaultData } from './types';
+
+const KEY = 'navras.vault.v1';
+
+export function emptyVault(demo = false): VaultData {
+  return {
+    version: 1, mailboxes: [], cards: [], bills: [], subscriptions: [], holdings: [], trips: [],
+    medicines: [], people: [], notes: [], senders: [], pending: [], seenMessageIds: [],
+    identity: {},
+    settings: { relayDomain: 'in.navras.app', relayUrl: import.meta.env?.VITE_RELAY_URL || '', morningBriefTime: '07:30', currency: 'INR', demo },
+    log: [],
+    history: []
+  };
+}
+
+export async function vaultExists(): Promise<boolean> {
+  return !!(await get(KEY));
+}
+
+export async function createVault(passcode: string, data: VaultData): Promise<CryptoKey> {
+  const { dek, header } = await createVaultKey(passcode);
+  const sealed = await sealJson(dek, data);
+  await set(KEY, { ...header, ...sealed } satisfies VaultEnvelope);
+  return dek;
+}
+
+export async function unlockVault(passcode: string): Promise<{ dek: CryptoKey; data: VaultData }> {
+  const env = (await get(KEY)) as VaultEnvelope | undefined;
+  if (!env) throw new Error('No vault');
+  const dek = await unlockVaultKey(passcode, env); // throws on wrong passcode (GCM auth failure)
+  const data = await openJson<VaultData>(dek, env.iv, env.ct);
+  return { dek, data: { ...emptyVault(), ...data, settings: { ...emptyVault().settings, ...data.settings } } };
+}
+
+export async function saveVault(dek: CryptoKey, data: VaultData): Promise<void> {
+  const env = (await get(KEY)) as VaultEnvelope;
+  const sealed = await sealJson(dek, data);
+  await set(KEY, { ...env, ...sealed });
+}
+
+/** Encrypted backup file — still requires the passcode to open. */
+export async function exportVaultFile(): Promise<Blob> {
+  const env = await get(KEY);
+  return new Blob([JSON.stringify({ app: 'navras', exportedAt: new Date().toISOString(), envelope: env })], { type: 'application/json' });
+}
+
+export async function importVaultFile(text: string): Promise<void> {
+  const parsed = JSON.parse(text);
+  if (parsed?.app !== 'navras' || !parsed.envelope?.ct) throw new Error('Not a Navras backup');
+  await set(KEY, parsed.envelope);
+}
+
+export async function wipeVault(): Promise<void> {
+  await del(KEY);
+}

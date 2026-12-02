@@ -1,0 +1,8 @@
+{
+  "appId": "app.navras.mobile",
+  "appName": "Navras",
+  "webDir": "dist",
+  "plugins": {
+    "LocalNotifications": { "iconColor": "#4F46E5" }
+  }
+}

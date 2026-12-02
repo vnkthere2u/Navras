@@ -1,0 +1,87 @@
+// Reminders: medicines, dues, renewals, trips, birthdays, morning brief.
+// Native (Capacitor): OS-scheduled local notifications that fire even when the app is closed.
+// Web/PWA: notifications fired while the app (or its service worker) is alive.
+
+import { Capacitor } from '@capacitor/core';
+import type { VaultData } from './types';
+import { addDays, todayIso, nextAnnual, inr } from './format';
+
+export interface PlannedNotification { id: number; title: string; body: string; at: Date }
+
+const hash = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 2_000_000_000; };
+const atTime = (iso: string, hhmm: string) => new Date(`${iso}T${hhmm}:00`);
+
+export function planNotifications(v: VaultData, days = 7): PlannedNotification[] {
+  const out: PlannedNotification[] = [];
+  const t = todayIso();
+  const now = Date.now();
+  const add = (key: string, title: string, body: string, at: Date) => { if (+at > now) out.push({ id: hash(key), title, body, at }); };
+
+  for (let i = 0; i < days; i++) {
+    const day = addDays(t, i);
+    add(`brief-${day}`, 'Your Navras brief is ready', 'Today’s dues, trips, medicines and birthdays in one view.', atTime(day, v.settings.morningBriefTime));
+    for (const m of v.medicines) {
+      if (m.startDate > day || (m.endDate && m.endDate < day)) continue;
+      for (const time of m.times) add(`med-${m.id}-${day}-${time}`, `Time for ${m.name}`, `${m.dose}${m.withFood && m.withFood !== 'any' ? ` · ${m.withFood} food` : ''}`, atTime(day, time));
+    }
+  }
+  const dueSoon = (due: string | undefined, key: string, title: string, body: string) => {
+    if (!due) return;
+    for (const before of [3, 1, 0]) add(`${key}-${before}`, title, `${body} · ${before === 0 ? 'due today' : `due in ${before} day${before > 1 ? 's' : ''}`}`, atTime(addDays(due, -before), '09:00'));
+  };
+  for (const c of v.cards) if (!c.paid && (c.outstanding ?? 0) > 0) dueSoon(c.dueDate, `card-${c.id}`, `${c.institution} ••${c.last4 ?? ''}`, inr(c.outstanding));
+  for (const b of v.bills) if (!b.paid) dueSoon(b.dueDate, `bill-${b.id}`, b.payee, inr(b.amount));
+  for (const s of v.subscriptions) if (s.active && s.renewsOn) add(`sub-${s.id}`, `${s.merchant} renews in 2 days`, `${inr(s.amount)} · cancel in the app if not needed`, atTime(addDays(s.renewsOn, -2), '10:00'));
+  for (const tr of v.trips) {
+    const start = new Date(tr.start);
+    if (tr.mode === 'flight') add(`checkin-${tr.id}`, `Web check-in open: ${tr.title}`, `${tr.carrier ?? ''} ${tr.number ?? ''} · PNR ${tr.pnr ?? ''}`, new Date(+start - 48 * 3600e3));
+    add(`trip-${tr.id}`, `Tomorrow: ${tr.title}`, `${tr.carrier ?? ''} ${tr.number ?? ''}`.trim(), new Date(+start - 24 * 3600e3));
+  }
+  for (const p of v.people) {
+    const nb = nextAnnual(p.birthday ?? p.anniversary);
+    if (nb) add(`bday-${p.id}-${nb}`, `${p.name}'s ${p.birthday ? 'birthday' : 'anniversary'} is today`, 'Send your wishes 🎉', atTime(nb, '08:00'));
+  }
+  // Weekly sweep reminder for inboxes that cannot auto-forward (e.g. free Yahoo).
+  for (const mb of v.mailboxes.filter(m => m.mode === 'manual' && m.status !== 'revoked')) {
+    for (let i = 0; i < days; i++) {
+      const day = addDays(t, i);
+      if (new Date(`${day}T00:00:00`).getDay() === 0) add(`sweep-${mb.id}-${day}`, `1-minute sweep: ${mb.label}`, 'Search your inbox with the Navras query and forward new bills and statements.', atTime(day, '10:30'));
+    }
+  }
+  for (const n of v.notes) if (n.remindAt) add(`note-${n.id}`, n.title, n.body.slice(0, 80), atTime(n.remindAt.slice(0, 10), n.remindAt.length > 10 ? n.remindAt.slice(11, 16) : '09:00'));
+  return out.sort((a, b) => +a.at - +b.at).slice(0, 60); // iOS caps pending local notifications at 64
+}
+
+let webTimers: number[] = [];
+
+export async function requestPermission(): Promise<boolean> {
+  if (Capacitor.isNativePlatform()) {
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
+    return (await LocalNotifications.requestPermissions()).display === 'granted';
+  }
+  if (!('Notification' in globalThis)) return false;
+  return (await Notification.requestPermission()) === 'granted';
+}
+
+export async function scheduleAll(v: VaultData): Promise<number> {
+  const plan = planNotifications(v);
+  if (Capacitor.isNativePlatform()) {
+    const { LocalNotifications } = await import('@capacitor/local-notifications');
+    const pending = await LocalNotifications.getPending();
+    if (pending.notifications.length) await LocalNotifications.cancel({ notifications: pending.notifications.map(n => ({ id: n.id })) });
+    await LocalNotifications.schedule({ notifications: plan.map(p => ({ id: p.id, title: p.title, body: p.body, schedule: { at: p.at, allowWhileIdle: true } })) });
+    return plan.length;
+  }
+  webTimers.forEach(clearTimeout);
+  webTimers = [];
+  if (!('Notification' in globalThis) || Notification.permission !== 'granted') return 0;
+  const horizon = Date.now() + 24 * 3600e3;
+  for (const p of plan.filter(p => +p.at < horizon)) {
+    webTimers.push(window.setTimeout(async () => {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      if (reg) reg.showNotification(p.title, { body: p.body, icon: '/icon.svg', tag: String(p.id) });
+      else new Notification(p.title, { body: p.body });
+    }, +p.at - Date.now()));
+  }
+  return plan.length;
+}

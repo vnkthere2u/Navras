@@ -1,4 +1,4 @@
-# Navras — Architecture & Execution Blueprint (v0.2)
+# Navras — Architecture & Execution Blueprint (v0.3)
 
 > **Nav** (9, the largest single digit = every domain of personal life) + **Ras** (essence/juice).
 > One private, read-only, local-first command centre for a person's life admin. Information only — no advice, no transactions.
@@ -18,19 +18,19 @@
 
 ---
 
-## 1. The Nine Ras (Domain Modules)
+## 1. The Nine Sections (plain-English names in the app)
 
-| Ras | Domain | Primary data sources | Example outputs |
+| Section | Domain | Primary data sources | Example outputs |
 |-----|--------|---------------------|-----------------|
-| **Dhan** | Cards, bank, dues | Statement & alert emails from any issuer (PDF/HTML) | Total outstanding, min due, due date, utilisation per card |
-| **Nivesh** | MF / stocks / gold / NPS | CAMS+KFintech CAS, NSDL/CDSL CAS (emailed, PAN-locked PDF); AMFI NAV file; NSE/BSE bhavcopy | Consolidated holdings, XIRR, monthly/EOD revaluation |
-| **Sadasyata** | Subscriptions | Google Play / Apple / Netflix / OTT receipt emails | Active subs, last charge, renewal date, annualised spend |
-| **Kartavya** | Bills & obligations | Utility, insurance premium, loan EMI, rent, tax emails | Due-date timeline, overdue flags |
-| **Yatra** | Travel | Airline/rail/hotel confirmation emails (schema.org JSON-LD + templates), PNR | Upcoming trips, check-in windows, web check-in deep links |
-| **Swasthya** | Health | Manual entry, prescription photo (on-device OCR), Health Connect / HealthKit (optional) | Medicine schedule with local alarms, refill reminders, lab-report vault |
-| **Kutumb** | Family & people | Device contacts birthdays, `.ics` upload, manual | Birthdays/anniversaries, gift reminders |
-| **Smriti** | Notes, docs, reminders | In-app notes, share-sheet captures, document vault (PAN, policies) | Searchable encrypted notes; expiry reminders (passport, licence, insurance) |
-| **Dinacharya** | Daily brief | Aggregation of all above + device calendar | The 7 AM "morning screen": today, this week, money snapshot, anomalies |
+| **Money** | Cards, bank, dues | Statement & alert emails from any issuer (PDF/HTML) | Total outstanding, min due, due date, utilisation per card |
+| **Investments** | MF / stocks / gold / NPS | CAMS+KFintech CAS, NSDL/CDSL CAS (emailed, PAN-locked PDF); AMFI NAV file; NSE/BSE bhavcopy | Consolidated holdings, XIRR, monthly/EOD revaluation |
+| **Subscriptions** | Subscriptions | Google Play / Apple / Netflix / OTT receipt emails | Active subs, last charge, renewal date, annualised spend |
+| **Bills** | Bills & obligations | Utility, insurance premium, loan EMI, rent, tax emails | Due-date timeline, overdue flags |
+| **Travel** | Travel | Airline/rail/hotel confirmation emails (schema.org JSON-LD + templates), PNR | Upcoming trips, check-in windows, web check-in deep links |
+| **Health** | Health | Manual entry, prescription photo (on-device OCR), Health Connect / HealthKit (optional) | Medicine schedule with local alarms, refill reminders, lab-report vault |
+| **People** | Family & people | Device contacts birthdays, `.ics` upload, manual | Birthdays/anniversaries, gift reminders |
+| **Notes** | Notes, docs, reminders | In-app notes, share-sheet captures, document vault (PAN, policies) | Searchable encrypted notes; expiry reminders (passport, licence, insurance) |
+| **Today** | Daily brief | Aggregation of all above + device calendar | The 7 AM "morning screen": today, this week, money snapshot, anomalies |
 
 ---
 
@@ -39,7 +39,7 @@
 ```
  ┌──────────────────────────── USER'S PHONE (trust boundary) ───────────────────────────┐
  │                                                                                      │
- │  Flutter UI ── Dinacharya brief, 9 Ras tabs, widgets                                  │
+ │  React UI (PWA / Capacitor) ── Today brief, 9 sections, review tray                   │
  │       │                                                                              │
  │  Domain engine ── normalised entities (Obligation, Holding, Event, Reminder, Doc)    │
  │       │                                                                              │
@@ -151,7 +151,7 @@ No public API exposes a user's Play Store / App Store subscriptions. Source of t
 
 ---
 
-## 4. Market Data (Nivesh revaluation, no advice)
+## 4. Market Data (Investments revaluation, no advice)
 
 | Asset | Source (free, public) | Frequency |
 |------|----------------------|-----------|
@@ -197,19 +197,24 @@ All tables live in SQLCipher. `Source.message_id` (fallback `hash`) dedupes the 
 
 ---
 
-## 7. Tech Stack
+## 7. Tech Stack (as built — v0.3)
+
+**Decision (v0.3):** React + TypeScript, shipped as an installable phone app (PWA) *and* wrapped with Capacitor for native Android/iOS builds — one codebase. Chosen over Flutter so the whole app is usable from a link on any phone immediately, while native builds still get OS-scheduled notifications.
 
 | Layer | Choice | Rationale |
 |------|--------|-----------|
-| App | **Flutter** (Dart) | One codebase iOS/Android, strong local-DB & background story |
-| Local DB | Drift + SQLCipher | Typed queries, encrypted at rest |
-| PDF | pdfium (`pdfrx`) | Handles password-protected statements on device |
-| OCR | Google ML Kit / Apple Vision | On-device prescriptions & receipts |
-| On-device LLM | Gemini Nano (AICore) / Apple Foundation Models | Unknown-template fallback, no cloud |
-| Notifications | `flutter_local_notifications` + exact alarms | Meds & dues fire even offline |
-| Relay | Cloudflare Email Routing + Workers + R2 + KV | Free tier covers early scale; no servers |
-| Market cache | Cloudflare Cron Worker → R2 static JSON | ~₹0 |
-| Push | FCM / APNs (content-free) | Wake-up only |
+| App | React 19 + TypeScript + Vite, Tailwind v4 | Fast, mobile-first UI; PWA installable from browser |
+| Native shell | Capacitor 9 (`@capacitor/local-notifications`) | Real Android/iOS apps; reminders fire with the app closed |
+| Vault | WebCrypto: PBKDF2-SHA256 (310k) → AES-256-GCM wrapped data key; IndexedDB | Encrypted at rest; passcode never stored |
+| Relay crypto | ECIES: ECDH P-256 → HKDF-SHA256 → AES-256-GCM, per-inbox keypair | Same code runs in browser, WebView and Cloudflare Workers |
+| Email parse | `postal-mime` | RFC 822 + forward-as-attachment + inline-forward unwrap |
+| PDF | `pdf.js` (lazy-loaded) | Password-protected statements and CAS, on device |
+| Relay | Cloudflare Worker: Email Routing + KV + R2 + Cron | ~₹0 at small scale; no servers; no plaintext |
+| Market data | AMFI `NAVAll.txt` mirrored nightly by the relay | Phone downloads the whole file → holdings stay private |
+| Share sheet | Web Share Target (Android PWA) → service worker | "Share to Navras" from any app |
+| Tests | Vitest: 32 unit tests + relay↔app crypto + full relay e2e | Run on every change |
+
+**Next native-only upgrades:** biometric unlock (Keychain/Keystore-wrapped data key), Android Health Connect / HealthKit, on-device LLM fallback (Gemini Nano / Apple Foundation Models) via a Capacitor plugin.
 
 ---
 
@@ -218,8 +223,8 @@ All tables live in SQLCipher. `Source.message_id` (fallback `hash`) dedupes the 
 | Phase | Scope | Exit criterion |
 |------|-------|----------------|
 | **P0 — Foundations** (wks 1–3) | Vault, crypto, multi-alias relay, "+ Add mailbox" onboarding, OTP firewall, provider matrix verified hands-on | Mail from 2+ providers decrypts on device; zero OTP mails survive the firewall test corpus |
-| **P1 — MVP "Morning Screen"** (wks 4–9) | Universal extractor (JSON-LD + generic + on-device LLM), New-sources tray, Dinacharya, Dhan, Sadasyata, Yatra, Kutumb, Swasthya meds, Smriti notes | 20 beta users onboard in < 5 min; daily brief accurate |
-| **P2 — Nivesh** (wks 10–14) | CAMS/KFin/NSDL/CDSL CAS parsers, AMFI/NSE revaluation, XIRR | Portfolio matches CAS to the rupee |
+| **P1 — MVP "Morning Screen"** (wks 4–9) | Universal extractor (JSON-LD + generic + on-device LLM), New-sources tray, Today, Money, Subscriptions, Travel, People, Health, Notes | 20 beta users onboard in < 5 min; daily brief accurate |
+| **P2 — Investments** (wks 10–14) | CAMS/KFin/NSDL/CDSL CAS parsers, AMFI/NSE revaluation, XIRR | Portfolio matches CAS to the rupee |
 | **P3 — Depth** | Widgets, Wear OS/watchOS, multi-device E2E sync, document-expiry vault, optional AA partner | Public release on Play Store / App Store |
 
 **Universal extraction is the moat.** Sender-agnostic Layer 3 must handle unseen senders; templates only raise precision. Maintain a redacted fixture corpus (incl. an adversarial OTP corpus for the firewall) and run it in CI.

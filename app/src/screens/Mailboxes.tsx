@@ -1,0 +1,236 @@
+import { useState } from 'react';
+import clsx from 'clsx';
+import { Plus, ChevronRight, Download, ExternalLink, ShieldCheck, CheckCircle2, AlertTriangle, Hand, Loader2, Info, Trash2, KeyRound, ArrowRight } from 'lucide-react';
+import { useStore } from '../lib/store';
+import { PROVIDERS, providerGuide, guessProvider, gmailFilterXml, gmailQuery, RULE_KEYWORDS, RULE_EXCEPTIONS, yahooSearch } from '../lib/filters';
+import { shortDate, relDay } from '../lib/format';
+import { Screen, Card, Pill, SectionTitle, Button, CopyButton, ProviderBadge, Field, Segmented } from '../components/ui';
+import type { Mailbox, Provider } from '../lib/types';
+
+const STATUS: Record<Mailbox['status'], { label: string; tone: 'green' | 'amber' | 'indigo' | 'slate' }> = {
+  live: { label: 'Live', tone: 'green' }, silent: { label: 'Quiet', tone: 'amber' }, pending: { label: 'Setting up', tone: 'indigo' }, revoked: { label: 'Disconnected', tone: 'slate' }
+};
+
+export function Mailboxes() {
+  const mailboxes = useStore(s => s.data.mailboxes);
+  const go = useStore(s => s.go);
+  const total = mailboxes.reduce((s, m) => s + m.itemCount, 0);
+  const byProvider = PROVIDERS.map(p => ({ p, n: mailboxes.filter(m => m.provider === p.provider).length })).filter(x => x.n);
+
+  return (
+    <Screen title="Inboxes" subtitle="Every linked inbox feeds one private view">
+      <Card className="p-5">
+        <div className="flex items-center gap-4">
+          <div className="flex -space-x-2">
+            {mailboxes.slice(0, 5).map(m => <div key={m.id} className="rounded-[13px] ring-2 ring-white"><ProviderBadge provider={m.provider} size={34} /></div>)}
+            {mailboxes.length === 0 && <div className="grid h-[34px] w-[34px] place-items-center rounded-[12px] bg-slate-100 text-slate-400"><Plus size={16} /></div>}
+          </div>
+          <div className="flex-1">
+            <div className="text-[17px] font-bold tracking-[-0.02em]">{mailboxes.length} inbox{mailboxes.length === 1 ? '' : 'es'} linked</div>
+            <div className="text-[12.5px] text-slate-500">{total} items pulled in · {byProvider.map(x => `${x.n} ${x.p.name}`).join(' · ') || 'none yet'}</div>
+          </div>
+        </div>
+        <div className="mt-4 flex gap-2 rounded-2xl bg-indigo-50/70 p-3 text-[12px] leading-relaxed text-indigo-900">
+          <ShieldCheck size={16} className="mt-0.5 shrink-0 text-indigo-600" />
+          Each inbox gets its own private Navras address and key. Everything is combined into one view on this phone, and each item notes which inbox it came from.
+        </div>
+      </Card>
+
+      <div className="card overflow-hidden">
+        {mailboxes.map((m, i) => (
+          <div key={m.id} onClick={() => go({ name: 'mailbox', id: m.id })} className={clsx('pressable flex cursor-pointer items-center gap-3 px-4 py-3.5 active:bg-slate-50', i && 'border-t border-slate-100')}>
+            <ProviderBadge provider={m.provider} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2"><span className="truncate text-[14.5px] font-semibold">{m.label}</span><Pill tone={STATUS[m.status].tone}>{STATUS[m.status].label}</Pill></div>
+              <div className="truncate text-[12px] text-slate-500">{m.address} · {m.mode === 'manual' ? 'manual forwarding' : 'automatic'}</div>
+            </div>
+            <div className="text-right text-[11.5px] text-slate-400"><div className="num font-semibold text-slate-600">{m.itemCount}</div>{m.lastItemAt ? relDay(m.lastItemAt) : '—'}</div>
+            <ChevronRight size={17} className="text-slate-300" />
+          </div>
+        ))}
+        <button onClick={() => go({ name: 'addMailbox' })} className={clsx('pressable flex w-full items-center gap-3 px-4 py-3.5 text-left text-indigo-600', mailboxes.length && 'border-t border-slate-100')}>
+          <div className="grid h-9 w-9 place-items-center rounded-[12px] bg-indigo-50"><Plus size={18} /></div>
+          <span className="text-[14.5px] font-semibold">Add an inbox</span>
+        </button>
+      </div>
+      <p className="px-2 text-center text-[11.5px] text-slate-400">Add as many as you like, in any mix: 4 Gmail, 2 Yahoo, Outlook, iCloud and so on.</p>
+    </Screen>
+  );
+}
+
+export function AddMailbox() {
+  const addMailbox = useStore(s => s.addMailbox);
+  const go = useStore(s => s.go);
+  const toast = useStore(s => s.toast);
+  const [address, setAddress] = useState('');
+  const [label, setLabel] = useState('');
+  const [provider, setProvider] = useState<Provider | null>(null);
+  const [yahooPlus, setYahooPlus] = useState<'free' | 'plus'>('free');
+  const [busy, setBusy] = useState(false);
+  const p = provider ?? (address.includes('@') ? guessProvider(address) : null);
+
+  const submit = async () => {
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address)) { toast('Enter a valid email address', 'warn'); return; }
+    setBusy(true);
+    try {
+      const mb = await addMailbox({ address: address.trim().toLowerCase(), label: label.trim(), provider: p ?? 'other', mode: p === 'yahoo' && yahooPlus === 'free' ? 'manual' : 'auto' });
+      useStore.setState(s => ({ history: s.history, route: { name: 'mailbox', id: mb.id } }));
+    } catch (e: any) {
+      toast(e.message, 'err');
+    } finally { setBusy(false); }
+  };
+  void go;
+
+  return (
+    <Screen title="Add an inbox" subtitle="No password needed. You stay in control.">
+      <Card className="space-y-4 p-5">
+        <Field label="Your email address" hint="Used only on this phone, to label where items come from.">
+          <input className="field" type="email" inputMode="email" autoCapitalize="none" placeholder="you@gmail.com" value={address} onChange={e => { setAddress(e.target.value); setProvider(null); }} />
+        </Field>
+        <Field label="Label (optional)">
+          <input className="field" placeholder="Personal, Work-personal, Old Yahoo…" value={label} onChange={e => setLabel(e.target.value)} />
+        </Field>
+      </Card>
+
+      <SectionTitle>Provider</SectionTitle>
+      <div className="grid grid-cols-3 gap-2.5">
+        {PROVIDERS.map(g => (
+          <button key={g.provider} onClick={() => setProvider(g.provider)} className={clsx('pressable card flex flex-col items-center gap-2 py-3.5', p === g.provider && 'ring-2 ring-indigo-500')}>
+            <ProviderBadge provider={g.provider} size={34} />
+            <span className="text-[12px] font-semibold">{g.name}</span>
+            {g.autoForward !== 'yes' && <span className="text-[10px] font-semibold text-amber-600">{g.autoForward === 'plus-only' ? 'Auto with Plus only' : 'Not yet tested'}</span>}
+          </button>
+        ))}
+      </div>
+
+      {p === 'yahoo' && (
+        <Card className="space-y-3 p-4">
+          <div className="text-[13.5px] font-semibold">Which Yahoo plan do you have?</div>
+          <Segmented value={yahooPlus} onChange={setYahooPlus} options={[{ value: 'free', label: 'Free Yahoo' }, { value: 'plus', label: 'Yahoo Mail Plus' }]} />
+          <p className="text-[12px] leading-relaxed text-slate-500">
+            {yahooPlus === 'free'
+              ? 'Free Yahoo cannot forward automatically. Navras gives you one search to paste into Yahoo; it lists the mails worth sending. Select them and forward them all at once. Takes about a minute, and we remind you weekly.'
+              : 'Yahoo Mail Plus can forward everything automatically. Navras’ firewall on this phone deletes any OTP or login email unread.'}
+          </p>
+        </Card>
+      )}
+
+      <Button full onClick={submit} disabled={busy || !address}>{busy ? <Loader2 size={18} className="spin" /> : <>Create my private Navras address <ArrowRight size={17} /></>}</Button>
+    </Screen>
+  );
+}
+
+function downloadText(name: string, text: string, type = 'application/xml') {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement('a');
+  a.href = url; a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+export function MailboxDetail({ id }: { id: string }) {
+  const mb = useStore(s => s.data.mailboxes.find(m => m.id === id));
+  const senders = useStore(s => s.data.senders);
+  const relayUrl = useStore(s => s.data.settings.relayUrl);
+  const removeMailbox = useStore(s => s.removeMailbox);
+  const update = useStore(s => s.update);
+  const back = useStore(s => s.back);
+  const go = useStore(s => s.go);
+  const [confirm, setConfirm] = useState(false);
+  if (!mb) return <Screen title="Inbox"><Card className="p-5">This inbox was removed.</Card></Screen>;
+  const g = providerGuide(mb.provider);
+  const ignored = senders.filter(s => s.decision === 'ignore').map(s => s.sender);
+  const manual = mb.mode === 'manual';
+
+  return (
+    <Screen title={mb.label} subtitle={mb.address}>
+      {/* Alias card */}
+      <div className="rise relative overflow-hidden rounded-[26px] p-5 text-white hero-gradient">
+        <div className="grid-sheen absolute inset-0" />
+        <div className="relative">
+          <div className="flex items-center justify-between">
+            <span className="text-[12px] font-semibold text-white/75">Your private Navras address for this inbox</span>
+            <Pill className="bg-white/20 text-white">{STATUS[mb.status].label}</Pill>
+          </div>
+          <div className="mt-2 font-mono text-[17px] font-semibold break-all">{mb.alias}</div>
+          <div className="mt-3 flex gap-2">
+            <CopyButton text={mb.alias} label="Copy address" />
+          </div>
+          <div className="mt-4 grid grid-cols-3 gap-2 text-[11px]">
+            <div className="rounded-xl p-2" style={{ background: 'rgba(255,255,255,.14)' }}><div className="text-white/70">Received</div><div className="num text-[15px] font-bold">{mb.itemCount}</div></div>
+            <div className="rounded-xl p-2" style={{ background: 'rgba(255,255,255,.14)' }}><div className="text-white/70">Last item</div><div className="text-[13px] font-bold">{mb.lastItemAt ? shortDate(mb.lastItemAt) : '—'}</div></div>
+            <div className="rounded-xl p-2" style={{ background: 'rgba(255,255,255,.14)' }}><div className="text-white/70">Mode</div><div className="text-[13px] font-bold">{manual ? 'Manual' : 'Auto'}</div></div>
+          </div>
+        </div>
+      </div>
+
+      {!relayUrl && (
+        <Card className="flex gap-3 p-4 text-[12.5px] leading-relaxed text-slate-600">
+          <Info size={18} className="mt-0.5 shrink-0 text-amber-500" />
+          <div>No relay server is connected yet, so this address can’t receive mail. Deploy the Navras relay and add its URL in <button className="font-semibold text-indigo-600" onClick={() => go({ name: 'settings' })}>Settings</button>. Until then, try the pipeline in <button className="font-semibold text-indigo-600" onClick={() => go({ name: 'lab' })}>Test lab</button>.</div>
+        </Card>
+      )}
+
+      {mb.verification && (
+        <Card className="p-5">
+          <div className="flex items-center gap-2 text-[14px] font-bold text-emerald-700"><CheckCircle2 size={18} /> Confirmation received</div>
+          <p className="mt-1 text-[12.5px] text-slate-500">{g.name} sent a confirmation to your Navras address. Paste this code back into {g.name}:</p>
+          {mb.verification.code && <div className="mt-3 flex items-center justify-between rounded-2xl bg-slate-50 p-3"><span className="num font-mono text-[22px] font-bold tracking-widest">{mb.verification.code}</span><CopyButton text={mb.verification.code} /></div>}
+          {mb.verification.link && <Button full variant="secondary" className="mt-2" onClick={() => window.open(mb.verification!.link, '_blank')}><ExternalLink size={16} /> Or open the confirmation link</Button>}
+        </Card>
+      )}
+
+      <SectionTitle>{manual ? 'How to send mail from this inbox' : `Set up forwarding in ${g.name}`}</SectionTitle>
+      <Card className="p-5">
+        <ol className="space-y-4">
+          {g.steps.filter((_, i) => mb.provider !== 'yahoo' || (manual ? i > 0 : i === 0)).map((s, i) => (
+            <li key={i} className="flex gap-3">
+              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-indigo-600 text-[12px] font-bold text-white">{i + 1}</span>
+              <span className="text-[13.5px] leading-relaxed text-slate-700">{s}</span>
+            </li>
+          ))}
+        </ol>
+        {g.note && <div className="mt-4 flex gap-2 rounded-2xl bg-amber-50 p-3 text-[12px] leading-relaxed text-amber-900"><AlertTriangle size={15} className="mt-0.5 shrink-0" />{g.note}</div>}
+        <div className="mt-5 space-y-2.5">
+          {g.settingsUrl && <Button full variant="secondary" onClick={() => window.open(g.settingsUrl, '_blank')}><ExternalLink size={16} /> Open {g.name} settings</Button>}
+          {mb.provider === 'gmail' && <Button full onClick={() => downloadText(`navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-')}.xml`, gmailFilterXml(mb.alias, ignored))}><Download size={16} /> Download Gmail filter file</Button>}
+        </div>
+      </Card>
+
+      {mb.provider === 'yahoo' && manual && (
+        <Card className="p-5">
+          <div className="flex items-center gap-2 text-[14px] font-bold"><Hand size={17} className="text-violet-600" /> Weekly Yahoo sweep</div>
+          <p className="mt-1 text-[12.5px] text-slate-500">Paste this into the Yahoo Mail search bar. It lists only bills, statements, receipts and tickets.</p>
+          <div className="mt-3 rounded-2xl bg-slate-50 p-3 font-mono text-[11.5px] leading-relaxed break-words text-slate-700">{yahooSearch()}</div>
+          <div className="mt-3 flex gap-2"><CopyButton text={yahooSearch()} label="Copy Yahoo search" /><CopyButton text={mb.alias} label="Copy Navras address" /></div>
+          <p className="mt-3 text-[11.5px] text-slate-400">Navras detects “Fwd:” mails, finds the original sender inside them, and deletes OTP and login emails unread.</p>
+        </Card>
+      )}
+
+      {!manual && mb.provider !== 'gmail' && (
+        <Card className="space-y-3 p-5">
+          <div className="text-[13.5px] font-bold">Rule keywords</div>
+          <div className="rounded-2xl bg-slate-50 p-3 text-[12px] leading-relaxed text-slate-700">{RULE_KEYWORDS.join(', ')}</div>
+          <CopyButton text={RULE_KEYWORDS.join(', ')} label="Copy keywords" />
+          <div className="pt-1 text-[13.5px] font-bold">Exceptions (never forward)</div>
+          <div className="rounded-2xl bg-red-50/60 p-3 text-[12px] leading-relaxed text-red-900">{RULE_EXCEPTIONS.join(', ')}</div>
+          <CopyButton text={RULE_EXCEPTIONS.join(', ')} label="Copy exceptions" />
+        </Card>
+      )}
+
+      {mb.provider === 'gmail' && (
+        <Card className="p-5">
+          <div className="flex items-center gap-2 text-[13.5px] font-bold"><KeyRound size={16} className="text-indigo-600" /> What the filter forwards</div>
+          <p className="mt-1 text-[12px] text-slate-500">Mail from any sender whose content looks like a bill, statement, receipt, booking or renewal. OTP, login and password-reset emails are excluded, and the phone checks again for anything that slips through.</p>
+          <div className="mt-3 rounded-2xl bg-slate-50 p-3 font-mono text-[10.5px] leading-relaxed break-words text-slate-600">{gmailQuery(ignored)}</div>
+          <div className="mt-2"><CopyButton text={gmailQuery(ignored)} label="Copy filter query" /></div>
+        </Card>
+      )}
+
+      <div className="grid grid-cols-2 gap-2.5">
+        <Button variant="secondary" onClick={() => update(d => { const m = d.mailboxes.find(x => x.id === id)!; m.mode = m.mode === 'auto' ? 'manual' : 'auto'; })}>Switch to {manual ? 'auto' : 'manual'}</Button>
+        <Button variant="danger" onClick={async () => { if (!confirm) { setConfirm(true); return; } await removeMailbox(id); back(); }}><Trash2 size={16} /> {confirm ? 'Tap to confirm' : 'Disconnect'}</Button>
+      </div>
+      <p className="px-3 text-center text-[11.5px] text-slate-400">Disconnecting deletes this address on the relay, so any further forwards bounce. Items already imported stay on this phone.</p>
+    </Screen>
+  );
+}

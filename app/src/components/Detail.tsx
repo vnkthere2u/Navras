@@ -1,0 +1,53 @@
+import type { ReactNode } from 'react';
+import { Mail, Trash2 } from 'lucide-react';
+import { useStore } from '../lib/store';
+import type { SourceRef } from '../lib/types';
+import { Sheet, Button, providerColor } from './ui';
+import { longDate } from '../lib/format';
+
+export function KV({ rows }: { rows: [string, ReactNode][] }) {
+  return (
+    <div className="overflow-hidden rounded-2xl bg-slate-50">
+      {rows.filter(([, v]) => v != null && v !== '' && v !== '—').map(([k, v], i) => (
+        <div key={k} className={`flex items-center justify-between gap-4 px-4 py-3 ${i ? 'border-t border-white' : ''}`}>
+          <span className="text-[13px] text-slate-500">{k}</span>
+          <span className="num text-right text-[14px] font-semibold">{v}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function SourceBlock({ source }: { source: SourceRef }) {
+  const mb = useStore(s => s.data.mailboxes.find(m => m.id === source.mailboxId));
+  return (
+    <div className="mt-4 rounded-2xl border border-slate-100 p-4">
+      <div className="mb-2 text-[11px] font-bold tracking-wider text-slate-400 uppercase">Where this came from</div>
+      <div className="flex items-start gap-3">
+        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl text-white" style={{ background: mb ? providerColor(mb.provider) : '#94A3B8' }}><Mail size={16} /></div>
+        <div className="min-w-0 text-[12.5px] leading-relaxed">
+          <div className="font-semibold text-slate-700">{mb ? `${mb.label} · ${mb.address}` : { manual: 'Added by you', share: 'Imported file', calendar: 'Calendar import', demo: 'Sample data', email: 'Email' }[source.channel]}</div>
+          {source.sender && <div className="truncate text-slate-500">From: {source.sender}</div>}
+          {source.subject && <div className="truncate text-slate-500">“{source.subject}”</div>}
+          {source.receivedAt && <div className="text-slate-400">{longDate(source.receivedAt)}</div>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function DetailSheet({ open, onClose, title, header, rows, source, actions, onDelete }: {
+  open: boolean; onClose: () => void; title: string; header?: ReactNode; rows: [string, ReactNode][]; source?: SourceRef; actions?: ReactNode; onDelete?: () => void;
+}) {
+  return (
+    <Sheet open={open} onClose={onClose} title={title}>
+      {header}
+      <KV rows={rows} />
+      {source && <SourceBlock source={source} />}
+      <div className="mt-5 space-y-2.5">
+        {actions}
+        {onDelete && <Button full variant="danger" onClick={() => { onDelete(); onClose(); }}><Trash2 size={16} /> Remove</Button>}
+      </div>
+    </Sheet>
+  );
+}
