@@ -80,13 +80,13 @@ export function Today() {
   return (
     <div className="relative z-10 min-h-dvh" style={{ paddingTop: 'calc(10px + var(--safe-top))', paddingBottom: 'calc(150px + var(--safe-bottom))' }}>
       {/* Header */}
-      <div className="flex items-center justify-between px-5 pt-3">
-        <div className="flex items-center gap-2.5">
+      <div className="flex items-center justify-between gap-2 px-5 pt-3">
+        <div className="flex min-w-0 items-center gap-2.5">
           <NavrasMark size={30} />
-          <span className="serif text-[25px] leading-none">Navras</span>
+          <span className="serif truncate text-[25px] leading-none max-[340px]:hidden">Navras</span>
           {data.settings.demo && <SampleTag />}
         </div>
-        <div className="flex gap-2">
+        <div className="flex shrink-0 gap-2">
           {sos.visible && !sos.senior && <SosButton compact />}
           <button onClick={() => go({ name: 'profile' })} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Profile"><UserRound size={18} /></button>
           <button onClick={() => go({ name: 'inbox' })} className="pressable relative grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="New sources">
@@ -122,38 +122,43 @@ export function Today() {
             {shown.map((a, i) => {
               const m = section(a.section);
               return (
-                <button key={a.key} onClick={a.onTap} className={clsx('pressable rise relative h-[152px] overflow-hidden rounded-[28px] p-4 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: m.pastel }}>
-                  <div className="display line-clamp-2 pr-3 text-[15px] leading-tight font-bold">{a.title}</div>
-                  <div className="display mt-0.5 truncate text-[13px] leading-snug font-light">{a.sub}</div>
-                  {a.urgent && <span className="kicker absolute top-4 right-4 !text-[#B4441C]">●</span>}
-                  <Art name={a.art} size={46} className="absolute bottom-3 left-3.5" />
-                  <span className="absolute right-3 bottom-3 grid h-9 w-9 place-items-center rounded-full" style={{ background: m.deep }}><ArrowUpRight size={16} /></span>
+                <button key={a.key} onClick={a.onTap} className={clsx('pressable rise relative flex min-h-[152px] min-w-0 flex-col overflow-hidden rounded-[28px] p-4 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: m.pastel }}>
+                  {a.urgent && <span className="kicker absolute top-3 right-3.5 !text-[#B4441C]">●</span>}
+                  <div className="display line-clamp-3 pr-3 text-[15px] leading-tight font-bold break-words">{a.title}</div>
+                  <div className="display mt-0.5 line-clamp-2 text-[13px] leading-snug font-light break-words">{a.sub}</div>
+                  {/* Picture and arrow sit below the text, so long text grows the card instead of overlapping. */}
+                  <div className="mt-auto flex items-end justify-between pt-2">
+                    <Art name={a.art} size={42} />
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full" style={{ background: m.deep }}><ArrowUpRight size={16} /></span>
+                  </div>
                 </button>
               );
             })}
           </div>
         ) : !empty && (
-          <div className="rise relative h-[132px] overflow-hidden rounded-[28px] bg-[#D9E0C8] p-5">
-            <div className="display text-[17px] font-bold">Nothing needs you right now</div>
-            <div className="display text-[13.5px] font-light">Enjoy your day. Navras keeps watching.</div>
-            <Art name="sun" size={70} className="absolute right-4 bottom-2" />
+          <div className="rise flex items-center gap-3 overflow-hidden rounded-[28px] bg-[#D9E0C8] p-5">
+            <div className="min-w-0 flex-1"><div className="display text-[17px] font-bold">Nothing needs you right now</div>
+            <div className="display text-[13.5px] font-light">Enjoy your day. Navras keeps watching.</div></div>
+            <Art name="sun" size={60} className="shrink-0" />
           </div>
         )}
         {actions.length > shown.length && <div className="kicker text-center">+ {actions.length - shown.length} more in “This week” below</div>}
 
         {/* Key numbers strip */}
         <div className="rise grid grid-cols-3 rounded-[26px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">
-          <button onClick={() => go({ name: 'bills' })} className="text-left"><div className="kicker">Due 7d</div><div className="serif num text-[22px] leading-tight"><TotalAmt totals={snap.dueWeekBy} compact /></div></button>
-          <button onClick={() => go({ name: 'investments' })} className="border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Portfolio</div><div className="serif num text-[22px] leading-tight">{fmtMoney(snap.value, 'INR', { compact: true })}</div></button>
-          <button onClick={() => go({ name: 'subscriptions' })} className="border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[22px] leading-tight"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
+          <button onClick={() => go({ name: 'bills' })} className="min-w-0 overflow-hidden text-left"><div className="kicker">Due 7d</div><div className="serif num text-[clamp(16px,5.4vw,22px)] leading-tight break-words"><TotalAmt totals={snap.dueWeekBy} compact /></div></button>
+          <button onClick={() => go({ name: 'investments' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Portfolio</div><div className="serif num text-[clamp(16px,5.4vw,22px)] leading-tight break-words">{fmtMoney(snap.value, 'INR', { compact: true })}</div></button>
+          <button onClick={() => go({ name: 'subscriptions' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[clamp(16px,5.4vw,22px)] leading-tight break-words"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
         </div>
 
         {empty && (
-          <Card className="relative overflow-hidden p-5">
+          <Card className="relative flex items-end gap-3 overflow-hidden p-5">
+            <div className="min-w-0 flex-1">
             <div className="display text-[18px] font-extrabold">Let’s fill your day</div>
             <p className="mt-1 text-[13px] text-[#6E675D]">Link your first inbox. About 3 minutes, no passwords needed.</p>
             <button onClick={() => go({ name: 'addMailbox' })} className="pressable mt-4 inline-flex h-11 items-center gap-2 rounded-2xl bg-[#191714] px-5 text-[14px] font-semibold text-white">Link an inbox</button>
-            <Art name="inbox" size={64} className="absolute right-4 bottom-4" />
+            </div>
+            <Art name="inbox" size={56} className="shrink-0" />
           </Card>
         )}
 
@@ -196,9 +201,9 @@ export function Today() {
         <SectionTitle>Everything</SectionTitle>
         <div className="grid grid-cols-3 gap-2">
           {SECTIONS.filter(s => s.id !== 'today').map((s, i) => (
-            <button key={s.id} onClick={() => go({ name: s.id } as Route)} className={clsx('pressable rise relative h-[96px] overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
-              <span className="display text-[13.5px] font-bold">{s.label}</span>
-              <Art name={s.art} size={40} className="absolute right-2 bottom-2" />
+            <button key={s.id} onClick={() => go({ name: s.id } as Route)} className={clsx('pressable rise relative flex min-h-[96px] min-w-0 flex-col overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
+              <span className="display truncate text-[13.5px] font-bold">{s.label}</span>
+              <span className="mt-auto flex justify-end"><Art name={s.art} size={36} /></span>
             </button>
           ))}
         </div>

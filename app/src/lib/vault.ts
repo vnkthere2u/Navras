@@ -2,7 +2,7 @@
 // Passcode-derived key wraps a random data key; nothing is ever stored in plaintext.
 
 import { get, set, del } from 'idb-keyval';
-import { createVaultKey, unlockVaultKey, sealJson, openJson, type VaultEnvelope } from './crypto';
+import { createVaultKey, unlockVaultKey, rewrapVaultKey, sealJson, openJson, type VaultEnvelope } from './crypto';
 import type { VaultData } from './types';
 
 const KEY = 'navras.vault.v1';
@@ -62,6 +62,34 @@ export async function takeGrace(): Promise<CryptoKey | undefined> {
   if (!g || g.until < Date.now()) { if (g) await del(GRACE); return undefined; }
   return g.dek;
 }
+
+/** Digits in the passcode (4 for new vaults; 6 for vaults made before the change). */
+export async function passcodeLength(): Promise<number> {
+  const env = (await get(KEY)) as VaultEnvelope | undefined;
+  return env?.len ?? 6;
+}
+
+/** Change the passcode; throws if the current one is wrong. */
+export async function changePasscode(current: string, next: string): Promise<void> {
+  const env = (await get(KEY)) as VaultEnvelope;
+  const header = await rewrapVaultKey(current, next, env);
+  await set(KEY, { ...env, ...header });
+}
+
+// Wrong-passcode throttle: 4 digits are few, so after 5 misses each try waits longer.
+const FAILS = 'navras.fails';
+export function lockoutLeft(): number {
+  try { const f = JSON.parse(localStorage.getItem(FAILS) ?? '{}'); return Math.max(0, (f.until ?? 0) - Date.now()); } catch { return 0; }
+}
+export function recordFail(): number {
+  let f: { n: number; until?: number } = { n: 0 };
+  try { f = JSON.parse(localStorage.getItem(FAILS) ?? '{"n":0}'); } catch { /* reset */ }
+  f.n += 1;
+  if (f.n >= 5) f.until = Date.now() + Math.min(15 * 60e3, 30e3 * 2 ** (f.n - 5));
+  localStorage.setItem(FAILS, JSON.stringify(f));
+  return lockoutLeft();
+}
+export function clearFails() { localStorage.removeItem(FAILS); }
 
 export async function saveVault(dek: CryptoKey, data: VaultData): Promise<void> {
   const env = (await get(KEY)) as VaultEnvelope;

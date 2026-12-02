@@ -79,7 +79,7 @@ async function cachedOr(env: Env, key: string, maxAgeH: number, refresh: (e: Env
 
 const cors = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET,POST,DELETE,OPTIONS',
+  'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
   'access-control-allow-headers': 'authorization,content-type',
   'access-control-max-age': '86400'
 };

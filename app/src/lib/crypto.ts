@@ -47,6 +47,7 @@ export interface VaultEnvelope {
   iter: number;
   wrappedDek: string; // AES-GCM(KEK, DEK)
   wrapIv: string;
+  len?: number;       // passcode length (4 now; older vaults 6) — only to draw the keypad
   iv: string;         // data IV
   ct: string;         // AES-GCM(DEK, JSON)
 }
@@ -61,14 +62,27 @@ async function deriveKek(passcode: string, salt: Uint8Array<ArrayBuffer>, iter: 
 
 export async function createVaultKey(passcode: string): Promise<{ dek: CryptoKey; header: Omit<VaultEnvelope, 'iv' | 'ct'> }> {
   const salt = randomBytes(16);
-  const iter = 310_000;
+  const iter = 600_000;   // higher work factor because the passcode is only 4 digits
   const kek = await deriveKek(passcode, salt, iter);
   const rawDek = randomBytes(32);
   const wrapIv = randomBytes(12);
   const wrapped = await subtle().encrypt({ name: 'AES-GCM', iv: wrapIv }, kek, rawDek);
   const dek = await subtle().importKey('raw', rawDek, 'AES-GCM', false, ['encrypt', 'decrypt']);
   rawDek.fill(0);
-  return { dek, header: { v: 1, salt: b64.encode(salt), iter, wrappedDek: b64.encode(wrapped), wrapIv: b64.encode(wrapIv) } };
+  return { dek, header: { v: 1, salt: b64.encode(salt), iter, wrappedDek: b64.encode(wrapped), wrapIv: b64.encode(wrapIv), len: passcode.length } };
+}
+
+/** New passcode for the same data key (the data itself is not re-encrypted). */
+export async function rewrapVaultKey(oldPass: string, newPass: string, env: VaultEnvelope): Promise<Omit<VaultEnvelope, 'iv' | 'ct'>> {
+  const oldKek = await deriveKek(oldPass, b64.decode(env.salt), env.iter);
+  const raw = new Uint8Array(await subtle().decrypt({ name: 'AES-GCM', iv: b64.decode(env.wrapIv) }, oldKek, b64.decode(env.wrappedDek)));
+  const salt = randomBytes(16);
+  const iter = 600_000;
+  const kek = await deriveKek(newPass, salt, iter);
+  const wrapIv = randomBytes(12);
+  const wrapped = await subtle().encrypt({ name: 'AES-GCM', iv: wrapIv }, kek, raw);
+  raw.fill(0);
+  return { v: 1, salt: b64.encode(salt), iter, wrappedDek: b64.encode(wrapped), wrapIv: b64.encode(wrapIv), len: newPass.length };
 }
 
 export async function unlockVaultKey(passcode: string, env: VaultEnvelope): Promise<CryptoKey> {

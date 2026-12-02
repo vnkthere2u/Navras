@@ -124,10 +124,10 @@ export function Investments() {
           )}
           <div className="rise rounded-[26px] bg-white p-4">
             <Segmented value={view} onChange={setView} options={[{ value: 'class', label: 'By type' }, { value: 'platform', label: 'By AMC / broker' }]} />
-            <div className="mt-4 flex items-center gap-5">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-5">
               <Donut parts={groups.map(g => ({ value: g.value, color: g.color }))} size={118} stroke={18}
                 center={<div><div className="kicker">Holdings</div><div className="serif text-[26px] leading-none">{h.length}</div></div>} />
-              <div className="flex-1 space-y-2">
+              <div className="min-w-[150px] flex-1 space-y-2">
                 {groups.map(g => (
                   <div key={g.label} className="flex items-center gap-2 text-[12.5px]">
                     <span className="h-3 w-3 shrink-0 rounded-full ring-1 ring-[#191714]/15" style={{ background: g.color }} />

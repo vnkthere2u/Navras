@@ -1,8 +1,8 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { Lock, Download, Upload, Bell, Server, KeyRound, Trash2, ShieldCheck, ShieldX, Smartphone, Cloud, Ban, FileUp, Play, CheckCircle2, BellRing, Eraser, Loader2 } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { exportVaultFile, importVaultFile } from '../lib/vault';
+import { exportVaultFile, importVaultFile, passcodeLength, changePasscode } from '../lib/vault';
 import { planNotifications } from '../lib/notify';
 import { enablePush, disablePush, syncPushSchedule, pushSupported, subscribeOwnerAlerts, fetchUsage } from '../lib/push';
 import { sampleEmails } from '../lib/demo';
@@ -43,6 +43,9 @@ export function Settings() {
           <Button onClick={saveIdentity}><KeyRound size={16} /> Save</Button>
         </div>
       </Card>
+
+      <SectionTitle>Passcode</SectionTitle>
+      <PasscodeCard />
 
       <SectionTitle>Reminders</SectionTitle>
       <PushCard />
@@ -324,5 +327,33 @@ export function Lab() {
         </>
       )}
     </Screen>
+  );
+}
+
+function PasscodeCard() {
+  const toast = useStore(s => s.toast);
+  const [len, setLen] = useState(4);
+  const [cur, setCur] = useState(''); const [n1, setN1] = useState(''); const [n2, setN2] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { passcodeLength().then(setLen); }, []);
+  const digits = (v: string) => v.replace(/\D/g, '').slice(0, 6);
+  const save = async () => {
+    if (!/^\d{4}$/.test(n1)) { toast('The new passcode must be 4 digits', 'warn'); return; }
+    if (n1 !== n2) { toast('The two new passcodes don’t match', 'warn'); return; }
+    setBusy(true);
+    try { await changePasscode(cur, n1); setLen(4); setCur(''); setN1(''); setN2(''); toast('Passcode changed to 4 digits'); }
+    catch { toast('Current passcode is wrong', 'err'); }
+    setBusy(false);
+  };
+  return (
+    <Card className="space-y-3 p-5">
+      <p className="text-[12.5px] leading-relaxed text-slate-500">Your passcode is {len} digits.{len !== 4 ? ' You can switch to a 4-digit one here.' : ''} After 5 wrong tries the lock screen makes you wait, longer each time.</p>
+      <div className="grid grid-cols-3 gap-2">
+        <Field label="Current"><input className="field text-center tracking-[.3em]" type="password" inputMode="numeric" value={cur} onChange={e => setCur(digits(e.target.value))} /></Field>
+        <Field label="New (4)"><input className="field text-center tracking-[.3em]" type="password" inputMode="numeric" value={n1} onChange={e => setN1(digits(e.target.value).slice(0, 4))} /></Field>
+        <Field label="Again"><input className="field text-center tracking-[.3em]" type="password" inputMode="numeric" value={n2} onChange={e => setN2(digits(e.target.value).slice(0, 4))} /></Field>
+      </div>
+      <Button full variant="secondary" disabled={busy || !cur || n1.length !== 4} onClick={save}>{busy ? <Loader2 size={16} className="spin" /> : <Lock size={16} />} Change passcode</Button>
+    </Card>
   );
 }

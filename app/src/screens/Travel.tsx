@@ -83,15 +83,15 @@ function NextPass({ t, l, onOpen }: { t: Trip; l: FlightLeg; onOpen: () => void 
         <span className="flex items-center gap-1.5"><StatusChip status={t.status} /><span className="kicker !text-[#191714]/70">{l.number}</span></span>
       </div>
       <div className="mt-4 flex items-center justify-between">
-        <div><div className="serif text-[44px] leading-none">{l.from}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.from)}</div><div className="num text-[15px] font-bold">{timeOf(l.depart)}</div></div>
-        <div className="flex flex-1 flex-col items-center px-3">
+        <div><div className="serif text-[clamp(30px,11vw,44px)] leading-none">{l.from}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.from)}</div><div className="num text-[15px] font-bold">{timeOf(l.depart)}</div></div>
+        <div className="flex min-w-0 flex-1 flex-col items-center px-2 text-center">
           <div className="kicker !text-[#191714]/60">{fmtMinutes(l.minutes)}</div>
           <div className="relative my-1.5 w-full border-t-[1.5px] border-dashed border-[#191714]/50"><Plane size={16} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ background: meta.pastel }} /></div>
           <div className="kicker !text-[#191714]/60">{l.carrier ?? t.carrier}</div>
         </div>
-        <div className="text-right"><div className="serif text-[44px] leading-none">{l.to}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.to)}</div><div className="num text-[15px] font-bold">{l.arrive ? timeOf(l.arrive) : '—'}{plusDays(l.depart, l.arrive) > 0 && <sup className="text-[10px]">+{plusDays(l.depart, l.arrive)}</sup>}</div></div>
+        <div className="text-right"><div className="serif text-[clamp(30px,11vw,44px)] leading-none">{l.to}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.to)}</div><div className="num text-[15px] font-bold">{l.arrive ? timeOf(l.arrive) : '—'}{plusDays(l.depart, l.arrive) > 0 && <sup className="text-[10px]">+{plusDays(l.depart, l.arrive)}</sup>}</div></div>
       </div>
-      <div className="mt-4 grid grid-cols-4 gap-2 border-t-[1.5px] border-dashed border-[#191714]/30 pt-3">
+      <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-3 border-t-[1.5px] min-[330px]:grid-cols-4 border-dashed border-[#191714]/30 pt-3">
         <PassCell k="PNR" v={l.pnr ?? t.pnr?.split(',')[0] ?? '—'} />
         <PassCell k="Terminal" v={l.fromTerminal ?? '—'} />
         <PassCell k="Seat" v={l.seat ?? t.passengers?.[0]?.seat ?? '—'} />
@@ -104,7 +104,7 @@ function NextPass({ t, l, onOpen }: { t: Trip; l: FlightLeg; onOpen: () => void 
   );
 }
 const PassCell = ({ k, v, right }: { k: string; v: ReactNode; right?: boolean }) => (
-  <div className={right ? 'text-right' : undefined}><div className="kicker !text-[#191714]/60">{k}</div><div className="serif truncate text-[17px]">{v}</div></div>
+  <div className={clsx('min-w-0', right && 'min-[330px]:text-right')}><div className="kicker !text-[#191714]/60">{k}</div><div className="serif text-[17px] break-words">{v}</div></div>
 );
 
 function TripCard({ t, onOpen }: { t: Trip; onOpen: () => void }) {
@@ -119,7 +119,7 @@ function TripCard({ t, onOpen }: { t: Trip; onOpen: () => void }) {
       {legs.length > 0 && (
         <div className="mt-3 space-y-1.5">
           {legs.map((l, i) => (
-            <div key={i} className={clsx('flex items-center gap-2 text-[13px]', l.cancelled && 'line-through opacity-50')}>
+            <div key={i} className={clsx('flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]', l.cancelled && 'line-through opacity-50')}>
               <span className="w-14 shrink-0 font-mono text-[11.5px] font-bold text-[#6E675D]">{l.number ?? t.mode}</span>
               <span className="font-bold">{l.from}</span><span className="num text-[#6E675D]">{timeOf(l.depart)}</span>
               <span className="text-[#6E675D]">→</span>

@@ -36,10 +36,10 @@ export function More() {
     <Screen lead="Everything," title="in one place" back={false}>
       <div className="grid grid-cols-3 gap-2">
         {SECTIONS.map((s, i) => (
-          <button key={s.id} onClick={() => go({ name: s.id } as any)} className={clsx('pressable rise relative h-[118px] overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
-            <div className="display text-[14px] font-bold">{s.label}</div>
-            <div className="num truncate text-[11px] font-medium text-[#191714]/65">{stat[s.id]}</div>
-            <Art name={s.art} size={44} className="absolute right-2 bottom-2" />
+          <button key={s.id} onClick={() => go({ name: s.id } as any)} className={clsx('pressable rise relative flex min-h-[118px] min-w-0 flex-col overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
+            <div className="display truncate text-[14px] font-bold">{s.label}</div>
+            <div className="num line-clamp-2 text-[11px] font-medium text-[#191714]/65">{stat[s.id]}</div>
+            <div className="mt-auto flex justify-end"><Art name={s.art} size={40} /></div>
           </button>
         ))}
       </div>

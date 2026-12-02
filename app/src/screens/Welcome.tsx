@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { readSosCard, type SosCard } from '../lib/vault';
+import { readSosCard, passcodeLength, lockoutLeft, recordFail, clearFails, type SosCard } from '../lib/vault';
 import { SosButton } from '../components/Sos';
 import { ShieldCheck, KeyRound, Smartphone, Sparkles, ArrowRight, Fingerprint } from 'lucide-react';
 import { useStore } from '../lib/store';
@@ -27,7 +27,7 @@ export function Welcome() {
           <div className="mb-5 grid h-14 w-14 place-items-center rounded-2xl bg-indigo-50 text-indigo-600"><Fingerprint size={28} /></div>
           <h1 className="text-[24px] font-bold tracking-[-0.03em]">{step === 'set' ? 'Create your passcode' : 'Confirm passcode'}</h1>
           <p className="mt-1.5 mb-10 max-w-[290px] text-center text-[13.5px] text-slate-500">
-            {step === 'set' ? 'It encrypts everything on this phone. We never see it, and cannot reset it.' : 'Enter the same 6 digits again.'}
+            {step === 'set' ? 'It encrypts everything on this phone. We never see it, and cannot reset it.' : 'Enter the same 4 digits again.'}
           </p>
           <Keypad
             error={err}
@@ -110,6 +110,10 @@ export function Lock() {
   const [err, setErr] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [len, setLen] = useState(4);
+  const [wait, setWait] = useState(lockoutLeft());
+  useEffect(() => { passcodeLength().then(setLen); }, []);
+  useEffect(() => { if (!wait) return; const t = setInterval(() => setWait(lockoutLeft()), 1000); return () => clearInterval(t); }, [wait > 0]); // eslint-disable-line
   return (
     <div className="aurora relative flex min-h-dvh flex-col items-center px-6" style={{ paddingTop: 'calc(64px + var(--safe-top))' }}>
       <div className="relative z-10 flex flex-col items-center">
@@ -117,11 +121,15 @@ export function Lock() {
         <Logo size={56} />
         <h1 className="mt-5 text-[22px] font-bold tracking-[-0.03em]">Welcome back</h1>
         <p className="mt-1 mb-10 text-[13.5px] text-slate-500">Enter your passcode to unlock your data</p>
-        <Keypad error={err} busy={busy} onComplete={async code => {
+        {wait > 0 ? (
+          <div className="mb-6 rounded-2xl bg-[#F3D9A4] px-4 py-3 text-center text-[13px] font-semibold">Too many wrong tries. Try again in {Math.ceil(wait / 1000)} s.</div>
+        ) : null}
+        <Keypad key={len} length={len} error={err} busy={busy || wait > 0} onComplete={async code => {
+          if (lockoutLeft()) return;
           setBusy(true); setErr(false);
           const ok = await unlock(code);
           setBusy(false);
-          if (!ok) setErr(true);
+          if (ok) clearFails(); else { setErr(true); setWait(recordFail()); }
         }} />
         <button onClick={() => (confirmWipe ? wipe() : setConfirmWipe(true))} className="mt-10 text-[12.5px] font-semibold text-slate-400">
           {confirmWipe ? 'Tap again to erase this phone’s data and start over' : 'Forgot passcode?'}

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import clsx from 'clsx';
 import { Delete } from 'lucide-react';
 
-export function Keypad({ length = 6, onComplete, error, busy }: { length?: number; onComplete: (code: string) => void | Promise<void>; error?: boolean; busy?: boolean }) {
+export function Keypad({ length = 4, onComplete, error, busy }: { length?: number; onComplete: (code: string) => void | Promise<void>; error?: boolean; busy?: boolean }) {
   const [code, setCode] = useState('');
   const press = async (k: string) => {
     if (busy) return;

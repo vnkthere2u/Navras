@@ -77,11 +77,11 @@ export function StatTile({ label, value, sub, bg, deep, art, onClick, className,
   label: string; value: ReactNode; sub?: ReactNode; bg: string; deep?: string; art?: ArtName; onClick?: () => void; className?: string; big?: boolean;
 }) {
   return (
-    <div onClick={onClick} className={clsx('rise relative overflow-hidden rounded-[28px] p-4', onClick && 'pressable cursor-pointer', className)} style={{ background: bg, minHeight: big ? 150 : 124 }}>
+    <div onClick={onClick} className={clsx('rise relative flex min-w-0 flex-col overflow-hidden rounded-[28px] p-4', onClick && 'pressable cursor-pointer', className)} style={{ background: bg, minHeight: big ? 150 : 124 }}>
       <div className="kicker !text-[#191714]/60">{label}</div>
-      <div className={clsx('serif num mt-1.5 leading-none', big ? 'text-[42px]' : 'text-[32px]')}>{value}</div>
-      {sub && <div className={clsx('mt-1.5 text-[12px] font-semibold text-[#191714]/65', art && 'pr-14')}>{sub}</div>}
-      {art && <Art name={art} size={big ? 52 : 44} className="absolute right-3 bottom-2.5 opacity-90" />}
+      <div className={clsx('serif num mt-1.5 min-w-0 leading-none break-words', big ? 'text-[clamp(26px,9vw,42px)]' : 'text-[clamp(22px,7.5vw,32px)]')}>{value}</div>
+      {sub && <div className="mt-1.5 min-w-0 text-[12px] font-semibold break-words text-[#191714]/65">{sub}</div>}
+      {art && <div className="mt-auto flex justify-end pt-1"><Art name={art} size={big ? 46 : 40} className="opacity-90" /></div>}
       {onClick && !art && deep && <div className="absolute right-3 bottom-3 grid h-9 w-9 place-items-center rounded-full" style={{ background: deep }}><ArrowUpRight size={16} /></div>}
     </div>
   );
@@ -168,10 +168,10 @@ export function Sparkline({ points, color = '#fff', width = 120, height = 36, fi
   const sy = (v: number) => height - 3 - ((v - min) / (max - min || 1)) * (height - 6);
   const d = points.map((v, i) => `${i ? 'L' : 'M'}${sx(i).toFixed(1)},${sy(v).toFixed(1)}`).join(' ');
   return (
-    <svg width={width} height={height} className="overflow-visible">
+    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" style={{ width: '100%', maxWidth: width, height }} className="block overflow-visible">
       {fill && <path d={`${d} L${width},${height} L0,${height} Z`} fill={color} opacity={0.15} />}
       <path d={d} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx={sx(points.length - 1)} cy={sy(points[points.length - 1])} r={3} fill={color} />
+      <circle cx={sx(points.length - 1)} cy={sy(points[points.length - 1])} r={3} fill={color} vectorEffect="non-scaling-stroke" />
     </svg>
   );
 }
