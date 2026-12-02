@@ -2,6 +2,8 @@ import type { VaultData, SectionId, SourceRef } from './types';
 import { daysUntil, nextAnnual, todayIso, addDays } from './format';
 import { holdingValue } from './market';
 import { toINR } from './money';
+import { legsOf } from './ingest/flights';
+import { cityOf } from './ingest/airports';
 
 export interface TimelineItem {
   key: string;
@@ -38,8 +40,16 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso())
     out.push({ key: `o${o.id}`, date: o.expected!, section: 'orders', title: o.items, detail: `${o.merchant} · delivery`, source: o.source });
   }
   for (const t of v.trips) {
-    if (!inRange(t.start)) continue;
-    out.push({ key: `t${t.id}`, date: t.start.slice(0, 10), time: t.start.length > 10 ? t.start.slice(11, 16) : undefined, section: 'travel', title: t.title, detail: [t.carrier, t.number, t.pnr && `PNR ${t.pnr}`].filter(Boolean).join(' · '), source: t.source });
+    if (t.status === 'cancelled') continue;
+    const legs = legsOf(t).filter(l => !l.cancelled);
+    if (!legs.length) {
+      if (inRange(t.start)) out.push({ key: `t${t.id}`, date: t.start.slice(0, 10), time: t.start.length > 10 ? t.start.slice(11, 16) : undefined, section: 'travel', title: t.title, detail: [t.carrier, t.number, t.pnr && `PNR ${t.pnr}`].filter(Boolean).join(' · '), source: t.source });
+      continue;
+    }
+    legs.forEach((l, i) => {
+      if (!inRange(l.depart)) return;
+      out.push({ key: `t${t.id}-${i}`, date: l.depart.slice(0, 10), time: l.depart.length > 10 ? l.depart.slice(11, 16) : undefined, section: 'travel', title: `${cityOf(l.from)} → ${cityOf(l.to)}`, detail: [l.number, l.fromTerminal && `T${l.fromTerminal}`, t.pnr && `PNR ${t.pnr}`].filter(Boolean).join(' · '), source: t.source });
+    });
   }
   for (const p of v.people) {
     const d = nextAnnual(p.birthday ?? p.anniversary, from);

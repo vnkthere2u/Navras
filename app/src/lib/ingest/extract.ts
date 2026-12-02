@@ -52,6 +52,47 @@ export function allDates(s: string): { index: number; date: string }[] {
   return out.sort((a, b) => a.index - b.index);
 }
 
+const DASH = '\\s*(?:–|—|-|to|until|till|through|thru)\\s*';
+/**
+ * A service period printed as a range, e.g. "Nov 10–Dec 10, 2026", "10 Nov – 10 Dec 2026",
+ * "Nov 10, 2026 - Dec 10, 2026", "10/11/2026 - 09/12/2026". Year may appear only at the end.
+ */
+export function servicePeriod(t: string): { start: string; end: string; days: number } | undefined {
+  const pats: { re: RegExp; f: (m: RegExpMatchArray) => [number, number, number, number, number, number] | undefined }[] = [
+    { re: new RegExp(`\\b${MONTH_RE}\\.?\\s+(\\d{1,2})(?:,?\\s+(\\d{4}))?${DASH}${MONTH_RE}\\.?\\s+(\\d{1,2}),?\\s+(\\d{4})\\b`, 'i'),
+      f: m => [m[3] ? +m[3] : NaN, mon(m[1]), +m[2], +m[6], mon(m[4]), +m[5]] },
+    { re: new RegExp(`\\b(\\d{1,2})\\s+${MONTH_RE}\\.?(?:,?\\s+(\\d{4}))?${DASH}(\\d{1,2})\\s+${MONTH_RE}\\.?,?\\s+(\\d{4})\\b`, 'i'),
+      f: m => [m[3] ? +m[3] : NaN, mon(m[2]), +m[1], +m[6], mon(m[5]), +m[4]] },
+    { re: new RegExp(`\\b(\\d{1,2})[/.](\\d{1,2})[/.](\\d{4})${DASH}(\\d{1,2})[/.](\\d{1,2})[/.](\\d{4})\\b`),
+      f: m => [+m[3], +m[2] - 1, +m[1], +m[6], +m[5] - 1, +m[4]] },
+    { re: new RegExp(`\\b(20\\d{2})-(\\d{2})-(\\d{2})${DASH}(20\\d{2})-(\\d{2})-(\\d{2})\\b`),
+      f: m => [+m[1], +m[2] - 1, +m[3], +m[4], +m[5] - 1, +m[6]] }
+  ];
+  for (const p of pats) {
+    const m = t.match(p.re);
+    if (!m) continue;
+    const v = p.f(m);
+    if (!v) continue;
+    let [y1, m1, d1] = v;
+    const [, , , y2, m2, d2] = v;
+    if (Number.isNaN(y1)) y1 = m1 > m2 ? y2 - 1 : y2;
+    const start = iso(y1, m1, d1), end = iso(y2, m2, d2);
+    if (!start || !end) continue;
+    const days = Math.round((Date.parse(end) - Date.parse(start)) / 864e5);
+    if (days < 1 || days > 400) continue;
+    return { start, end, days };
+  }
+  return undefined;
+}
+
+export function cycleFromDays(days: number): 'weekly' | 'monthly' | 'quarterly' | 'yearly' | 'unknown' {
+  if (days >= 6 && days <= 8) return 'weekly';
+  if (days >= 27 && days <= 32) return 'monthly';
+  if (days >= 88 && days <= 93) return 'quarterly';
+  if (days >= 360 && days <= 367) return 'yearly';
+  return 'unknown';
+}
+
 /** Backwards-compatible amount-only parser. */
 export function parseAmount(s: string): number | undefined {
   return parseMoney(s)?.amount;
@@ -212,6 +253,8 @@ export function classify(subject: string, text: string): { section: SectionId; s
   for (const [sec, res] of Object.entries(SIGNALS)) {
     scores[sec] = res.reduce((s, re) => s + (re.test(subject) ? 3 : 0) + (re.test(head) ? 1 : 0), 0);
   }
+  // A service period range ("Nov 10–Dec 10, 2026") on a receipt is the mark of a subscription.
+  if (scores.orders < 4 && scores.travel < 3 && servicePeriod(head)) scores.subscriptions += 4;
   if (scores.money >= 4) scores.bills -= 2;
   if (scores.subscriptions >= 4 && !/\bbill\b|due\s+date/i.test(subject)) scores.bills -= 1;
   // Shipment wording in the subject beats generic 'invoice'/'booking' words in order emails.
@@ -280,16 +323,21 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
   if (section === 'subscriptions') {
     const store = /google\s*play/i.test(all) ? 'google_play' : /app\s*store|apple/i.test(all) ? 'app_store' : 'direct';
     const named = all.match(/(?:subscription to|subscribed to|renewal of|membership (?:for|of)|your)\s+([A-Z][\w+ .&'-]{2,40}?)(?:\s+(?:subscription|membership|plan|has|is|will|on|at|for|\(|-)|[.,\n:])/)?.[1];
-    const merchant = (store !== 'direct' ? named ?? who : who).trim();
-    const cycle = detectCycle(all);
+    const receiptOf = all.match(/receipt\s+from\s+([A-Z][\w&'.-]*(?:[ ,]+[A-Z][\w&'.-]*){0,4})/)?.[1];
+    const merchant = (store !== 'direct' ? named ?? who : receiptOf ?? who).trim();
+    // The period the payment covers is the best evidence of validity and cycle.
+    const period = servicePeriod(all);
+    const cycle = period && cycleFromDays(period.days) !== 'unknown' ? cycleFromDays(period.days) : detectCycle(all);
+    const planLine = period ? all.split('\n').find(l => servicePeriod(l)) : undefined;
+    const plan = planLine?.split(/\s{2,}|\t/)[0]?.replace(/\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d.*$/i, '').trim() || undefined;
     const perPeriod = all.match(/(?:[₹$€£]|AED|USD|INR|Rs\.?)\s?[\d,.]+\s?\/\s?(?:mo|month|yr|year)/i);
     const money = labeled.amountPaid(all, cur) ?? (perPeriod ? parseMoney(perPeriod[0], cur) : undefined) ?? largestMoney(all, cur);
     const lastCharged = receivedAt?.slice(0, 10);
-    let validTill = labeled.validTill(all);
+    let validTill = period?.end ?? labeled.validTill(all);
     let validEstimated = false;
     if (!validTill && lastCharged && cycle !== 'unknown') { validTill = addCycle(lastCharged, cycle); validEstimated = true; }
     const cancelled = /cancel(?:l)?ed|has\s+expired|subscription\s+ended/i.test(all);
-    const data = { merchant, amount: money?.amount, currency: money?.currency ?? cur, cycle, lastCharged, validTill, renewsOn: cancelled ? undefined : validTill, validEstimated, autoRenew: !cancelled && !/will\s+not\s+renew|auto[\s-]?renew(?:al)?\s+(?:is\s+)?off/i.test(all), store, active: !cancelled };
+    const data = { merchant, plan: plan && plan.length < 40 && plan !== merchant ? plan : undefined, amount: money?.amount, currency: money?.currency ?? cur, cycle, lastCharged: period?.start && (!lastCharged || period.start <= lastCharged) ? lastCharged ?? period.start : lastCharged, validTill, renewsOn: cancelled ? undefined : validTill, validEstimated, autoRenew: !cancelled && !/will\s+not\s+renew|auto[\s-]?renew(?:al)?\s+(?:is\s+)?off/i.test(all), store, active: !cancelled };
     const missing = (['amount', 'validTill'] as const).filter(k => data[k] == null);
     return { section, confidence: missing.length ? 0.55 : 0.85, entity: { type: 'subscription', data }, summary: `${merchant} subscription`, missing };
   }

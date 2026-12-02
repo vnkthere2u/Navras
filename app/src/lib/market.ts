@@ -28,35 +28,60 @@ export function parseAmfi(text: string): Map<string, NavRow> {
   return byKey;
 }
 
+const MON: Record<string, string> = { jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06', jul: '07', aug: '08', sep: '09', oct: '10', nov: '11', dec: '12' };
+/** "02-Dec-2026" (AMFI) / "2026-12-02" / "20261202" → "2026-12-02". */
+export function isoDay(s?: string): string | undefined {
+  if (!s) return undefined;
+  let m = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/);
+  if (m) return `${m[3]}-${MON[m[2].toLowerCase()]}-${m[1].padStart(2, '0')}`;
+  m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s;
+}
+
+/** New price for a holding; the old one becomes the previous close when the date moves on. */
+function priced(h: Holding, price: number, date: string | undefined, prev?: number): Holding {
+  const day = isoDay(date);
+  const old = isoDay(h.pricedAt);
+  if (prev && prev > 0) return { ...h, price, pricedAt: day, prevPrice: prev, prevPricedAt: undefined };
+  if (h.price != null && old && day && day > old) return { ...h, price, pricedAt: day, prevPrice: h.price, prevPricedAt: old };
+  return { ...h, price, pricedAt: day };
+}
+
 export function revalue(holdings: Holding[], navs: Map<string, NavRow>): { holdings: Holding[]; updated: number } {
   let updated = 0;
   const out = holdings.map(h => {
     const row = (h.isin && navs.get(h.isin)) || (h.schemeCode && navs.get(h.schemeCode));
     if (!row) return h;
     updated++;
-    return { ...h, price: row.nav, pricedAt: row.date, schemeCode: row.schemeCode };
+    return { ...priced(h, row.nav, row.date), schemeCode: row.schemeCode };
   });
   return { holdings: out, updated };
 }
 
 /** BSE close prices keyed by ISIN (relay /v1/market/equity). */
-export function parseEquityCsv(csv: string): Map<string, { close: number; date: string; symbol: string }> {
-  const m = new Map<string, { close: number; date: string; symbol: string }>();
-  for (const l of csv.split('\n').slice(1)) {
-    const [isin, symbol, close, date] = l.split(',');
-    if (isin && Number(close) > 0) m.set(isin, { close: Number(close), date, symbol });
+export interface EqPrice { close: number; date: string; symbol: string; prev?: number }
+export function parseEquityCsv(csv: string): Map<string, EqPrice> {
+  const m = new Map<string, EqPrice>();
+  const lines = csv.split('\n');
+  const head = lines[0].split(',').map(s => s.trim().toUpperCase());
+  const iPrev = head.indexOf('PREV');
+  for (const l of lines.slice(1)) {
+    const c = l.split(',');
+    const [isin, symbol, close, date] = c;
+    if (isin && Number(close) > 0) m.set(isin, { close: Number(close), date: date?.trim(), symbol, prev: iPrev >= 0 && Number(c[iPrev]) > 0 ? Number(c[iPrev]) : undefined });
   }
   return m;
 }
 
-export function revalueEquity(holdings: Holding[], px: Map<string, { close: number; date: string; symbol: string }>): { holdings: Holding[]; updated: number } {
+export function revalueEquity(holdings: Holding[], px: Map<string, EqPrice>): { holdings: Holding[]; updated: number } {
   let updated = 0;
   const out = holdings.map(h => {
     if (h.assetClass === 'mutual_fund' || !h.isin) return h;
     const p = px.get(h.isin);
     if (!p) return h;
     updated++;
-    return { ...h, price: p.close, pricedAt: p.date, symbol: h.symbol ?? p.symbol };
+    return { ...priced(h, p.close, p.date, p.prev), symbol: h.symbol ?? p.symbol };
   });
   return { holdings: out, updated };
 }
@@ -100,6 +125,76 @@ export function xirr(flows: { date: string; amount: number }[]): number | undefi
 
 export function holdingValue(h: Holding): number {
   return h.price != null ? h.units * h.price : h.invested;
+}
+
+/**
+ * The market day whose closing prices should be on the phone now. Exchanges publish the
+ * day's close by ~7:30 pm IST, so the day rolls over at 8:30 pm IST; weekends map to Friday.
+ */
+export function marketDay(now = new Date()): string {
+  const ist = new Date(+now + 5.5 * 3600e3 - 20.5 * 3600e3);
+  while (ist.getUTCDay() === 0 || ist.getUTCDay() === 6) ist.setUTCDate(ist.getUTCDate() - 1);
+  return ist.toISOString().slice(0, 10);
+}
+
+export interface Returns {
+  value: number;
+  invested: number;            // cost of holdings with a known cost
+  gain: number;
+  gainPct?: number;
+  day?: { change: number; pct: number; count: number };
+  annualised?: number;         // XIRR on holdings with full transaction history, only past 1 year
+  annualisedNote: string;
+  since?: string;              // first investment date (from transactions)
+  pricesOn?: string;           // latest closing-price date used
+}
+
+/** Day's change, return since investment, and an annualised figure only where it is meaningful. */
+export function portfolioReturns(holdings: Holding[], today = new Date().toISOString().slice(0, 10)): Returns {
+  const value = holdings.reduce((s, h) => s + holdingValue(h), 0);
+  const known = holdings.filter(h => !h.costUnknown && h.invested > 0);
+  const invested = known.reduce((s, h) => s + h.invested, 0);
+  const gain = known.reduce((s, h) => s + holdingValue(h), 0) - invested;
+
+  // Day's change: holdings whose latest price has a previous close.
+  let change = 0, prevValue = 0, count = 0;
+  const latest = holdings.map(h => isoDay(h.pricedAt) ?? '').sort().pop() || undefined;
+  for (const h of holdings) {
+    if (h.price == null || h.prevPrice == null) continue;
+    // Only count prices from the latest market day, so a stale fund doesn't add yesterday's move.
+    if (latest && isoDay(h.pricedAt) && isoDay(h.pricedAt)! < addDaysIso(latest, -3)) continue;
+    change += h.units * (h.price - h.prevPrice);
+    prevValue += h.units * h.prevPrice;
+    count++;
+  }
+
+  // Annualised: money-weighted (XIRR) over holdings whose transactions explain their cost.
+  const covered = known.filter(h => {
+    const out = -(h.transactions ?? []).reduce((s, t) => s + Math.min(0, t.amount), 0);
+    const inflow = (h.transactions ?? []).reduce((s, t) => s + Math.max(0, t.amount), 0);
+    return out > 0 && Math.abs(out - inflow - h.invested) / h.invested < 0.1;
+  });
+  const flows = covered.flatMap(h => h.transactions ?? []).sort((a, b) => a.date.localeCompare(b.date));
+  const since = flows[0]?.date;
+  let annualised: number | undefined;
+  let annualisedNote: string;
+  if (!covered.length) annualisedNote = 'Needs purchase history — import a CAS or transaction statement';
+  else {
+    const years = (Date.parse(today) - Date.parse(since!)) / (365.25 * 864e5);
+    if (years < 1) annualisedNote = 'Under a year invested — see the overall return';
+    else {
+      const r = xirr([...flows, { date: today, amount: covered.reduce((s, h) => s + holdingValue(h), 0) }]);
+      annualised = r != null && Number.isFinite(r) && r > -1 && r < 5 ? r : undefined;
+      annualisedNote = annualised == null ? 'Couldn’t be worked out from the history' : covered.length < known.length ? `XIRR on ${covered.length} of ${known.length} holdings with full history` : 'XIRR — accounts for when each amount went in';
+    }
+  }
+  return { value, invested, gain, gainPct: invested ? gain / invested : undefined, day: count ? { change, pct: prevValue ? change / prevValue : 0, count } : undefined, annualised, annualisedNote, since, pricesOn: latest };
+}
+
+function addDaysIso(iso: string, n: number) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
 }
 
 export function portfolioXirr(holdings: Holding[], today = new Date().toISOString().slice(0, 10)): number | undefined {

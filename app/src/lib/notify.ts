@@ -8,6 +8,8 @@ import { addDays, todayIso, nextAnnual } from './format';
 import { fmtMoney } from './money';
 import { dosesOf } from './meds';
 import { status as cycleStatus } from './cycle';
+import { legsOf } from './ingest/flights';
+import { cityOf } from './ingest/airports';
 
 /** Is this medicine scheduled on that day (date range + chosen weekdays)? */
 export function medDueOn(m: { startDate: string; endDate?: string; days?: number[] }, day: string): boolean {
@@ -43,9 +45,21 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
   for (const b of v.bills) if (!b.paid) dueSoon(b.dueDate, `bill-${b.id}`, b.payee, fmtMoney(b.amount, b.currency));
   for (const s of v.subscriptions) { const until = s.validTill ?? s.renewsOn; if (s.active && until) add(`sub-${s.id}`, `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'} in 2 days`, `${fmtMoney(s.amount, s.currency)} · manage it in the app if not needed`, atTime(addDays(until, -2), '10:00')); }
   for (const tr of v.trips) {
-    const start = new Date(tr.start);
-    if (tr.mode === 'flight') add(`checkin-${tr.id}`, `Web check-in open: ${tr.title}`, `${tr.carrier ?? ''} ${tr.number ?? ''} · PNR ${tr.pnr ?? ''}`, new Date(+start - 48 * 3600e3));
-    add(`trip-${tr.id}`, `Tomorrow: ${tr.title}`, `${tr.carrier ?? ''} ${tr.number ?? ''}`.trim(), new Date(+start - 24 * 3600e3));
+    if (tr.status === 'cancelled') continue;
+    const legs = legsOf(tr).filter(l => !l.cancelled);
+    if (!legs.length) {
+      const start = new Date(tr.start);
+      add(`trip-${tr.id}`, `Tomorrow: ${tr.title}`, `${tr.carrier ?? ''} ${tr.number ?? ''}`.trim(), new Date(+start - 24 * 3600e3));
+      continue;
+    }
+    // Per flight: web check-in (48 h before) and a day-before reminder with terminal and baggage.
+    legs.forEach((l, i) => {
+      const dep = new Date(l.depart);
+      const route = `${cityOf(l.from)} → ${cityOf(l.to)}`;
+      const bag = tr.baggage?.checked ? ` · bag ${tr.baggage.checked}` : '';
+      if (tr.mode === 'flight') add(`checkin-${tr.id}-${i}-${l.depart}`, `Web check-in open: ${l.number ?? route}`, `${route} · PNR ${tr.pnr ?? '—'}`, new Date(+dep - 48 * 3600e3));
+      add(`trip-${tr.id}-${i}-${l.depart}`, `Tomorrow ${l.depart.slice(11, 16)}: ${route}`, `${[l.number, l.fromTerminal && `Terminal ${l.fromTerminal}`].filter(Boolean).join(' · ')}${bag}`, new Date(+dep - 24 * 3600e3));
+    });
   }
   for (const p of v.people) {
     const nb = nextAnnual(p.birthday ?? p.anniversary);

@@ -5,7 +5,7 @@ import { ingestRawEmail } from '../src/lib/ingest/pipeline';
 import { otpFirewall } from '../src/lib/ingest/firewall';
 
 beforeAll(() => setPdfLoader(() => import('pdfjs-dist/legacy/build/pdf.mjs') as any));
-const identity = { fullName: 'Vinayak Chaudhary', dob: '1990-07-15' };
+const identity = { fullName: 'Rohan Verma', dob: '1990-07-15' };
 const ctx = () => ({ channel: 'email' as const, identity, senders: [], seen: new Set<string>() });
 
 // The user's real Shiprocket email, forwarded from Gmail (text part, as Gmail sends it).
@@ -35,7 +35,7 @@ Note:Shiprocket never request to share phone number, bank account details, card 
 Stay Alert: Do not share your mobile number on unknown websites or apps. Shiprocket will never ask for your OTP or password.`;
 
 const mail = (subject: string, id: string, extra = '') =>
-  `From: Vinayak <me@gmail.com>\r\nTo: x@navras.org\r\nSubject: ${subject}\r\nMessage-ID: <${id}@t>\r\nDate: Wed, 02 Dec 2026 18:43:00 +0530\r\nMIME-Version: 1.0\r\n${extra}`;
+  `From: Rohan <me@gmail.com>\r\nTo: x@navras.org\r\nSubject: ${subject}\r\nMessage-ID: <${id}@t>\r\nDate: Wed, 02 Dec 2026 18:43:00 +0530\r\nMIME-Version: 1.0\r\n${extra}`;
 
 describe('user samples', () => {
   it('Shiprocket footer warning is not treated as an OTP email', () => {
@@ -52,12 +52,12 @@ describe('user samples', () => {
   });
   it('Deem statement opens with the rule written in the email (first 4 letters + DDMMYY)', async () => {
     const pdf = readFileSync(new URL('./fixtures/deem_locked.pdf', import.meta.url)).toString('base64').replace(/(.{76})/g, '$1\r\n');
-    const body = `---------- Forwarded message ---------\r\nFrom: <no-reply@deem.io>\r\nDate: Sat, 28 Nov 2026, 2:42 am\r\nSubject: Deem Credit Card e-Statement - Deem World Mastercard - November 2026\r\nTo: <vinayakachaudhary@gmail.com>\r\n\r\nDear Valued Customer,\r\nPlease find enclosed your monthly e-statement for Deem Credit Card ending xxxxxxxxxxxx8586.\r\nYour e-statement is secured with a password, which is a combination of the first four letters of your name (in uppercase) and your date of birth in the DDMMYY format.\r\nFor example:\r\nIf your name is AHMED and your date of birth is 12/01/2020, your password will be AHME120120\r\nIf your name is ALI AKBAR and your date of birth is 14/05/1999, your password will be ALIA140599\r\n`;
+    const body = `---------- Forwarded message ---------\r\nFrom: <no-reply@deem.io>\r\nDate: Sat, 28 Nov 2026, 2:42 am\r\nSubject: Deem Credit Card e-Statement - Deem World Mastercard - November 2026\r\nTo: <rohan.verma@example.com>\r\n\r\nDear Valued Customer,\r\nPlease find enclosed your monthly e-statement for Deem Credit Card ending xxxxxxxxxxxx4321.\r\nYour e-statement is secured with a password, which is a combination of the first four letters of your name (in uppercase) and your date of birth in the DDMMYY format.\r\nFor example:\r\nIf your name is AHMED and your date of birth is 12/01/2020, your password will be AHME120120\r\nIf your name is ALI AKBAR and your date of birth is 14/05/1999, your password will be ALIA140599\r\n`;
     const raw = mail('Fwd: Fwd: Deem Credit Card e-Statement - Deem World Mastercard - November 2026', 'deem1',
       `Content-Type: multipart/mixed; boundary="B"\r\n\r\n--B\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}\r\n--B\r\nContent-Type: application/pdf; name="CARD2026No0123576.pdf"\r\nContent-Disposition: attachment; filename="CARD2026No0123576.pdf"\r\nContent-Transfer-Encoding: base64\r\n\r\n${pdf}\r\n--B--\r\n`);
     const r = await ingestRawEmail(raw, ctx());
     expect(r.lockedPdf ?? []).toHaveLength(0);
-    expect(r.items[0].entity.data).toMatchObject({ last4: '8586', outstanding: 4812.35, currency: 'AED', dueDate: '2026-12-23', minDue: 240.62 });
+    expect(r.items[0].entity.data).toMatchObject({ last4: '4321', outstanding: 4812.35, currency: 'AED', dueDate: '2026-12-23', minDue: 240.62 });
   });
 });
 
@@ -66,7 +66,7 @@ describe('password rules written in emails', () => {
   it('Deem worked examples → exact rule', () => {
     const r = readPasswordRule('If your name is ALI AKBAR and your date of birth is 14/05/1999, your password will be ALIA140599');
     expect(r!.describe).toBe('first 4 letters of your name (capitals) + date of birth as DDMMYY');
-    expect(ruleCandidates(r, { fullName: 'Vinayak Chaudhary', dob: '1990-07-15' })[0]).toBe('VINA150790');
+    expect(ruleCandidates(r, { fullName: 'Rohan Verma', dob: '1990-07-15' })[0]).toBe('ROHA150790');
   });
   it('wording only: name letters + DOB format', () => {
     const r = readPasswordRule('Your statement is password protected. The password is the first four letters of your name in uppercase followed by your date of birth in DDMM format.');

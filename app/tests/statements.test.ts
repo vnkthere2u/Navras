@@ -8,7 +8,7 @@ beforeAll(() => setPdfLoader(() => import('pdfjs-dist/legacy/build/pdf.mjs') as 
 // Text exactly as the PDF reader lays it out (3+ spaces between boxes), including Arabic labels.
 const MAWARID = [
   'CREDIT CARD STATEMENT ACCOUNT   كشف حساب البطاقة الائتمانية',
-  'MR VINAYAK CHAUDHARY',
+  'MR ROHAN VERMA',
   'Card Account Number   رقم حساب البطاقة   Statement Date   تاريخ كشف الحساب',
   '00012209   15/11/2026',
   'Credit Limit   الحد الائتماني   Available Credit Limit   الحد الائتماني المتوفر',
@@ -27,7 +27,7 @@ const MAWARID = [
 
 const DEEM = [
   'deem   Statement Period:   2026/10/28 TO 2026/11/27   CIF:   0451078',
-  'VINAYAK CHAUDHARY RAVI CHAUDHARY',
+  'ROHAN VERMA RAVI VERMA',
   'Deem World Mastercard Credit Card',
   'Summary of Accounts',
   'Credit Limit   Available Credit Limit   Statement Date   Payment Due Date   Minimum Payment Due',

@@ -91,6 +91,8 @@ export interface Holding extends Base {
   folio?: string;
   costUnknown?: boolean;      // statement gave units but no cost — gain shown as —
   asOf?: string;              // statement date the units are valid for
+  prevPrice?: number;         // previous close / previous NAV — for the day's change
+  prevPricedAt?: string;
 }
 
 export interface Trip extends Base {
@@ -105,6 +107,34 @@ export interface Trip extends Base {
   end?: string;
   seat?: string;
   checkInUrl?: string;
+  // Full booking detail (flights): filled from the booking email and its PDF itinerary/receipt.
+  legs?: FlightLeg[];
+  passengers?: { name: string; eticket?: string; seat?: string }[];
+  baggage?: { cabin?: string; checked?: string; personal?: string };
+  bookingNo?: string;         // travel-site booking / itinerary number
+  provider?: string;          // airline or travel site that sent it
+  amount?: number;
+  currency?: string;
+  status?: 'confirmed' | 'changed' | 'cancelled';
+  updates?: { at: string; note: string }[];   // what later emails changed
+}
+
+export interface FlightLeg {
+  from: string;               // IATA code
+  to: string;
+  fromName?: string;          // airport name as printed
+  toName?: string;
+  depart: string;             // local wall time at the departure airport, YYYY-MM-DDTHH:MM
+  arrive?: string;            // local wall time at the arrival airport
+  carrier?: string;
+  number?: string;            // EY221
+  cabin?: string;
+  aircraft?: string;
+  fromTerminal?: string;
+  toTerminal?: string;
+  seat?: string;
+  minutes?: number;           // block time, time-zone aware
+  cancelled?: boolean;
 }
 
 export interface Medicine extends Base {
@@ -233,6 +263,7 @@ export interface VaultData {
   settings: Settings;
   log: { at: string; text: string; kind: 'info' | 'blocked' | 'error' }[];
   history: { date: string; value: number; invested: number }[]; // daily portfolio snapshots
+  prices?: { day: string; at: string; nav?: string; eq?: string };   // market day last refreshed for (once a day, after close)
   fx?: { inrPer: Record<string, number>; at: string; source: 'live' | 'fallback' };
   orders?: Order[];
   cycle?: CycleData;

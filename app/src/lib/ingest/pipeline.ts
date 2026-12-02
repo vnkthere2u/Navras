@@ -5,7 +5,8 @@
 //   → generic extractor → drafts (with missing fields flagged for the user)
 
 import type { IdentityProfile, PendingItem, SenderProfile, SourceRef, SectionId, EntityType } from '../types';
-import { parseMime, type ParsedMail } from './mime';
+import { parseMime, htmlToText, type ParsedMail } from './mime';
+import { parseFlightBooking, bookingToTrip } from './flights';
 import { otpFirewall, isForwardingVerification, extractVerification, redactCodes } from './firewall';
 import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
 import { ldToOrder, STATUS_LABEL } from './orders';
@@ -112,6 +113,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   // 2. PDF attachments — try the password rule printed in the email first, then the sender's
   //    remembered password, then the usual Indian statement patterns.
   const pdfNotes: string[] = [];
+  const pdfTexts: string[] = [];
   const rule = readPasswordRule(`${m.text}\n${m.html ? m.html.replace(/<[^>]+>/g, ' ') : ''}`);
   for (const a of m.attachments) {
     if (!/pdf/i.test(a.mimeType) && !/\.pdf$/i.test(a.filename)) continue;
@@ -126,6 +128,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
         continue;
       }
       if (pdf.passwordPattern || pdf.usedPassword) res.learnedPassword = { sender: domain, pattern: pdf.passwordPattern };
+      pdfTexts.push(pdf.text);
       const before = drafts.length;
       ingestDocumentText(pdf.text, m.from, m.subject, push, m.date, forced);
       for (const d of drafts.slice(before)) {
@@ -148,6 +151,20 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     } catch { res.log.push(`Spreadsheet ${a.filename} unreadable`); }
   }
 
+  // 2c. Flight bookings: the body and every itinerary/e-ticket/receipt PDF are read together
+  //     into ONE trip (legs, PNR, e-tickets, passengers, baggage, fare).
+  if (!forced || forced === 'travel') {
+    const body = m.text.length > 200 || !m.html ? m.text : htmlToText(m.html);
+    const flight = flightTrip([body, ...pdfTexts], m.subject, senderName(m.from));
+    if (flight) {
+      const ld = drafts.find(d => d.entity.type === 'trip')?.entity.data;
+      if (ld?.checkInUrl) flight.checkInUrl = ld.checkInUrl;
+      drafts.length = 0;
+      pdfNotes.length = 0;
+      push('travel', flightSummary(flight), 0.95, 'trip', flight);
+    }
+  }
+
   // 3. Body text
   if (drafts.length === 0) {
     const section = forced ?? classify(m.subject, m.text).section;
@@ -165,6 +182,18 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   else res.items.push(...drafts);
 }
 
+const FLIGHT_HINT = /\b(?:flight|PNR|e-?ticket|itinerary|boarding|airlines?|airways|booking\s+reference)\b/i;
+
+/** A flight booking in these texts, as a trip draft — or null if there's no real itinerary. */
+function flightTrip(sources: string[], subject: string, provider: string) {
+  if (!FLIGHT_HINT.test(subject + '\n' + sources.join('\n'))) return null;
+  const b = parseFlightBooking(sources);
+  if (!b || !(b.pnr || b.bookingNo || b.passengers.some(p => p.eticket) || b.legs.some(l => l.number))) return null;
+  return bookingToTrip(b, provider);
+}
+const flightSummary = (t: ReturnType<typeof bookingToTrip>) =>
+  `${t.title} · ${t.legs!.map(l => l.number ?? `${l.from}→${l.to}`).join(', ')}${t.pnr ? ' · PNR ' + t.pnr : ''}${t.status === 'cancelled' ? ' · cancelled' : t.status === 'changed' ? ' · schedule change' : ''}`;
+
 /** Text of a statement/invoice PDF (or any document) → drafts. */
 export function ingestDocumentText(text: string, from: string | undefined, subject: string, push: Push, receivedAt?: string, forced?: SectionId) {
   const inv = parseInvestmentStatement(text);
@@ -174,6 +203,10 @@ export function ingestDocumentText(text: string, from: string | undefined, subje
       push('investments', `${h.name} · ${h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units`, 0.9, 'holding', holdingDraft(h, h.platform ?? platform, inv.asOf));
     }
     return;
+  }
+  if (!forced || forced === 'travel') {
+    const flight = flightTrip([text], subject, senderName(from));
+    if (flight) { push('travel', flightSummary(flight), 0.9, 'trip', flight); return; }
   }
   const g = extractGeneric(from, subject, `${subject}\n${text}`, receivedAt, forced === 'investments' ? undefined : forced);
   if (g) push(g.section, g.summary, Math.min(0.95, g.confidence + 0.05), g.entity.type, g.entity.data, { missing: g.missing });

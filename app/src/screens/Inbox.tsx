@@ -6,6 +6,7 @@ import { section } from '../lib/sections';
 import { senderDomain, senderName } from '../lib/ingest/extract';
 import { convertEntity } from '../lib/convert';
 import { fmtMoney } from '../lib/money';
+import { useApproxInr } from '../components/Amt';
 import { Screen, Card, IconTile, Pill, Empty, SourceChip } from '../components/ui';
 import { relDay, longDate } from '../lib/format';
 import type { PendingItem, SectionId } from '../lib/types';
@@ -69,6 +70,7 @@ function ReviewCard({ p }: { p: PendingItem }) {
   const view = sec === p.section ? p.entity : convertEntity(p.entity.data, sec);
   const data = { ...view.data, ...edits };
   const meta = section(sec);
+  const approx = useApproxInr();
   const missing = new Set((p.missing ?? []).map(m => (m === 'outstanding' && view.type === 'bill' ? 'amount' : m)));
   const fields = fieldsFor(view.type);
   const hasMoney = fields.includes('amount') || fields.includes('outstanding');
@@ -126,6 +128,7 @@ function ReviewCard({ p }: { p: PendingItem }) {
                     value={isDate ? String(data[f] ?? '').slice(0, 10) : data[f] ?? ''}
                     onChange={e => setEdits(x => ({ ...x, [f]: isMoney ? (e.target.value === '' ? undefined : Number(e.target.value.replace(/,/g, ''))) : e.target.value }))}
                   />
+                  {isMoney && approx(Number(data[f]) || undefined, data.currency) && <span className="shrink-0 text-[11.5px] font-semibold text-slate-500">{approx(Number(data[f]) || undefined, data.currency)}</span>}
                 </label>
               );
             })}

@@ -34,7 +34,7 @@ const EQ_KEY = 'market/equity/latest.csv';
 const FX_KEY = 'market/fx/latest.json';
 const UA = { 'user-agent': 'Mozilla/5.0 (compatible; navras-relay/0.2)' };
 
-/** BSE end-of-day bhavcopy (includes ISIN) → compact "ISIN,SYMBOL,CLOSE,DATE" CSV. */
+/** BSE end-of-day bhavcopy (includes ISIN) → compact "ISIN,SYMBOL,CLOSE,DATE,PREV" CSV (PREV = previous close, for the day's change). */
 async function refreshEquity(env: Env): Promise<string> {
   for (let back = 0; back < 8; back++) {
     const d = new Date(Date.now() + 5.5 * 3600e3 - back * 864e5); // IST calendar day
@@ -45,12 +45,12 @@ async function refreshEquity(env: Env): Promise<string> {
     const text = await r.text();
     const lines = text.split(/\r?\n/);
     const head = lines[0].split(',').map(s => s.trim());
-    const iIsin = head.indexOf('ISIN'), iSym = head.indexOf('TckrSymb'), iClose = head.indexOf('ClsPric'), iDate = head.indexOf('TradDt');
+    const iIsin = head.indexOf('ISIN'), iSym = head.indexOf('TckrSymb'), iClose = head.indexOf('ClsPric'), iDate = head.indexOf('TradDt'), iPrev = head.indexOf('PrvsClsgPric');
     if (iIsin < 0 || iClose < 0) continue;
-    const out = ['ISIN,SYMBOL,CLOSE,DATE'];
+    const out = ['ISIN,SYMBOL,CLOSE,DATE,PREV'];
     for (const l of lines.slice(1)) {
       const c = l.split(',');
-      if (/^IN[A-Z0-9]{10}$/.test(c[iIsin] ?? '') && Number(c[iClose]) > 0) out.push(`${c[iIsin]},${c[iSym] ?? ''},${c[iClose]},${c[iDate] ?? ymd}`);
+      if (/^IN[A-Z0-9]{10}$/.test(c[iIsin] ?? '') && Number(c[iClose]) > 0) out.push(`${c[iIsin]},${c[iSym] ?? ''},${c[iClose]},${c[iDate] ?? ymd},${iPrev >= 0 ? c[iPrev] ?? '' : ''}`);
     }
     if (out.length < 100) continue;
     const csv = out.join('\n');
@@ -253,6 +253,8 @@ export default {
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
     if (controller.cron === '* * * * *') { await sendDue(env); return; }
     if (controller.cron === '17 * * * *') { await checkUsage(env); return; }
+    // 8:00 pm IST on weekdays: the day's closing prices are out — refresh once for everyone.
+    if (controller.cron === '30 14 * * 1-5') { await refreshEquity(env).catch(() => {}); await refreshFx(env).catch(() => {}); return; }
     await refreshAmfi(env).catch(() => { /* retry next night; last good copy keeps serving */ });
     await refreshEquity(env).catch(() => {});
     await refreshFx(env).catch(() => {});

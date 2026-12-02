@@ -13,6 +13,7 @@ import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
+import { Amt, useApproxInr } from '../components/Amt';
 import type { SectionId } from '../lib/types';
 
 interface Action { key: string; section: SectionId; title: string; sub: string; art: ArtName; onTap: () => void; urgent?: boolean }
@@ -20,6 +21,7 @@ interface Action { key: string; section: SectionId; title: string; sub: string; 
 export function Today() {
   const data = useStore(s => s.data);
   const go = useStore(s => s.go);
+  const approx = useApproxInr();
   const syncAll = useStore(s => s.syncAll);
   const syncing = useStore(s => s.syncing);
   const update = useStore(s => s.update);
@@ -50,9 +52,9 @@ export function Today() {
     const goS = (s: SectionId) => () => go({ name: s } as Route);
     const soon = (d?: string, n = 3) => d && (daysUntil(d) ?? 99) <= n;
     for (const c of data.cards) if (!c.paid && (c.outstanding ?? 0) > 0 && soon(c.dueDate))
-      out.push({ key: `c${c.id}`, section: 'money', art: 'card', title: `${c.institution.replace(/ Bank$/, '')} card due`, sub: `${(daysUntil(c.dueDate) ?? 0) < 0 ? 'overdue' : relDay(c.dueDate).toLowerCase()} · ${fmtMoney(c.outstanding, c.currency)}`, onTap: goS('money'), urgent: (daysUntil(c.dueDate) ?? 9) <= 1 });
+      out.push({ key: `c${c.id}`, section: 'money', art: 'card', title: `${c.institution.replace(/ Bank$/, '')} card due`, sub: `${(daysUntil(c.dueDate) ?? 0) < 0 ? 'overdue' : relDay(c.dueDate).toLowerCase()} · ${fmtMoney(c.outstanding, c.currency)}${approx(c.outstanding, c.currency) ? ` (${approx(c.outstanding, c.currency)})` : ''}`, onTap: goS('money'), urgent: (daysUntil(c.dueDate) ?? 9) <= 1 });
     for (const b of data.bills) if (!b.paid && soon(b.dueDate))
-      out.push({ key: `b${b.id}`, section: 'bills', art: 'bulb', title: `Pay ${b.payee.split(/[—-]/)[0].trim()}`, sub: `${(daysUntil(b.dueDate) ?? 0) < 0 ? 'overdue' : relDay(b.dueDate).toLowerCase()} · ${fmtMoney(b.amount, b.currency)}`, onTap: goS('bills'), urgent: (daysUntil(b.dueDate) ?? 9) <= 0 });
+      out.push({ key: `b${b.id}`, section: 'bills', art: 'bulb', title: `Pay ${b.payee.split(/[—-]/)[0].trim()}`, sub: `${(daysUntil(b.dueDate) ?? 0) < 0 ? 'overdue' : relDay(b.dueDate).toLowerCase()} · ${fmtMoney(b.amount, b.currency)}${approx(b.amount, b.currency) ? ` (${approx(b.amount, b.currency)})` : ''}`, onTap: goS('bills'), urgent: (daysUntil(b.dueDate) ?? 9) <= 0 });
     for (const o of data.orders ?? []) if (arrivingToday(o, t))
       out.push({ key: `o${o.id}`, section: 'orders', art: 'parcel', title: `${o.items.split(' ').slice(0, 3).join(' ')} arriving`, sub: `today · ${o.merchant}`, onTap: goS('orders') });
     for (const p of data.people) {
@@ -64,7 +66,7 @@ export function Today() {
     if (medsLeft.length) out.push({ key: 'meds', section: 'health', art: 'pill', title: `${medsLeft.length} medicine${medsLeft.length > 1 ? 's' : ''} left`, sub: medsLeft.slice(0, 2).map(x => x.label.toLowerCase().replace(/^after |^before /, '')).join(' · '), onTap: goS('health') });
     for (const tr of data.trips) if (tr.mode !== 'hotel' && soon(tr.start, 2) && tr.start.slice(0, 10) >= t)
       out.push({ key: `t${tr.id}`, section: 'travel', art: 'plane', title: `${tr.mode === 'train' ? 'Train' : 'Fly'} ${tr.title}`, sub: `${relDay(tr.start).toLowerCase()}${timeOf(tr.start) ? ' · ' + timeOf(tr.start) : ''}`, onTap: goS('travel') });
-    for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}`, onTap: goS('subscriptions') }); }
+    for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions') }); }
     if (data.pending.length) out.push({ key: 'review', section: 'notes', art: 'inbox', title: `${data.pending.length} item${data.pending.length > 1 ? 's' : ''} to review`, sub: 'new senders · one tap each', onTap: () => go({ name: 'inbox' }) });
     for (const m of data.mailboxes.filter(x => x.status === 'silent')) out.push({ key: `mb${m.id}`, section: 'notes', art: 'shield', title: `${m.label} went quiet`, sub: `nothing since ${shortDate(m.lastItemAt)}`, onTap: () => go({ name: 'mailbox', id: m.id }) });
     for (const n of data.notes) if (!n.done && n.remindAt && n.remindAt.slice(0, 10) <= addDays(t, 0) && n.remindAt.slice(0, 10) >= addDays(t, -1))
@@ -182,7 +184,7 @@ export function Today() {
                   name={it.title}
                   detail={<>{d < 0 ? <span className="text-[#B4441C]">Overdue</span> : relDay(it.date)} · {it.detail}{it.time ? ` · ${it.time}` : ''}</>}
                   tag={it.source?.sample ? <SampleTag /> : undefined}
-                  amount={it.amount != null ? fmtMoney(it.amount, it.currency) : it.section === 'people' ? <span className="text-[#B4441C]">Wish →</span> : it.section === 'orders' ? <span className="text-[#1F6B5C]">Arriving</span> : it.section === 'travel' ? (it.time ?? '✈') : ''}
+                  amount={it.amount != null ? <Amt amount={it.amount} currency={it.currency} /> : it.section === 'people' ? <span className="text-[#B4441C]">Wish →</span> : it.section === 'orders' ? <span className="text-[#1F6B5C]">Arriving</span> : it.section === 'travel' ? (it.time ?? '✈') : ''}
                   amountClass={d < 0 ? 'text-[#B4441C]' : undefined}
                 />
               );

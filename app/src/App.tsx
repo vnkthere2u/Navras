@@ -37,6 +37,7 @@ export default function App() {
       if (document.hidden) hiddenAt = Date.now();
       else if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS && useStore.getState().phase === 'ready') useStore.getState().lock();
       else if (useStore.getState().phase === 'ready' && Date.now() - lastSync > 2 * 60e3) useStore.getState().syncAll(true).catch(() => {});
+      if (!document.hidden && useStore.getState().phase === 'ready') useStore.getState().dailyPrices().catch(() => {});
     };
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);

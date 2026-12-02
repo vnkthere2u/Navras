@@ -22,6 +22,7 @@ export function demoVault(): VaultData {
   v.cards = [
     { id: 'c1', kind: 'credit_card', institution: 'HDFC Bank', last4: '4417', limit: 500000, outstanding: 48235, minDue: 2420, dueDate: at(3), statementDate: at(-17), createdAt: now, source: src('m1', 'HDFC Bank <emailstatements.cards@hdfcbank.net>', 'Your HDFC Bank Credit Card Statement') },
     { id: 'c2', kind: 'credit_card', institution: 'Axis Bank', last4: '9021', limit: 300000, outstanding: 12890, minDue: 650, dueDate: at(11), statementDate: at(-9), createdAt: now, source: src('m1', 'Axis Bank <cc.statements@axisbank.com>', 'Axis Bank Credit Card Statement') },
+    { id: 'c5', kind: 'credit_card', institution: 'Mawarid Finance', last4: '7731', currency: 'AED', limit: 30000, outstanding: 10265.51, minDue: 513.28, dueDate: at(6), statementDate: at(-14), createdAt: now, source: src('m4', 'Mawarid Finance <estatement@mawarid.ae>', 'Your credit card statement') },
     { id: 'c3', kind: 'credit_card', institution: 'American Express', last4: '1008', limit: 400000, outstanding: 0, minDue: 0, dueDate: at(19), statementDate: at(-1), paid: true, createdAt: now, source: src('m4', 'American Express <AmericanExpress@welcome.aexp.com>', 'Your statement is ready') },
     { id: 'c4', kind: 'credit_card', institution: 'SBI Card', last4: '5532', limit: 150000, outstanding: 23110, minDue: 1160, dueDate: at(24), statementDate: at(-4), createdAt: now, source: src('m3', 'SBI Card <statements@sbicard.com>', 'SBI Card Monthly Statement') }
   ];
@@ -51,10 +52,21 @@ export function demoVault(): VaultData {
     { id: 'h5', assetClass: 'equity', name: 'Infosys', symbol: 'INFY', isin: 'INE009A01021', platform: 'Zerodha (CDSL)', units: 55, invested: 82500, price: 1792.3, pricedAt: at(-1), transactions: [{ date: at(-300), amount: -82500 }], createdAt: now, source: src('m2', 'CDSL <ecas@cdslstatement.com>', 'CDSL CAS') },
     { id: 'h6', assetClass: 'gold', name: 'Sovereign Gold Bond 2023-24 S-III', isin: 'IN0020230184', platform: 'RBI (NSDL)', units: 10, invested: 59260, price: 7712, pricedAt: at(-1), transactions: [{ date: at(-700), amount: -59260 }], createdAt: now, source: src('m2', 'NSDL <nsdl-cas@nsdl.co.in>', 'NSDL CAS') }
   ];
+  // A small day's move so the Investments screen shows a day's change in sample mode.
+  for (const h of v.holdings) if (h.price) { h.prevPrice = +(h.price * (1.004 - (h.units % 7) * 0.0016)).toFixed(2); h.pricedAt = at(-1); }
+  v.prices = { day: at(-1), at: new Date().toISOString() };
   v.trips = [
-    { id: 't1', mode: 'flight', title: 'BLR → DEL', carrier: 'IndiGo', number: '6E 2131', pnr: 'QX7LMP', from: 'BLR', to: 'DEL', start: `${at(5)}T06:40:00+05:30`, end: `${at(5)}T09:25:00+05:30`, seat: '14C', checkInUrl: 'https://www.goindigo.in/web-check-in.html', createdAt: now, source: src('m1', 'IndiGo <reservations@customer.goindigo.in>', 'Your IndiGo itinerary') },
+    { id: 't1', mode: 'flight', title: 'Bengaluru → Delhi · return', carrier: 'IndiGo', number: '6E2131', pnr: 'QX7LMP', bookingNo: 'NF2612049981', provider: 'IndiGo', from: 'BLR', to: 'DEL', start: `${at(5)}T06:40`, end: `${at(8)}T23:00`, seat: '14C', checkInUrl: 'https://www.goindigo.in/web-check-in.html', status: 'changed',
+      legs: [
+        { from: 'BLR', to: 'DEL', fromName: 'Kempegowda International Airport', toName: 'Indira Gandhi International Airport', fromTerminal: '1', toTerminal: '1', depart: `${at(5)}T06:40`, arrive: `${at(5)}T09:25`, carrier: 'IndiGo', number: '6E2131', cabin: 'Economy', aircraft: 'Airbus A321neo', seat: '14C', minutes: 165 },
+        { from: 'DEL', to: 'BLR', fromName: 'Indira Gandhi International Airport', toName: 'Kempegowda International Airport', fromTerminal: '3', toTerminal: '2', depart: `${at(8)}T20:10`, arrive: `${at(8)}T23:00`, carrier: 'Air India', number: 'AI503', cabin: 'Economy', aircraft: 'Airbus A320neo', seat: '21A', minutes: 170 }
+      ],
+      passengers: [{ name: 'Aarav Kapoor', eticket: '312-2219884730' }],
+      baggage: { cabin: '1 piece · 7 kg each', checked: '15 kg', personal: 'Not included' },
+      amount: 14862, currency: 'INR',
+      updates: [{ at: `${at(-1)}T09:12:00Z`, note: 'AI503 departure 19:40 → 20:10' }],
+      createdAt: now, source: src('m1', 'IndiGo <reservations@customer.goindigo.in>', 'Your IndiGo itinerary') },
     { id: 't2', mode: 'hotel', title: 'The Lodhi, New Delhi', pnr: 'LDH-55821', to: 'New Delhi', start: at(5), end: at(8), createdAt: now, source: src('m1', 'Booking.com <noreply@booking.com>', 'Booking confirmation') },
-    { id: 't3', mode: 'flight', title: 'DEL → BLR', carrier: 'Air India', number: 'AI 503', pnr: 'ZK41PT', from: 'DEL', to: 'BLR', start: `${at(8)}T20:10:00+05:30`, end: `${at(8)}T23:00:00+05:30`, createdAt: now, source: src('m1', 'Air India <noreply@airindia.com>', 'E-ticket') },
     { id: 't4', mode: 'train', title: 'SBC → MAS', carrier: 'IRCTC', number: '12028', pnr: '4521889031', from: 'SBC', to: 'MAS', start: `${at(34)}T06:00:00+05:30`, seat: 'C3 / 42', createdAt: now, source: src('m3', 'IRCTC <ticketadmin@irctc.co.in>', 'Booking Confirmation') }
   ];
   v.medicines = [

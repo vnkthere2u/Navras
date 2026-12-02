@@ -7,6 +7,7 @@ import { fmtMoney, toINR } from '../lib/money';
 import { Screen, SectionTitle, Empty, Button, Segmented, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { Art } from '../components/Art';
 import { DetailSheet } from '../components/Detail';
+import { Amt } from '../components/Amt';
 import type { Bill, Subscription } from '../lib/types';
 
 
@@ -42,12 +43,11 @@ export function Bills() {
             <Ledger>
               {list.map(b => {
                 const d = daysUntil(b.dueDate);
-                const foreign = b.currency && b.currency !== 'INR';
                 return (
                   <LedgerRow key={b.id} onClick={() => setOpen(b)} name={b.payee}
-                    detail={<>{b.category} · {b.paid ? 'paid' : b.dueDate ? (d! < 0 ? <span className="!text-[#B4441C]">overdue</span> : relDay(b.dueDate)) : <span className="!text-[#B4441C]">no due date</span>}{foreign ? ` · ≈ ${fmtMoney(toINR(b.amount, b.currency, fx))}` : ''}</>}
+                    detail={<>{b.category} · {b.paid ? 'paid' : b.dueDate ? (d! < 0 ? <span className="!text-[#B4441C]">overdue</span> : relDay(b.dueDate)) : <span className="!text-[#B4441C]">no due date</span>}</>}
                     tag={b.source.sample ? <SampleTag /> : undefined}
-                    amount={fmtMoney(b.amount, b.currency)} amountClass={!b.paid && d != null && d < 0 ? 'text-[#B4441C]' : undefined} />
+                    amount={<Amt amount={b.amount} currency={b.currency} />} amountClass={!b.paid && d != null && d < 0 ? 'text-[#B4441C]' : undefined} />
                 );
               })}
             </Ledger>
@@ -63,8 +63,7 @@ export function Bills() {
       {open && (
         <DetailSheet open onClose={() => setOpen(null)} title={open.payee}
           rows={[
-            ['Amount', fmtMoney(open.amount, open.currency)],
-            ['In ₹', open.currency && open.currency !== 'INR' ? `≈ ${fmtMoney(toINR(open.amount, open.currency, fx))}` : undefined],
+            ['Amount', <Amt inline amount={open.amount} currency={open.currency} />],
             ['Due date', open.dueDate ? longDate(open.dueDate) : 'Not found in the email'], ['Category', <span className="capitalize">{open.category}</span>], ['Repeats', open.recurring], ['Reference', open.reference]
           ]}
           source={open.source}
@@ -129,7 +128,7 @@ export function Subscriptions() {
                 <LedgerRow key={s.id} onClick={() => setOpen(s)} name={s.merchant}
                   detail={<>{until(s) ? <span className={d != null && d <= 3 ? '!text-[#B4441C]' : undefined}>valid till {shortDate(until(s))}{s.validEstimated ? ' (est.)' : ''}</span> : <span className="!text-[#B4441C]">no end date</span>}{s.store !== 'direct' ? ` · ${s.store === 'google_play' ? 'Play Store' : 'App Store'}` : ''}</>}
                   tag={s.source.sample ? <SampleTag /> : undefined}
-                  amount={<>{fmtMoney(s.amount, s.currency)}<span className="text-[13px] text-[#6E675D]">/{s.cycle === 'yearly' ? 'yr' : s.cycle === 'quarterly' ? 'qtr' : s.cycle === 'weekly' ? 'wk' : 'mo'}</span></>} />
+                  amount={<Amt amount={s.amount} currency={s.currency} suffix={<span className="text-[13px] text-[#6E675D]">/{s.cycle === 'yearly' ? 'yr' : s.cycle === 'quarterly' ? 'qtr' : s.cycle === 'weekly' ? 'wk' : 'mo'}</span>} />} />
               );
             })}
           </Ledger>
@@ -146,7 +145,7 @@ export function Subscriptions() {
             <div><div className="text-[12px] font-semibold text-slate-500">Access valid till</div><div className="text-[17px] font-bold">{until(open) ? longDate(until(open)) : 'Not found in emails'}{open.validEstimated ? ' (estimated)' : ''}</div></div>
           </div>}
           rows={[
-            ['Price', `${fmtMoney(open.amount, open.currency)} / ${open.cycle}`],
+            ['Price', <Amt inline amount={open.amount} currency={open.currency} suffix={` / ${open.cycle}`} />],
             ['In ₹ per year', fmtMoney(monthlyINR(open) * 12)],
             ['Plan', open.plan], ['Last charged', shortDate(open.lastCharged)],
             ['Auto-renew', open.autoRenew === false ? 'Off — will expire' : 'On'],

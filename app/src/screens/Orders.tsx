@@ -8,6 +8,7 @@ import { fmtMoney } from '../lib/money';
 import { STATUS_LABEL } from '../lib/ingest/orders';
 import { Screen, Pill, Empty, Segmented, CopyButton, Button, StatTile, SectionTitle, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { DetailSheet } from '../components/Detail';
+import { Amt, useApproxInr } from '../components/Amt';
 import type { Order, OrderStatus } from '../lib/types';
 
 const STEPS: OrderStatus[] = ['ordered', 'shipped', 'out_for_delivery', 'delivered'];
@@ -35,6 +36,7 @@ export function Orders() {
   const [tab, setTab] = useState<'active' | 'done'>('active');
   const [open, setOpen] = useState<Order | null>(null);
   const meta = section('orders');
+  const approx = useApproxInr();
   const t = todayIso();
   const active = orders.filter(isActive).sort((a, b) => (a.expected ?? '9').localeCompare(b.expected ?? '9'));
   const done = orders.filter(o => !isActive(o)).sort((a, b) => b.statusAt.localeCompare(a.statusAt)).slice(0, 60);
@@ -60,7 +62,7 @@ export function Orders() {
                 return (
                   <div key={o.id} onClick={() => setOpen(o)} className="pressable cursor-pointer border-b border-[#DED5C7] pb-2.5 last:border-0 [&_.ledger-row]:border-0">
                     <LedgerRow name={o.items}
-                      detail={<>{o.merchant}{o.amount ? ` · ${fmtMoney(o.amount, o.currency)}` : ''}{isActive(o) && o.expected ? <> · <span className={isToday ? '!text-[#1F6B5C]' : undefined}>eta {relDay(o.expected).toLowerCase()}</span></> : ''}</>}
+                      detail={<>{o.merchant}{o.amount ? ` · ${fmtMoney(o.amount, o.currency)}${approx(o.amount, o.currency) ? ` (${approx(o.amount, o.currency)})` : ''}` : ''}{isActive(o) && o.expected ? <> · <span className={isToday ? '!text-[#1F6B5C]' : undefined}>eta {relDay(o.expected).toLowerCase()}</span></> : ''}</>}
                       tag={o.source.sample ? <SampleTag /> : undefined}
                       amount={<span className={o.status === 'delivered' ? 'text-[#2F6B2A]' : o.status === 'delayed' || o.status === 'cancelled' ? 'text-[#B4441C]' : 'text-[#1F6B5C]'}>{isToday && o.status !== 'out_for_delivery' ? 'Today' : STATUS_LABEL[o.status]}</span>} />
                     {isActive(o) && <div className="-mt-1 pb-1"><Progress o={o} /></div>}
@@ -83,7 +85,7 @@ export function Orders() {
               ))}
             </div>
           </div>}
-          rows={[['Order ID', open.orderId], ['Amount', open.amount ? fmtMoney(open.amount, open.currency) : undefined], ['Courier', open.courier], ['Tracking no.', open.trackingNo]]}
+          rows={[['Order ID', open.orderId], ['Amount', open.amount ? <Amt inline amount={open.amount} currency={open.currency} /> : undefined], ['Courier', open.courier], ['Tracking no.', open.trackingNo]]}
           source={open.source}
           actions={<>
             {open.trackingNo && <div className="flex justify-center"><CopyButton text={open.trackingNo} label="Copy tracking number" /></div>}

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { sameTrip, mergeTrip } from './ingest/flights';
 import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order } from './types';
 import { STATUS_RANK } from './ingest/orders';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard } from './vault';
@@ -12,7 +13,7 @@ import { registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain } from './ingest/extract';
 import { scheduleAll } from './notify';
-import { fetchNavs, revalue, fetchEquity, revalueEquity } from './market';
+import { fetchNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
 
 type Phase = 'loading' | 'welcome' | 'locked' | 'ready';
 
@@ -51,7 +52,9 @@ interface State {
   clearSample(): Promise<number>;
   refreshFx(force?: boolean): Promise<void>;
   syncAll(silent?: boolean): Promise<void>;
-  refreshPrices(): Promise<void>;
+  refreshPrices(silent?: boolean): Promise<void>;
+  /** Once a day after market close (8 pm IST), when the app is opened. */
+  dailyPrices(): Promise<void>;
 }
 
 const clone = <T,>(v: T): T => structuredClone(v);
@@ -97,7 +100,14 @@ function commit(d: VaultData, p: PendingItem) {
       break;
     }
     case 'trip': {
-      if (e.pnr && d.trips.some(t => t.pnr === e.pnr && t.start === e.start)) break;
+      // A later email about the same booking (time change, seat, cancellation) revises that trip.
+      const existing = d.trips.find(t => sameTrip(t, e));
+      if (existing) {
+        if (e.legs?.length || e.status === 'cancelled') { mergeTrip(existing, e, p.source.receivedAt ?? new Date().toISOString()); existing.source = p.source; }
+        else for (const [k, v] of Object.entries(e)) if (v != null && (existing as any)[k] == null) (existing as any)[k] = v;
+        if (e.status === 'cancelled') existing.status = 'cancelled';
+        break;
+      }
       d.trips.push({ ...base, ...e } as Trip); break;
     }
     case 'person': d.people.push({ ...base, ...e } as Person); break;
@@ -151,6 +161,8 @@ function applyResult(d: VaultData, r: IngestResult, mailboxId?: string) {
 }
 
 /** Append today's portfolio snapshot (one per day) so trends build up from real data. */
+let pricesBusy = false;
+
 function recordHistory(d: VaultData) {
   if (!d.holdings.length) return;
   const date = new Date().toISOString().slice(0, 10);
@@ -214,6 +226,7 @@ export const useStore = create<State>((set, get) => ({
       scheduleAll(data).catch(() => {});
       get().refreshFx().catch(() => {});
       setTimeout(() => get().syncAll(true).catch(() => {}), 400);
+      setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
       return true;
     } catch {
       return false;
@@ -442,16 +455,36 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  async refreshPrices() {
+  async dailyPrices() {
     const { data } = get();
-    if (!data.settings.relayUrl) { get().toast('Prices come from the relay’s public price files — add a relay URL in Settings', 'warn'); return; }
+    if (!data.holdings.length || !data.settings.relayUrl || pricesBusy) return;
+    const p = data.prices, day = marketDay();
+    // Once per market day. Fund NAVs come out late at night, so if the last run got stocks
+    // but not that day's NAVs (or vice versa) try again — at most every 3 hours.
+    const lagging = p && ((p.nav && p.nav < p.day) || (p.eq && p.eq < p.day)) && Date.now() - Date.parse(p.at) > 3 * 3600e3;
+    if (p?.day === day && !lagging) return;
+    pricesBusy = true;
+    try { await get().refreshPrices(true); } finally { pricesBusy = false; }
+  },
+
+  async refreshPrices(silent) {
+    const { data } = get();
+    if (!data.settings.relayUrl) { if (!silent) get().toast('Prices come from the relay’s public price files — add a relay URL in Settings', 'warn'); return; }
     let mf = 0, eq = 0;
     const errors: string[] = [];
     let holdings = data.holdings;
     try { const r = revalue(holdings, await fetchNavs(data.settings.relayUrl)); holdings = r.holdings; mf = r.updated; } catch (e: any) { errors.push(e.message); }
     try { const r = revalueEquity(holdings, await fetchEquity(data.settings.relayUrl)); holdings = r.holdings; eq = r.updated; } catch (e: any) { errors.push(e.message); }
-    await get().update(d => { d.holdings = holdings; recordHistory(d); });
+    await get().update(d => {
+      // Holdings may have changed while prices were downloading: apply prices by id.
+      const byId = new Map(holdings.map(x => [x.id, x]));
+      d.holdings = d.holdings.map(x => { const n = byId.get(x.id); return n ? { ...x, price: n.price, pricedAt: n.pricedAt, prevPrice: n.prevPrice, prevPricedAt: n.prevPricedAt, schemeCode: n.schemeCode, symbol: n.symbol } : x; });
+      const latest = (pred: (x: Holding) => boolean) => d.holdings.filter(pred).map(x => isoDay(x.pricedAt) ?? '').sort().pop() || undefined;
+      if (!errors.length || mf + eq) d.prices = { day: marketDay(), at: new Date().toISOString(), nav: latest(x => x.assetClass === 'mutual_fund'), eq: latest(x => x.assetClass !== 'mutual_fund' && !!x.isin) };
+      recordHistory(d);
+    });
     await get().refreshFx(true);
+    if (silent) return;
     if (mf + eq) get().toast(`Updated ${mf} fund${mf === 1 ? '' : 's'} and ${eq} stock/ETF/SGB price${eq === 1 ? '' : 's'}`);
     else get().toast(errors[0] ?? 'No holdings matched today’s price files (they need an ISIN)', errors.length ? 'err' : 'warn');
   }

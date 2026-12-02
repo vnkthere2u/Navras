@@ -6,6 +6,7 @@ import { daysUntil, relDay, shortDate } from '../lib/format';
 import { fmtMoney, toINR } from '../lib/money';
 import { Screen, Ring, Pill, SectionTitle, Empty, Button, dueTone, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { DetailSheet } from '../components/Detail';
+import { Amt } from '../components/Amt';
 import type { Card as CardT } from '../lib/types';
 
 export function Money() {
@@ -44,7 +45,7 @@ export function Money() {
                 <LedgerRow key={c.id} onClick={() => setOpen(c)} name={<>{c.institution} <span className="text-[#6E675D]">··{c.last4 ?? '••••'}</span></>}
                   detail={c.paid ? <span className="!text-[#2F6B2A]">paid</span> : <>{days != null && days < 0 ? <span className="!text-[#B4441C]">overdue</span> : <span className={days != null && days <= 3 ? '!text-[#B4441C]' : undefined}>due {relDay(c.dueDate).toLowerCase()}</span>} · min {fmtMoney(c.minDue, c.currency)}</>}
                   tag={c.source.sample ? <SampleTag /> : undefined}
-                  amount={fmtMoney(c.outstanding, c.currency)} amountClass={c.paid ? 'text-[#6E675D] line-through' : undefined} />
+                  amount={<Amt amount={c.outstanding} currency={c.currency} />} amountClass={c.paid ? 'text-[#6E675D] line-through' : undefined} />
               );
             })}
           </Ledger>
@@ -55,10 +56,10 @@ export function Money() {
         <DetailSheet
           open onClose={() => setOpen(null)} title={`${open.institution} ••${open.last4 ?? ''}`}
           rows={[
-            ['Outstanding', fmtMoney(open.outstanding, open.currency)], ['Minimum due', fmtMoney(open.minDue, open.currency)],
+            ['Outstanding', <Amt inline amount={open.outstanding} currency={open.currency} />], ['Minimum due', <Amt inline amount={open.minDue} currency={open.currency} />],
             ['Due date', <span>{shortDate(open.dueDate)} <Pill tone={dueTone(daysUntil(open.dueDate)) as any}>{relDay(open.dueDate)}</Pill></span>],
-            ['Statement date', shortDate(open.statementDate)], ['Credit limit', fmtMoney(open.limit, open.currency)],
-            ['Available', open.limit ? fmtMoney(open.limit - (open.outstanding ?? 0), open.currency) : '—']
+            ['Statement date', shortDate(open.statementDate)], ['Credit limit', <Amt inline amount={open.limit} currency={open.currency} />],
+            ['Available', open.limit ? <Amt inline amount={open.limit - (open.outstanding ?? 0)} currency={open.currency} /> : '—']
           ]}
           source={open.source}
           move={{ type: 'card', id: open.id, current: 'money' }}

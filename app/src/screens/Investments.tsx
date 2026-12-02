@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-
-let autoRefreshed = false;
-import clsx from 'clsx';
-import { RefreshCw, TrendingUp, Info, FileUp, Lock, ChevronRight } from 'lucide-react';
+import { TrendingUp, Info, FileUp, Lock, ChevronRight } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
-import { inr, pct, shortDate } from '../lib/format';
-import { holdingValue, portfolioXirr } from '../lib/market';
+import { inr, pct, shortDate, timeOf } from '../lib/format';
+import { holdingValue, portfolioReturns, isoDay } from '../lib/market';
 import { Screen, Card, Donut, SectionTitle, Empty, Button, Segmented, Sparkline, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { fmtMoney } from '../lib/money';
 import { DetailSheet } from '../components/Detail';
@@ -24,7 +21,6 @@ const CLASS_META: Record<Holding['assetClass'], { label: string; color: string }
 
 export function Investments() {
   const data = useStore(s => s.data);
-  const refresh = useStore(s => s.refreshPrices);
   const update = useStore(s => s.update);
   const [view, setView] = useState<'class' | 'platform'>('class');
   const [open, setOpen] = useState<Holding | null>(null);
@@ -32,14 +28,8 @@ export function Investments() {
   const fileRef = useRef<HTMLInputElement>(null);
   const meta = section('investments');
   const h = data.holdings;
-  useEffect(() => {
-    // Auto-refresh prices once per session when they are older than a day.
-    const newest = h.map(x => x.pricedAt ?? '').sort().pop() ?? '';
-    if (!autoRefreshed && h.length && data.settings.relayUrl && (!newest || Date.now() - new Date(newest).getTime() > 30 * 3600e3)) {
-      autoRefreshed = true;
-      refresh();
-    }
-  }, [h.length]); // eslint-disable-line
+  // Prices refresh by themselves once a day after the market closes (no manual refresh).
+  useEffect(() => { useStore.getState().dailyPrices().catch(() => {}); }, [h.length]);
   const lockedCount = data.pending.filter(p => p.locked).length;
   const reviewCount = data.pending.filter(p => p.entity.type === 'holding').length;
   const importFiles = async (files: File[]) => {
@@ -53,13 +43,10 @@ export function Investments() {
     if (found || locked) useStore.getState().go({ name: 'inbox' });
   };
 
-  const totals = useMemo(() => {
-    const value = h.reduce((s, x) => s + holdingValue(x), 0);
-    const known = h.filter(x => !x.costUnknown);
-    const invested = known.reduce((s, x) => s + x.invested, 0);
-    const knownValue = known.reduce((s, x) => s + holdingValue(x), 0);
-    return { value, invested, gain: knownValue - invested, xirr: portfolioXirr(known), partial: known.length < h.length };
-  }, [h]);
+  const totals = useMemo(() => portfolioReturns(h), [h]);
+  const tone = (n?: number) => (n == null ? undefined : n >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]');
+  const sign = (n: number) => (n >= 0 ? '+' : '−');
+  const since = totals.since ? new Date(totals.since).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }) : undefined;
 
   const groups = useMemo(() => {
     const m = new Map<string, { label: string; color: string; value: number; items: Holding[] }>();
@@ -76,11 +63,9 @@ export function Investments() {
   }, [h, view]);
 
   const history = data.history ?? [];
-  const lastPriced = h.map(x => x.pricedAt).filter(Boolean).sort().pop();
 
   return (
-    <Screen lead="Your money," title="growing" accent={meta} back={false}
-      actions={<button onClick={async () => { setBusy(true); await refresh(); setBusy(false); }} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Refresh prices"><RefreshCw size={16} className={clsx(busy && 'spin')} /></button>}>
+    <Screen lead="Your money," title="growing" accent={meta} back={false}>
       <input ref={fileRef} type="file" multiple accept="application/pdf,.pdf,.eml,.xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={e => importFiles([...(e.target.files ?? [])])} />
       {(lockedCount > 0 || reviewCount > 0) && (
         <Card onClick={() => useStore.getState().go({ name: 'inbox' })} className="flex items-center gap-3 p-4">
@@ -95,8 +80,17 @@ export function Investments() {
       ) : (
         <>
           <div className="grid grid-cols-[1.3fr_1fr] gap-2">
-            <StatTile big label="Current value" value={fmtMoney(totals.value, 'INR', { compact: true })} sub={<span className={totals.gain >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]'}>{totals.gain >= 0 ? '+' : ''}{fmtMoney(totals.gain, 'INR', { compact: true })} · {pct(totals.invested ? totals.gain / totals.invested : 0)}</span>} bg={meta.pastel} art="plant" />
-            <StatTile big label="XIRR" value={totals.xirr != null ? pct(totals.xirr) : '—'} sub={`invested ${fmtMoney(totals.invested, 'INR', { compact: true })} · prices ${shortDate(lastPriced)}`} bg="#CBE4DD" />
+            <StatTile big label="Current value" value={fmtMoney(totals.value, 'INR', { compact: true })} sub={`invested ${fmtMoney(totals.invested, 'INR', { compact: true })}`} bg={meta.pastel} art="plant" />
+            <StatTile big label="Day’s change" value={totals.day ? <span className={tone(totals.day.change)}>{sign(totals.day.change)}{fmtMoney(Math.abs(totals.day.change), 'INR', { compact: true })}</span> : '—'}
+              sub={totals.day ? <span className={tone(totals.day.change)}>{pct(totals.day.pct, 2)}{totals.day.count < h.length ? ` · ${totals.day.count} of ${h.length}` : ''}</span> : 'after the next close'} bg="#CBE4DD" />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <StatTile label={since ? `Overall · since ${since}` : 'Overall return'} value={<span className={tone(totals.gain)}>{sign(totals.gain)}{fmtMoney(Math.abs(totals.gain), 'INR', { compact: true })}</span>}
+              sub={<span className={tone(totals.gain)}>{totals.gainPct != null ? pct(totals.gainPct) : '—'}{h.some(x => x.costUnknown) ? ' · excl. cost n/a' : ''}</span>} bg="#F3D9A4" />
+            <StatTile label="Annualised" value={totals.annualised != null ? <span className={tone(totals.annualised)}>{pct(totals.annualised)}<span className="text-[14px]"> p.a.</span></span> : '—'} sub={totals.annualisedNote} bg="#DCD6F7" />
+          </div>
+          <div className="px-2 text-[12px] font-medium leading-snug text-[#6E675D]">
+            Valued at closing prices of {totals.pricesOn ? shortDate(isoDay(totals.pricesOn)) : '—'}{data.prices?.at ? ` · checked ${shortDate(data.prices.at.slice(0, 10))}, ${timeOf(data.prices.at)}` : ''}. Updates once a day after the market closes.
           </div>
           {history.length > 1 && (
             <div className="rise rounded-[24px] bg-white p-4"><div className="kicker mb-2">Value over time</div><Sparkline points={history.map(x => x.value)} color="#191714" width={330} height={60} /></div>
@@ -147,7 +141,8 @@ export function Investments() {
             ['Gain', open.costUnknown ? '—' : `${inr(holdingValue(open) - open.invested)} (${pct(open.invested ? (holdingValue(open) - open.invested) / open.invested : 0)})`],
             ['Units as of', shortDate(open.asOf)], ['Folio', open.folio], ['Transactions', open.transactions?.length ? String(open.transactions.length) : undefined],
             ['Units', open.units.toLocaleString('en-IN', { maximumFractionDigits: 4 })], ['Latest price', open.price != null ? inr(open.price, { decimals: 2 }) : '—'],
-            ['Priced on', shortDate(open.pricedAt)], ['ISIN', open.isin], ['Held with', open.platform]
+            ['Day’s change', open.prevPrice != null && open.price != null ? `${inr(open.units * (open.price - open.prevPrice))} (${pct((open.price - open.prevPrice) / open.prevPrice, 2)})` : '—'],
+            ['Priced on', shortDate(isoDay(open.pricedAt))], ['ISIN', open.isin], ['Held with', open.platform]
           ]}
           source={open.source}
           onDelete={() => update(d => { d.holdings = d.holdings.filter(x => x.id !== open.id); })}
