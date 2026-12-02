@@ -2,7 +2,7 @@
 // fields using language-level heuristics that work for any bank, biller, airline or merchant.
 
 import type { SectionId, EntityType } from '../types';
-import { parseMoney, allMoney, dominantCurrency, type Money } from '../money';
+import { parseMoney, allMoney, dominantCurrency, currencyOf, type Money } from '../money';
 import { parseOrder, STATUS_LABEL } from './orders';
 
 const MONTHS: Record<string, number> = {
@@ -216,6 +216,83 @@ export const labeled = {
   }
 };
 
+// ---------- Layout-free reading of "what to pay, by when" ----------
+// Bills arrive in every layout (tables, coloured boxes, label above/below/beside the value).
+// Instead of exact labels, every amount and every date is scored by the words around it
+// (same line before it, and the line or two above), and the best-scoring one wins.
+
+const AMT_RE = /(?:(US\$|S\$|A\$|C\$|USD|SGD|AUD|CAD|AED|Dhs?\.?|SAR|QAR|OMR|KWD|BHD|EUR|€|GBP|£|₹|Rs\.?|INR|\$)\s?([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,3})?|[0-9]+(?:\.[0-9]{1,3})?))|(?:\b([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.[0-9]{1,3})?|[0-9]+\.[0-9]{2})\s?(AED|USD|INR|EUR|GBP|SAR|QAR|OMR|KWD|BHD|SGD)?\b)/gi;
+const PAY_STRONG = /total\s+(?:amount\s+)?(?:to\s+pay|due|payable|outstanding)|amount\s+(?:due|payable|to\s+pay)|to\s+pay|total\s+payable|net\s+payable|payable\s+amount|balance\s+due|bill\s+amount|\bbill\s+(?:of|for)\b|total\s+bill|grand\s+total|current\s+(?:bill|charges|dues)|please\s+pay|pay\s+now|amount\s+outstanding|total\s+outstanding|new\s+balance|statement\s+balance/i;
+const PAY_WEAK = /\btotal\b|\bdue\b|\bpay(?:able|ment)?\b|\bbalance\b|\bamount\b/i;
+const NOT_PAY = /previous|last\s+(?:bill|payment|month)|paid|received|credit\s+limit|available|minimum|\bmin\b|\bvat\b|\bgst\b|\btax(?:es)?\b|discount|saving|deposit|reward|cash\s?back|consumption|units?\b|kwh|meter|reading|tariff|rate|late\s+(?:fee|payment)|penalty|account\s+(?:no|number)|bill\s+(?:no|number)|electricity|water|gas|sewerage|authority|fees?\b|charges?\b|rental|subtotal|sub-total/i;
+const DUE_STRONG = /due\s+(?:date|on|by)|pay(?:able)?\s+(?:by|before|on\s+or\s+before)|to\s+pay\s+by|last\s+date|on\s+or\s+before|before|\bby\b|expir/i;
+const NOT_DUE = /bill\s+date|issue|issued|statement\s+date|generated|period|\bfrom\b|billing|invoice\s+date|reading|sent|date\s+of\s+bill|printed|\bon\b\s*$|since|joined|birth/i;
+
+interface Hit<T> { value: T; score: number; index: number }
+
+function contextOf(t: string, index: number) {
+  const lineStart = t.lastIndexOf('\n', index - 1) + 1;
+  const before = t.slice(lineStart, index);
+  const prevStart = t.lastIndexOf('\n', Math.max(0, lineStart - 2));
+  const prev = t.slice(prevStart + 1, Math.max(lineStart - 1, prevStart + 1));
+  const prev2Start = t.lastIndexOf('\n', Math.max(0, prevStart - 1));
+  const prev2 = prevStart > 0 ? t.slice(prev2Start + 1, prevStart) : '';
+  const lineEnd = t.indexOf('\n', index);
+  const after = t.slice(index, lineEnd < 0 ? undefined : lineEnd);
+  // Only the current sentence counts ("…pay by 18 Nov to avoid a late fee of ₹100" ≠ the bill amount).
+  const sentence = before.split(/[.;!?](?=\s+[A-Z])|\.\s/).pop() ?? before;
+  return { before: sentence.slice(-80), prev: prev.slice(-120), prev2: prev2.slice(-120), after: after.slice(0, 60) };
+}
+
+/** The amount to pay and its due date, read from any layout. */
+export function scoredDue(t: string, cur: string, receivedAt?: string): { amount?: Money; dueDate?: string } {
+  const text = t.slice(0, 12000);
+  const amounts: Hit<Money>[] = [];
+  const counts = new Map<number, number>();
+  for (const m of text.matchAll(AMT_RE)) {
+    const num = Number((m[2] ?? m[3]).replace(/,/g, ''));
+    if (!Number.isFinite(num) || num <= 0) continue;
+    const tok = m[1] ?? m[4];
+    // Bare numbers that look like years, phone/account fragments or dates are skipped.
+    if (!tok && (/^(?:19|20)\d\d\.\d\d$/.test(m[3]) || /[/\-]\s*$/.test(text.slice(Math.max(0, m.index! - 2), m.index!)))) continue;
+    const money: Money = { amount: num, currency: tok ? currencyOf(tok) : cur };
+    const c = contextOf(text, m.index!);
+    const near = `${c.before}`;
+    let score = 0;
+    if (PAY_STRONG.test(near)) score += 8; else if (PAY_STRONG.test(c.prev)) score += 6; else if (PAY_STRONG.test(c.prev2)) score += 3;
+    if (PAY_WEAK.test(near)) score += 2; else if (PAY_WEAK.test(c.prev)) score += 1;
+    if (NOT_PAY.test(near.slice(-40))) score -= 6; else if (!near.trim() && NOT_PAY.test(c.prev) && !PAY_STRONG.test(c.prev)) score -= 5;
+    if (tok) score += 1;
+    amounts.push({ value: money, score, index: m.index! });
+    counts.set(num, (counts.get(num) ?? 0) + 1);
+  }
+  // A total printed more than once (header box + footer) is almost always the amount to pay.
+  for (const a of amounts) if ((counts.get(a.value.amount) ?? 0) > 1 && a.score > 0) a.score += 3;
+  const bestAmt = amounts.filter(a => a.score >= 4).sort((a, b) => b.score - a.score || b.value.amount - a.value.amount)[0];
+
+  const recv = receivedAt?.slice(0, 10);
+  const dates: Hit<string>[] = [];
+  for (const d of allDates(text)) {
+    const c = contextOf(text, d.index);
+    const near = c.before;
+    let score = 0;
+    if (DUE_STRONG.test(near)) score += 8; else if (DUE_STRONG.test(c.prev)) score += 6; else if (DUE_STRONG.test(c.prev2)) score += 2;
+    if (NOT_DUE.test(near.slice(-40))) score -= 6; else if (!near.trim() && NOT_DUE.test(c.prev) && !DUE_STRONG.test(c.prev)) score -= 4;
+    if (recv) { if (d.date >= recv) score += 2; else if (d.date < addDaysIso(recv, -7)) score -= 5; }
+    // Close to the winning amount (same box) helps.
+    if (bestAmt && Math.abs(d.index - bestAmt.index) < 120) score += 2;
+    dates.push({ value: d.date, score, index: d.index });
+  }
+  const bestDate = dates.filter(d => d.score >= 6).sort((a, b) => b.score - a.score || a.index - b.index)[0];
+  return { amount: bestAmt?.value, dueDate: bestDate?.value };
+}
+
+function addDaysIso(iso: string, n: number) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
 /** The most plausible total when no label matched: the largest amount in the main body. */
 function largestMoney(t: string, cur: string): Money | undefined {
   const xs = allMoney(t.slice(0, 5000)).filter(m => m.currency === cur || cur === 'INR');
@@ -311,11 +388,12 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
   const conf = 0.6;
 
   if (section === 'money') {
-    const total = labeled.totalDue(all, cur);
+    const smart = scoredDue(all, cur, receivedAt);
+    const total = labeled.totalDue(all, cur) ?? smart.amount;
     const data = {
       kind: 'credit_card', institution: who, last4: findLast4(all), currency: total?.currency ?? cur,
       outstanding: total?.amount, minDue: labeled.minDue(all, cur)?.amount,
-      dueDate: labeled.dueDate(all), statementDate: labeled.statementDate(all), limit: labeled.creditLimit(all, cur)?.amount
+      dueDate: labeled.dueDate(all) ?? smart.dueDate, statementDate: labeled.statementDate(all), limit: labeled.creditLimit(all, cur)?.amount
     };
     const missing = (['outstanding', 'dueDate'] as const).filter(k => data[k] == null);
     return { section, confidence: missing.length ? 0.55 : 0.85, entity: { type: 'card', data }, summary: `${who} card${data.last4 ? ' ••' + data.last4 : ''} statement`, missing };
@@ -358,10 +436,11 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
     return { section, confidence: conf, entity: { type: 'note', data }, summary: subject };
   }
   if (section === 'bills') {
-    const category = /insurance|premium|policy/i.test(all) ? 'insurance' : /\bEMI\b|loan/i.test(all) ? 'loan' : /\brent\b/i.test(all) ? 'rent' : /tax/i.test(all) ? 'tax' : /school|tuition|fee/i.test(all) ? 'education' : /electric|water|gas|broadband|postpaid|mobile|dth|fibre|fiber/i.test(all) ? 'utility' : 'other';
-    const money = labeled.totalDue(all, cur) ?? labeled.amountPaid(all, cur) ?? largestMoney(all, cur);
+    const category = /insurance|premium|policy/i.test(all) ? 'insurance' : /\bEMI\b|loan/i.test(all) ? 'loan' : /electric|water|\bgas\b|broadband|postpaid|mobile|dth|fibre|fiber|internet|telecom|utility|dewa|taqa|addc|sewa|etisalat|\bdu\b/i.test(all) ? 'utility' : /\brent\b/i.test(all) ? 'rent' : /school|tuition|college|exam\s+fee/i.test(all) ? 'education' : /\btax\b/i.test(all) ? 'tax' : 'other';
+    const smart = scoredDue(all, cur, receivedAt);
+    const money = labeled.totalDue(all, cur) ?? smart.amount ?? labeled.amountPaid(all, cur) ?? largestMoney(all, cur);
     const data = {
-      payee: who, category, amount: money?.amount, currency: money?.currency ?? cur, dueDate: labeled.dueDate(all),
+      payee: who, category, amount: money?.amount, currency: money?.currency ?? cur, dueDate: labeled.dueDate(all) ?? smart.dueDate,
       paid: /payment\s+(?:received|successful)|thank\s+you\s+for\s+(?:your\s+)?payment|has\s+been\s+paid/i.test(all),
       recurring: /month/i.test(all) ? 'monthly' : /annual|yearly/i.test(all) ? 'yearly' : 'none',
       reference: all.match(/(?:account|consumer|policy|customer|CA|loan)\s*(?:no|number|id)\.?\s*[:\-]?\s*([A-Z0-9\-/]{5,20})/i)?.[1]

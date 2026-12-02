@@ -9,7 +9,7 @@
 // The relay never logs, inspects or persists plaintext. It has no user accounts.
 
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
-import { registerDevice, authDevice, putSchedule, deleteDevice, sendDue } from './push';
+import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue } from './push';
 import { checkUsage, currentUsage, overLimit, addAdminSub, HARD_STOP_PCT } from './usage';
 
 export interface Env {
@@ -210,6 +210,10 @@ export default {
       await deleteDevice(env, parts[2]);
       return json({ ok: true });
     }
+    if (parts[1] === 'push' && parts[2] && parts[3] === 'status' && req.method === 'GET') {
+      if (!(await authDevice(env, parts[2], req))) return json({ error: 'unauthorised' }, 401);
+      return json(await pushStatus(env, parts[2]));
+    }
     if (parts[1] === 'push' && parts[2] && parts[3] === 'schedule' && req.method === 'PUT') {
       if (!(await authDevice(env, parts[2], req))) return json({ error: 'unauthorised' }, 401);
       if (await overLimit(env)) return json({ error: 'storage_full', message: `Server storage is above ${HARD_STOP_PCT}% — reminders paused` }, 507);
@@ -221,6 +225,14 @@ export default {
       }
     }
 
+    // GET /v1/assets/ocr/<file> — the on-phone text reader (Tesseract) for scanning IDs.
+    // Public program files only; the photo itself is read on the phone and never sent here.
+    if (req.method === 'GET' && parts[1] === 'assets' && parts[2] === 'ocr' && /^[\w.-]+$/.test(parts[3] ?? '')) {
+      const obj = await env.BLOBS.get(`assets/ocr/${parts[3]}`);
+      if (!obj) return json({ error: 'not_found' }, 404);
+      const type = parts[3].endsWith('.wasm') ? 'application/wasm' : parts[3].endsWith('.gz') ? 'application/octet-stream' : 'text/javascript; charset=utf-8';
+      return new Response(obj.body, { headers: { 'content-type': type, 'cache-control': 'public, max-age=31536000, immutable', ...cors } });
+    }
     // GET /v1/market/equity — whole-market closing prices, identical for everyone.
     if (req.method === 'GET' && parts[1] === 'market' && parts[2] === 'equity') {
       const csv = await cachedOr(env, EQ_KEY, 20, refreshEquity);

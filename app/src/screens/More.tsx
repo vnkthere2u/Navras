@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { ChevronRight, Mail, Inbox, Settings as SettingsIcon, ShieldCheck, FlaskConical, UserRound } from 'lucide-react';
+import { ChevronRight, Mail, Inbox, Settings as SettingsIcon, ShieldCheck, UserRound } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { SECTIONS } from '../lib/sections';
 import { snapshot, buildTimeline } from '../lib/timeline';
@@ -25,12 +25,11 @@ export function More() {
     orders: `${(data.orders ?? []).filter(o => !['delivered', 'cancelled', 'returned', 'refunded'].includes(o.status)).length} on the way`
   };
   const system = [
-    { icon: UserRound, label: 'Profile', detail: 'Gender, age, meal times, SOS contacts', route: 'profile', color: '#0F172A' },
-    { icon: Mail, label: 'Inboxes', detail: `${data.mailboxes.length} linked`, route: 'mailboxes', color: '#4F46E5' },
-    { icon: Inbox, label: 'Review new senders', detail: data.pending.length ? `${data.pending.length} waiting` : 'All caught up', route: 'inbox', color: '#E11D48' },
-    { icon: ShieldCheck, label: 'Privacy centre', detail: 'What is stored, and what was blocked', route: 'privacy', color: '#059669' },
-    { icon: FlaskConical, label: 'Test lab', detail: 'Try sample emails & import files', route: 'lab', color: '#7C3AED' },
-    { icon: SettingsIcon, label: 'Settings', detail: 'Relay, statement passwords, backup', route: 'settings', color: '#475569' }
+    { icon: UserRound, label: 'Profile', detail: 'Gender, age, meal times, SOS contacts', route: 'profile', color: '#F2DED5' },
+    { icon: Mail, label: 'Inboxes', detail: `${data.mailboxes.length} linked`, route: 'mailboxes', color: '#C9D9EE' },
+    { icon: Inbox, label: 'Review new senders', detail: data.pending.length ? `${data.pending.length} waiting` : 'All caught up', route: 'inbox', color: '#F3D9A4' },
+    { icon: ShieldCheck, label: 'Privacy centre', detail: 'What is stored, and what was blocked', route: 'privacy', color: '#CBE4DD' },
+    { icon: SettingsIcon, label: 'Settings', detail: 'Reminders, statement passwords, backup', route: 'settings', color: '#DCD6F7' }
   ] as const;
 
   return (
@@ -50,9 +49,9 @@ export function More() {
           const Icon = x.icon;
           return (
             <button key={x.route} onClick={() => go({ name: x.route } as any)} className={clsx('pressable flex w-full items-center gap-3 px-4 py-3.5 text-left active:bg-slate-50', i && 'border-t border-slate-100')}>
-              <div className="grid h-9 w-9 place-items-center rounded-xl text-white" style={{ background: x.color }}><Icon size={17} /></div>
+              <div className="grid h-10 w-10 place-items-center rounded-2xl text-[#191714]" style={{ background: x.color }}><Icon size={18} strokeWidth={1.7} /></div>
               <div className="flex-1"><div className="text-[14.5px] font-semibold">{x.label}</div><div className="text-[12px] text-slate-500">{x.detail}</div></div>
-              {x.route === 'inbox' && data.pending.length > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-rose-500 px-1.5 text-[11px] font-bold text-white">{data.pending.length}</span>}
+              {x.route === 'inbox' && data.pending.length > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-[#B4441C] px-1.5 text-[11px] font-bold text-white">{data.pending.length}</span>}
               <ChevronRight size={17} className="text-slate-300" />
             </button>
           );

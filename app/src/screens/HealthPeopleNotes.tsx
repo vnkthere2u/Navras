@@ -4,7 +4,8 @@ import { Pin, FileWarning, NotebookPen, Bell } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { daysUntil, relDay, shortDate, longDate } from '../lib/format';
-import { Screen, Card, Pill, Empty, SourceChip } from '../components/ui';
+import { Screen, Card, Pill, Empty, SourceChip, Segmented } from '../components/ui';
+import { IdsPanel } from './Ids';
 import { DetailSheet } from '../components/Detail';
 import type { Note } from '../lib/types';
 
@@ -15,13 +16,17 @@ export function Notes() {
   const update = useStore(s => s.update);
   const [open, setOpen] = useState<Note | null>(null);
   const [q, setQ] = useState('');
+  const [tab, setTab] = useState<'notes' | 'ids'>(() => (sessionStorage.getItem('navras.notesTab') === 'ids' ? 'ids' : 'notes'));
+  const idCount = useStore(s => s.data.ids?.length ?? 0);
   const meta = section('notes');
   const filtered = notes.filter(n => !q || `${n.title} ${n.body}`.toLowerCase().includes(q.toLowerCase()));
   const expiring = notes.filter(n => n.expiry && (daysUntil(n.expiry) ?? 999) <= 120).sort((a, b) => a.expiry!.localeCompare(b.expiry!));
   const ordered = [...filtered].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || Number(!!a.done) - Number(!!b.done));
 
   return (
-    <Screen lead="Notes &" title="reminders" accent={meta}>
+    <Screen lead="Notes &" title={tab === 'ids' ? 'your IDs' : 'reminders'} accent={meta}>
+      <Segmented value={tab} onChange={v => { setTab(v); sessionStorage.setItem('navras.notesTab', v); }} options={[{ value: 'notes', label: `Notes (${notes.length})` }, { value: 'ids', label: `IDs (${idCount})` }]} />
+      {tab === 'ids' ? <IdsPanel /> : (<>
       <input className="field" placeholder="Search notes" value={q} onChange={e => setQ(e.target.value)} />
       {expiring.length > 0 && (
         <Card className="p-4">
@@ -51,6 +56,7 @@ export function Notes() {
           ))}
         </div>
       )}
+      </>)}
       {open && (
         <DetailSheet open onClose={() => setOpen(null)} title={open.title}
           header={open.body ? <p className="mb-4 text-[14px] leading-relaxed whitespace-pre-wrap text-slate-700">{open.body}</p> : undefined}

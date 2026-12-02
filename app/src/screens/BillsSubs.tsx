@@ -3,17 +3,16 @@ import { ReceiptText, Repeat, CheckCircle2, ExternalLink, CalendarCheck2 } from 
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { daysUntil, relDay, shortDate, todayIso, longDate } from '../lib/format';
-import { fmtMoney, toINR } from '../lib/money';
+import { fmtMoney, addTotal, type Totals } from '../lib/money';
 import { Screen, SectionTitle, Empty, Button, Segmented, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { Art } from '../components/Art';
 import { DetailSheet } from '../components/Detail';
-import { Amt } from '../components/Amt';
+import { Amt, TotalAmt } from '../components/Amt';
 import type { Bill, Subscription } from '../lib/types';
 
 
 export function Bills() {
   const bills = useStore(s => s.data.bills);
-  const fx = useStore(s => s.data.fx);
   const update = useStore(s => s.update);
   const [tab, setTab] = useState<'due' | 'paid'>('due');
   const [open, setOpen] = useState<Bill | null>(null);
@@ -21,11 +20,11 @@ export function Bills() {
   const due = bills.filter(b => !b.paid).sort((a, b) => (a.dueDate ?? '9').localeCompare(b.dueDate ?? '9'));
   const paid = bills.filter(b => b.paid);
   const list = tab === 'due' ? due : paid;
-  const totalDue = due.reduce((s, b) => s + toINR(b.amount, b.currency, fx), 0);
+  const totalDue = due.reduce((t, b) => addTotal(t, b.amount, b.currency), {} as Totals);
   const overdue = due.filter(b => (daysUntil(b.dueDate) ?? 1) < 0).length;
   const noDate = due.filter(b => !b.dueDate).length;
   const month = todayIso().slice(0, 7);
-  const paidThisMonth = paid.filter(b => (b.dueDate ?? b.createdAt).slice(0, 7) === month).reduce((s, b) => s + toINR(b.amount, b.currency, fx), 0);
+  const paidThisMonth = paid.filter(b => (b.dueDate ?? b.createdAt).slice(0, 7) === month).reduce((t, b) => addTotal(t, b.amount, b.currency), {} as Totals);
 
   return (
     <Screen lead="Bills that need" title="paying soon" accent={meta}>
@@ -34,8 +33,8 @@ export function Bills() {
       ) : (
         <>
           <div className="grid grid-cols-[1.3fr_1fr] gap-2">
-            <StatTile big label="To pay · in ₹" value={fmtMoney(totalDue)} sub={`${due.length} bill${due.length === 1 ? '' : 's'}${overdue ? ` · ${overdue} overdue` : ''}`} bg={meta.pastel} />
-            <StatTile big label={`Paid ${new Date().toLocaleDateString('en-IN', { month: 'short' })}`} value={fmtMoney(paidThisMonth, 'INR', { compact: true })} sub={noDate ? `${noDate} need a date` : 'all on time'} bg="#CBE4DD" art="bulb" />
+            <StatTile big label="To pay" value={<TotalAmt totals={totalDue} />} sub={`${due.length} bill${due.length === 1 ? '' : 's'}${overdue ? ` · ${overdue} overdue` : ''}`} bg={meta.pastel} />
+            <StatTile big label={`Paid ${new Date().toLocaleDateString('en-IN', { month: 'short' })}`} value={<TotalAmt totals={paidThisMonth} compact />} sub={noDate ? `${noDate} need a date` : 'all on time'} bg="#CBE4DD" art="bulb" />
           </div>
           <Segmented value={tab} onChange={setTab} options={[{ value: 'due', label: `Due (${due.length})` }, { value: 'paid', label: `Paid (${paid.length})` }]} />
           <SectionTitle action={<span>Amount</span>}>{tab === 'due' ? 'Due next' : 'Paid'}</SectionTitle>
@@ -98,7 +97,6 @@ const until = (s: Subscription) => s.validTill ?? s.renewsOn;
 
 export function Subscriptions() {
   const subs = useStore(s => s.data.subscriptions);
-  const fx = useStore(s => s.data.fx);
   const update = useStore(s => s.update);
   const [open, setOpen] = useState<Subscription | null>(null);
   const meta = section('subscriptions');
@@ -106,8 +104,8 @@ export function Subscriptions() {
   const isLive = (s: Subscription) => s.active && (!until(s) || until(s)! >= t);
   const live = subs.filter(isLive).sort((a, b) => (until(a) ?? '9').localeCompare(until(b) ?? '9'));
   const ended = subs.filter(s => !isLive(s));
-  const monthlyINR = (s: Subscription) => toINR(s.amount, s.currency, fx) * PER_MONTH[s.cycle];
-  const perMonth = live.reduce((s, x) => s + monthlyINR(x), 0);
+  const perMonth = live.reduce((t, x) => addTotal(t, x.amount, x.currency, PER_MONTH[x.cycle]), {} as Totals);
+  const perYear = Object.fromEntries(Object.entries(perMonth).map(([c, v]) => [c, v * 12])) as Totals;
   const unknownValidity = live.filter(s => !until(s)).length;
 
   return (
@@ -118,7 +116,7 @@ export function Subscriptions() {
         <>
           <div className="grid grid-cols-[1fr_1.3fr] gap-2">
             <StatTile big label="Active now" value={live.length} sub={unknownValidity ? `${unknownValidity} without end date` : 'all with validity'} bg={meta.pastel} art="loop" />
-            <StatTile big label="Spend · in ₹" value={<>{fmtMoney(perMonth)}<span className="text-[18px]">/mo</span></>} sub={`${fmtMoney(perMonth * 12)} a year`} bg="#F3D9A4" />
+            <StatTile big label="Spend" value={<TotalAmt totals={perMonth} sub={<span className="text-[18px]">/mo</span>} />} sub={<>{Object.entries(perYear).map(([c, v]) => fmtMoney(v, c)).join(' + ')} a year</>} bg="#F3D9A4" />
           </div>
           <SectionTitle action={<span>Price</span>}>Active · by valid-till</SectionTitle>
           <Ledger>
@@ -146,7 +144,7 @@ export function Subscriptions() {
           </div>}
           rows={[
             ['Price', <Amt inline amount={open.amount} currency={open.currency} suffix={` / ${open.cycle}`} />],
-            ['In ₹ per year', fmtMoney(monthlyINR(open) * 12)],
+            ['Per year', <Amt inline amount={(open.amount ?? 0) * PER_MONTH[open.cycle] * 12} currency={open.currency} />],
             ['Plan', open.plan], ['Last charged', shortDate(open.lastCharged)],
             ['Auto-renew', open.autoRenew === false ? 'Off — will expire' : 'On'],
             ['Billed via', open.store === 'google_play' ? 'Google Play' : open.store === 'app_store' ? 'App Store' : 'Direct']

@@ -166,7 +166,7 @@ export function MailboxDetail({ id }: { id: string }) {
       {!relayUrl && (
         <Card className="flex gap-3 p-4 text-[12.5px] leading-relaxed text-slate-600">
           <Info size={18} className="mt-0.5 shrink-0 text-amber-500" />
-          <div>No relay server is connected yet, so this address can’t receive mail. Deploy the Navras relay and add its URL in <button className="font-semibold text-indigo-600" onClick={() => go({ name: 'settings' })}>Settings</button>. Until then, try the pipeline in <button className="font-semibold text-indigo-600" onClick={() => go({ name: 'lab' })}>Test lab</button>.</div>
+          <div>No relay server is connected yet, so this address can’t receive mail. Deploy the Navras relay and add its URL in <button className="font-semibold text-indigo-600" onClick={() => go({ name: 'settings' })}>Settings</button>.</div>
         </Card>
       )}
 

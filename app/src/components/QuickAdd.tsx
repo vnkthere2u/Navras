@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { NotebookPen, Pill, Cake, ReceiptText, Repeat, TrendingUp, Plane, Mail, FileUp, Bell, CreditCard } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { randomId } from '../lib/crypto';
@@ -9,36 +9,47 @@ import { MedicineForm } from './MedicineForm';
 type Kind = 'note' | 'reminder' | 'medicine' | 'person' | 'bill' | 'subscription' | 'holding' | 'trip' | 'card';
 
 const KINDS: { kind: Kind | 'file' | 'inbox'; label: string; icon: typeof Pill; color: string }[] = [
-  { kind: 'note', label: 'Note', icon: NotebookPen, color: '#475569' },
-  { kind: 'reminder', label: 'Reminder', icon: Bell, color: '#4F46E5' },
-  { kind: 'medicine', label: 'Medicine', icon: Pill, color: '#E11D48' },
-  { kind: 'person', label: 'Birthday', icon: Cake, color: '#DB2777' },
-  { kind: 'bill', label: 'Bill', icon: ReceiptText, color: '#EA580C' },
-  { kind: 'subscription', label: 'Subscription', icon: Repeat, color: '#7C3AED' },
-  { kind: 'card', label: 'Card due', icon: CreditCard, color: '#4338CA' },
-  { kind: 'holding', label: 'Investment', icon: TrendingUp, color: '#059669' },
-  { kind: 'trip', label: 'Trip', icon: Plane, color: '#0284C7' },
-  { kind: 'file', label: 'Import file', icon: FileUp, color: '#0F172A' },
-  { kind: 'inbox', label: 'Add inbox', icon: Mail, color: '#6366F1' }
+  { kind: 'note', label: 'Note', icon: NotebookPen, color: '#D9E0C8' },
+  { kind: 'reminder', label: 'Reminder', icon: Bell, color: '#DCD6F7' },
+  { kind: 'medicine', label: 'Medicine', icon: Pill, color: '#F2DED5' },
+  { kind: 'person', label: 'Birthday', icon: Cake, color: '#FFD9C8' },
+  { kind: 'bill', label: 'Bill', icon: ReceiptText, color: '#F3D9A4' },
+  { kind: 'subscription', label: 'Subscription', icon: Repeat, color: '#BEC5F4' },
+  { kind: 'card', label: 'Card due', icon: CreditCard, color: '#C9D9EE' },
+  { kind: 'holding', label: 'Investment', icon: TrendingUp, color: '#CBE4DD' },
+  { kind: 'trip', label: 'Trip', icon: Plane, color: '#C9D9EE' },
+  { kind: 'file', label: 'Import file', icon: FileUp, color: '#EAD67F' },
+  { kind: 'inbox', label: 'Add inbox', icon: Mail, color: '#EFE8E1' }
 ];
 
 export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [kind, setKind] = useState<Kind | null>(null);
   const go = useStore(s => s.go);
   const close = () => { setKind(null); onClose(); };
+  const fileRef = useRef<HTMLInputElement>(null);
+  const importFiles = async (files: File[]) => {
+    if (!files.length) return;
+    close();
+    const st = useStore.getState();
+    const rs = await st.ingestFiles(files);
+    const n = rs.reduce((k, r) => k + r.items.length, 0);
+    st.toast(n ? `${n} item${n > 1 ? 's' : ''} found — check them in Review` : rs.flatMap(r => r.log)[0] ?? 'Nothing recognisable in that file', n ? 'ok' : 'warn');
+    if (n) st.go({ name: 'inbox' });
+  };
   return (
     <Sheet open={open} onClose={close} title={kind ? `New ${KINDS.find(k => k.kind === kind)!.label.toLowerCase()}` : 'Add to Navras'}>
+      <input ref={fileRef} type="file" multiple className="hidden" accept=".eml,.pdf,.xlsx,.csv,.vcf,.ics,application/pdf,message/rfc822,text/csv,text/vcard,text/calendar" onChange={e => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
       {!kind ? (
         <div className="grid grid-cols-4 gap-2.5 pb-2">
           {KINDS.map(k => {
             const Icon = k.icon;
             return (
               <button key={k.kind} onClick={() => {
-                if (k.kind === 'file') { close(); go({ name: 'lab' }); return; }
+                if (k.kind === 'file') { fileRef.current?.click(); return; }
                 if (k.kind === 'inbox') { close(); go({ name: 'addMailbox' }); return; }
                 setKind(k.kind);
               }} className="pressable flex flex-col items-center gap-2 rounded-2xl py-3 active:bg-slate-50">
-                <div className="grid h-12 w-12 place-items-center rounded-2xl text-white" style={{ background: k.color, boxShadow: `0 8px 18px -8px ${k.color}` }}><Icon size={21} /></div>
+                <div className="grid h-14 w-14 place-items-center rounded-[20px] text-[#191714] ring-1 ring-[#191714]/[.06]" style={{ background: k.color }}><Icon size={22} strokeWidth={1.6} /></div>
                 <span className="text-[11.5px] font-semibold text-slate-700">{k.label}</span>
               </button>
             );

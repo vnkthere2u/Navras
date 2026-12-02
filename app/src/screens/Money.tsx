@@ -3,10 +3,10 @@ import { CheckCircle2, CreditCard as CardIcon } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { daysUntil, relDay, shortDate } from '../lib/format';
-import { fmtMoney, toINR } from '../lib/money';
+import { fmtMoney, toINR, addTotal, type Totals } from '../lib/money';
 import { Screen, Ring, Pill, SectionTitle, Empty, Button, dueTone, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { DetailSheet } from '../components/Detail';
-import { Amt } from '../components/Amt';
+import { Amt, TotalAmt } from '../components/Amt';
 import type { Card as CardT } from '../lib/types';
 
 export function Money() {
@@ -16,8 +16,9 @@ export function Money() {
   const [open, setOpen] = useState<CardT | null>(null);
   const meta = section('money');
   const unpaid = cards.filter(c => !c.paid);
+  const owed = unpaid.reduce((t, c) => addTotal(t, c.outstanding, c.currency), {} as Totals);
+  const mins = unpaid.reduce((t, c) => addTotal(t, c.minDue, c.currency), {} as Totals);
   const outstanding = unpaid.reduce((s, c) => s + toINR(c.outstanding, c.currency, fx), 0);
-  const minDue = unpaid.reduce((s, c) => s + toINR(c.minDue, c.currency, fx), 0);
   const limit = cards.reduce((s, c) => s + toINR(c.limit, c.currency, fx), 0);
   const util = limit ? outstanding / limit : 0;
   const sorted = [...cards].sort((a, b) => Number(!!a.paid) - Number(!!b.paid) || (a.dueDate ?? '9').localeCompare(b.dueDate ?? '9'));
@@ -29,7 +30,7 @@ export function Money() {
       ) : (
         <>
           <div className="grid grid-cols-[1.3fr_1fr] gap-2">
-            <StatTile big label="Outstanding · in ₹" value={fmtMoney(outstanding)} sub={`minimum ${fmtMoney(minDue)}`} bg={meta.pastel} />
+            <StatTile big label="Outstanding" value={<TotalAmt totals={owed} />} sub={`minimum ${Object.entries(mins).map(([c, v]) => fmtMoney(v, c)).join(' + ') || fmtMoney(0)}`} bg={meta.pastel} />
             <div className="rise relative flex flex-col items-center justify-center overflow-hidden rounded-[28px] bg-[#EAD67F] p-3">
               <Ring value={util} size={82} stroke={8} color="#191714" track="rgba(25,23,20,.12)">
                 <div className="text-center"><div className="serif num text-[24px] leading-none">{Math.round(util * 100)}%</div></div>

@@ -47,6 +47,23 @@ async function clearSchedule(env: PushEnv, deviceId: string) {
   await env.BLOBS.delete(`pushidx/${deviceId}`);
 }
 
+/** Delivery health per device, so the phone can see (and repair) what happened. */
+export interface PushStat { lastPut?: number; scheduled?: number; lastSent?: number; lastStatus?: number; gone?: number; sent?: number; failed?: number }
+async function stat(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string): Promise<PushStat> {
+  const o = await env.BLOBS.get(`pushstat/${deviceId}`);
+  return o ? ((await o.json<PushStat>()) ?? {}) : {};
+}
+async function setStat(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string, patch: Partial<PushStat>) {
+  await env.BLOBS.put(`pushstat/${deviceId}`, JSON.stringify({ ...(await stat(env, deviceId)), ...patch }));
+}
+export async function pushStatus(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string): Promise<PushStat & { pending: number }> {
+  const idx = await env.BLOBS.get(`pushidx/${deviceId}`);
+  const keys = idx ? ((await idx.json<string[]>()) ?? []) : [];
+  const now = new Date();
+  const cur = `${now.toISOString().slice(0, 13).replace(/[-T:]/g, '')}/${now.toISOString().slice(14, 16)}`;
+  return { ...(await stat(env, deviceId)), pending: keys.filter(k => k.slice(5, 18) >= cur).length };
+}
+
 /** Replace a device's whole schedule. */
 export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string, body: { endpoint: string; items: { id: string; at: number; body: string; urgent?: boolean }[] }): Promise<number> {
   let host: string;
@@ -63,11 +80,13 @@ export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: 
     keys.push(key);
   }
   await env.BLOBS.put(`pushidx/${deviceId}`, JSON.stringify(keys));
+  await setStat(env, deviceId, { lastPut: now, scheduled: keys.length, gone: undefined });
   return keys.length;
 }
 
 export async function deleteDevice(env: PushEnv, deviceId: string) {
   await clearSchedule(env, deviceId);
+  await env.BLOBS.delete(`pushstat/${deviceId}`);
   await env.ALIASES.delete(`dev:${deviceId}`);
 }
 
@@ -142,9 +161,14 @@ export async function sendDue(env: PushEnv): Promise<{ sent: number; failed: num
           },
           body: fromB64(job.body)
         });
+        const deviceId = o.key.split('/')[3];
         if (r.status === 404 || r.status === 410) {
-          const deviceId = o.key.split('/')[3];
+          // The phone's push subscription expired: drop the schedule and tell the phone to re-subscribe.
           await clearSchedule(env, deviceId);
+          await setStat(env as any, deviceId, { gone: now, lastStatus: r.status });
+        } else {
+          const st = await stat(env as any, deviceId);
+          await setStat(env as any, deviceId, r.ok ? { lastSent: now, lastStatus: r.status, sent: (st.sent ?? 0) + 1 } : { lastStatus: r.status, failed: (st.failed ?? 0) + 1 });
         }
         r.ok ? sent++ : failed++;
       } catch { failed++; }

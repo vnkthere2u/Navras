@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import clsx from 'clsx';
 import { TrendingUp, Info, FileUp, Lock, ChevronRight } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { inr, pct, shortDate, timeOf } from '../lib/format';
 import { holdingValue, portfolioReturns, isoDay } from '../lib/market';
-import { Screen, Card, Donut, SectionTitle, Empty, Button, Segmented, Sparkline, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
+import { Screen, Card, Donut, Empty, Button, Segmented, Sparkline, StatTile, SampleTag } from '../components/ui';
 import { fmtMoney } from '../lib/money';
 import { DetailSheet } from '../components/Detail';
 import type { Holding } from '../lib/types';
@@ -18,6 +19,38 @@ const CLASS_META: Record<Holding['assetClass'], { label: string; color: string }
   nps: { label: 'NPS', color: '#F2DED5' },
   deposit: { label: 'Deposits', color: '#D9E0C8' }
 };
+
+/** Gain/loss = (closing price − cost price) × units, aggregated; % = gain ÷ cost (cost price × units). */
+function gl(items: Holding[]) {
+  const known = items.filter(x => !x.costUnknown && x.invested > 0);
+  const cost = known.reduce((s, x) => s + x.invested, 0);
+  const gain = known.reduce((s, x) => s + holdingValue(x) - x.invested, 0);
+  return { cost, gain, pct: cost ? gain / cost : undefined };
+}
+const toneOf = (n?: number) => (n == null ? undefined : n >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]');
+
+function HoldingCard({ x, onOpen }: { x: Holding; onOpen: () => void }) {
+  const v = holdingValue(x);
+  const known = !x.costUnknown && x.invested > 0;
+  const gain = v - x.invested;
+  const cell = (k: string, val: string, cls?: string) => <div><div className="text-[11px] font-semibold text-[#6E675D]">{k}</div><div className={clsx('num text-[13.5px] font-bold', cls)}>{val}</div></div>;
+  return (
+    <button onClick={onOpen} className="pressable block w-full rounded-[20px] bg-white p-3.5 text-left shadow-[0_0_0_1px_rgba(25,23,20,.04)]">
+      <div className="flex items-start justify-between gap-2">
+        <div className="text-[14.5px] font-bold leading-snug">{x.name}</div>
+        {x.source.sample && <SampleTag />}
+      </div>
+      <div className="mt-2.5 grid grid-cols-3 gap-x-3 gap-y-2">
+        {cell('Units', x.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }))}
+        {cell('Cost price', known && x.units ? inr(x.invested / x.units, { decimals: 2 }) : '—')}
+        {cell('Invested', known ? inr(x.invested) : '—')}
+        {cell('Current price', x.price != null ? inr(x.price, { decimals: 2 }) : '—')}
+        {cell('Current value', inr(v))}
+        {cell('Gain / loss', known ? `${inr(gain)} · ${pct(gain / x.invested)}` : '—', known ? toneOf(gain) : undefined)}
+      </div>
+    </button>
+  );
+}
 
 export function Investments() {
   const data = useStore(s => s.data);
@@ -46,7 +79,6 @@ export function Investments() {
   const totals = useMemo(() => portfolioReturns(h), [h]);
   const tone = (n?: number) => (n == null ? undefined : n >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]');
   const sign = (n: number) => (n >= 0 ? '+' : '−');
-  const since = totals.since ? new Date(totals.since).toLocaleDateString('en-IN', { month: 'short', year: 'numeric' }) : undefined;
 
   const groups = useMemo(() => {
     const m = new Map<string, { label: string; color: string; value: number; items: Holding[] }>();
@@ -80,14 +112,9 @@ export function Investments() {
       ) : (
         <>
           <div className="grid grid-cols-[1.3fr_1fr] gap-2">
-            <StatTile big label="Current value" value={fmtMoney(totals.value, 'INR', { compact: true })} sub={`invested ${fmtMoney(totals.invested, 'INR', { compact: true })}`} bg={meta.pastel} art="plant" />
-            <StatTile big label="Day’s change" value={totals.day ? <span className={tone(totals.day.change)}>{sign(totals.day.change)}{fmtMoney(Math.abs(totals.day.change), 'INR', { compact: true })}</span> : '—'}
-              sub={totals.day ? <span className={tone(totals.day.change)}>{pct(totals.day.pct, 2)}{totals.day.count < h.length ? ` · ${totals.day.count} of ${h.length}` : ''}</span> : 'after the next close'} bg="#CBE4DD" />
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <StatTile label={since ? `Overall · since ${since}` : 'Overall return'} value={<span className={tone(totals.gain)}>{sign(totals.gain)}{fmtMoney(Math.abs(totals.gain), 'INR', { compact: true })}</span>}
-              sub={<span className={tone(totals.gain)}>{totals.gainPct != null ? pct(totals.gainPct) : '—'}{h.some(x => x.costUnknown) ? ' · excl. cost n/a' : ''}</span>} bg="#F3D9A4" />
-            <StatTile label="Annualised" value={totals.annualised != null ? <span className={tone(totals.annualised)}>{pct(totals.annualised)}<span className="text-[14px]"> p.a.</span></span> : '—'} sub={totals.annualisedNote} bg="#DCD6F7" />
+            <StatTile big label="Current value" value={fmtMoney(totals.value, 'INR', { compact: true })} sub={`cost ${fmtMoney(gl(h).cost, 'INR', { compact: true })}`} bg={meta.pastel} art="plant" />
+            <StatTile big label="Gain / loss" value={<span className={tone(gl(h).gain)}>{sign(gl(h).gain)}{fmtMoney(Math.abs(gl(h).gain), 'INR', { compact: true })}</span>}
+              sub={<span className={tone(gl(h).gain)}>{gl(h).pct != null ? pct(gl(h).pct) : '—'} of cost{h.some(x => x.costUnknown) ? ' · excl. cost n/a' : ''}</span>} bg="#CBE4DD" />
           </div>
           <div className="px-2 text-[12px] font-medium leading-snug text-[#6E675D]">
             Valued at closing prices of {totals.pricesOn ? shortDate(isoDay(totals.pricesOn)) : '—'}{data.prices?.at ? ` · checked ${shortDate(data.prices.at.slice(0, 10))}, ${timeOf(data.prices.at)}` : ''}. Updates once a day after the market closes.
@@ -111,23 +138,18 @@ export function Investments() {
               </div>
             </div>
           </div>
-          {groups.map(g => (
-            <div key={g.label} className="space-y-1">
-              <SectionTitle action={<span>{fmtMoney(g.value, 'INR', { compact: true })}</span>}>{g.label}</SectionTitle>
-              <Ledger>
-                {g.items.map(x => {
-                  const v = holdingValue(x);
-                  const gain = v - x.invested;
-                  return (
-                    <LedgerRow key={x.id} onClick={() => setOpen(x)} name={x.name}
-                      detail={<>{x.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {x.costUnknown ? 'cost n/a' : <span className={gain >= 0 ? '!text-[#2F6B2A]' : '!text-[#B4441C]'}>{pct(x.invested ? gain / x.invested : 0)}</span>}{x.platform ? ` · ${x.platform}` : ''}</>}
-                      tag={x.source.sample ? <SampleTag /> : undefined}
-                      amount={fmtMoney(v)} />
-                  );
-                })}
-              </Ledger>
-            </div>
-          ))}
+          {groups.map(g => {
+            const t = gl(g.items);
+            return (
+              <div key={g.label} className="space-y-2">
+                <div className="flex items-end justify-between px-1 pt-3">
+                  <div><div className="display text-[19px] font-bold">{g.label}</div><div className="text-[12.5px] font-medium text-[#6E675D]">cost {fmtMoney(t.cost, 'INR', { compact: true })} · value {fmtMoney(g.value, 'INR', { compact: true })}</div></div>
+                  <div className={clsx('text-right', tone(t.gain))}><div className="serif num text-[19px]">{sign(t.gain)}{fmtMoney(Math.abs(t.gain), 'INR', { compact: true })}</div><div className="text-[12px] font-bold">{t.pct != null ? pct(t.pct) : '—'}</div></div>
+                </div>
+                {g.items.map(x => <HoldingCard key={x.id} x={x} onOpen={() => setOpen(x)} />)}
+              </div>
+            );
+          })}
           <div className="flex gap-2 rounded-2xl bg-[#191714]/[.04] p-3.5 text-[11.5px] leading-relaxed text-[#6E675D]">
             <Info size={15} className="mt-0.5 shrink-0" />
             <span>Information only, not investment advice. Fund prices (NAV) come from AMFI’s public file and stock prices from end-of-day exchange data. Your phone downloads the full price list and finds your holdings itself, so no server learns what you own.</span>
@@ -137,14 +159,14 @@ export function Investments() {
       {open && (
         <DetailSheet open onClose={() => setOpen(null)} title={open.name}
           rows={[
-            ['Current value', inr(holdingValue(open))], ['Invested', open.costUnknown ? 'Not in statement' : inr(open.invested)],
-            ['Gain', open.costUnknown ? '—' : `${inr(holdingValue(open) - open.invested)} (${pct(open.invested ? (holdingValue(open) - open.invested) / open.invested : 0)})`],
-            ['Units as of', shortDate(open.asOf)], ['Folio', open.folio], ['Transactions', open.transactions?.length ? String(open.transactions.length) : undefined],
-            ['Units', open.units.toLocaleString('en-IN', { maximumFractionDigits: 4 })], ['Latest price', open.price != null ? inr(open.price, { decimals: 2 }) : '—'],
-            ['Day’s change', open.prevPrice != null && open.price != null ? `${inr(open.units * (open.price - open.prevPrice))} (${pct((open.price - open.prevPrice) / open.prevPrice, 2)})` : '—'],
-            ['Priced on', shortDate(isoDay(open.pricedAt))], ['ISIN', open.isin], ['Held with', open.platform]
+            ['Units', open.units.toLocaleString('en-IN', { maximumFractionDigits: 4 })],
+            ['Cost price', open.costUnknown || !open.units ? '—' : inr(open.invested / open.units, { decimals: 2 })],
+            ['Investment value', open.costUnknown ? '—' : inr(open.invested)],
+            ['Current price', open.price != null ? inr(open.price, { decimals: 2 }) : '—'],
+            ['Current value', inr(holdingValue(open))],
+            ['Gain / loss', open.costUnknown ? '—' : <span className={tone(holdingValue(open) - open.invested)}>{inr(holdingValue(open) - open.invested)} ({pct(open.invested ? (holdingValue(open) - open.invested) / open.invested : 0)})</span>],
+            ['Priced on', shortDate(isoDay(open.pricedAt))], ['ISIN', open.isin], ['Folio', open.folio]
           ]}
-          source={open.source}
           onDelete={() => update(d => { d.holdings = d.holdings.filter(x => x.id !== open.id); })}
         />
       )}

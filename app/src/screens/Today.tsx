@@ -13,7 +13,7 @@ import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
-import { Amt, useApproxInr } from '../components/Amt';
+import { Amt, TotalAmt, useApproxInr } from '../components/Amt';
 import type { SectionId } from '../lib/types';
 
 interface Action { key: string; section: SectionId; title: string; sub: string; art: ArtName; onTap: () => void; urgent?: boolean }
@@ -59,7 +59,7 @@ export function Today() {
       out.push({ key: `o${o.id}`, section: 'orders', art: 'parcel', title: `${o.items.split(' ').slice(0, 3).join(' ')} arriving`, sub: `today · ${o.merchant}`, onTap: goS('orders') });
     for (const p of data.people) {
       const nd = nextAnnual(p.birthday ?? p.anniversary);
-      if (!soon(nd, 2)) continue;
+      if (!soon(nd, 2) || p.wishedFor === nd) continue;
       const age = ageOn(p.birthday ?? p.anniversary, nd!);
       out.push({ key: `p${p.id}`, section: 'people', art: 'gift', title: p.birthday ? `${p.name.split(' ')[0]} turns ${age ?? ''}`.trim() : `${p.name} anniversary`, sub: `${relDay(nd).toLowerCase()} · send a wish`, onTap: () => setWishId(p.id) });
     }
@@ -143,9 +143,9 @@ export function Today() {
 
         {/* Key numbers strip */}
         <div className="rise grid grid-cols-3 rounded-[26px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">
-          <button onClick={() => go({ name: 'bills' })} className="text-left"><div className="kicker">Due 7d{snap.hasForeign ? ' · ₹' : ''}</div><div className="serif num text-[22px] leading-tight">{fmtMoney(snap.dueWeek, 'INR', { compact: true })}</div></button>
+          <button onClick={() => go({ name: 'bills' })} className="text-left"><div className="kicker">Due 7d</div><div className="serif num text-[22px] leading-tight"><TotalAmt totals={snap.dueWeekBy} compact /></div></button>
           <button onClick={() => go({ name: 'investments' })} className="border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Portfolio</div><div className="serif num text-[22px] leading-tight">{fmtMoney(snap.value, 'INR', { compact: true })}</div></button>
-          <button onClick={() => go({ name: 'subscriptions' })} className="border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[22px] leading-tight">{fmtMoney(snap.subsMonthly)}</div></button>
+          <button onClick={() => go({ name: 'subscriptions' })} className="border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[22px] leading-tight"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
         </div>
 
         {empty && (

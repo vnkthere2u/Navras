@@ -32,11 +32,13 @@ export function passwordCandidates(p: IdentityProfile, learned?: string[]): { pa
   add('name4lower+YYYY', first.length >= 4 && yyyy ? first.slice(0, 4).toLowerCase() + yyyy : undefined);
   add('name4+DDMMYY', first.length >= 4 && ddmmyy ? first.slice(0, 4).toUpperCase() + ddmmyy : undefined);
   add('pan5lower+DDMMYYYY', pan && ddmmyyyy ? pan.slice(0, 5).toLowerCase() + ddmmyyyy : undefined);
-  if (p.mobileLast4) {
-    add('mobile4', p.mobileLast4);
-    add('name4+mobile4', first.length >= 4 ? first.slice(0, 4).toUpperCase() + p.mobileLast4 : undefined);
-    add('DDMM+mobile4', ddmm ? ddmm + p.mobileLast4 : undefined);
+  const mob4 = [...new Set([p.mobileLast4, ...(p.mobiles ?? []).map(m => m.replace(/\D/g, '').slice(-4))].filter((x): x is string => !!x && x.length === 4))];
+  for (const m4 of mob4) {
+    add('mobile4', m4);
+    add('name4+mobile4', first.length >= 4 ? first.slice(0, 4).toUpperCase() + m4 : undefined);
+    add('DDMM+mobile4', ddmm ? ddmm + m4 : undefined);
   }
+  for (const m of p.mobiles ?? []) { const d = m.replace(/\D/g, ''); if (d.length >= 10) add('mobile10', d.slice(-10)); }
   for (const c of p.cardLast4s ?? []) {
     add('name4+card4', first.length >= 4 ? first.slice(0, 4).toUpperCase() + c : undefined);
     add('DDMM+card4', ddmm ? ddmm + c : undefined);

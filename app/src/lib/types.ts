@@ -133,6 +133,8 @@ export interface FlightLeg {
   fromTerminal?: string;
   toTerminal?: string;
   seat?: string;
+  meal?: string;              // "Meal", "No meals", …
+  pnr?: string;               // when each direction has its own airline reference
   minutes?: number;           // block time, time-zone aware
   cancelled?: boolean;
 }
@@ -156,6 +158,18 @@ export interface Person extends Base {
   birthday?: string;          // YYYY-MM-DD or --MM-DD
   anniversary?: string;
   phone?: string;
+  wishedFor?: string;         // occurrence (YYYY-MM-DD) already wished — hidden from Today
+}
+
+/** An identity document kept in the vault (passport, Aadhaar, Emirates ID, licence, …). */
+export interface IdDoc extends Base {
+  type: string;               // typed by the user ("Passport", "Emirates ID", …)
+  number?: string;
+  name?: string;              // full name as printed on the ID
+  validFrom?: string;
+  validTo?: string;
+  extra?: { label: string; value: string }[];
+  file?: { blobId: string; name: string; mime: string };   // encrypted copy of the scan/PDF
 }
 
 export interface Note extends Base {
@@ -230,6 +244,7 @@ export interface IdentityProfile {
   pan?: string;
   dob?: string;               // YYYY-MM-DD
   mobileLast4?: string;
+  mobiles?: string[];          // every mobile number (or last 4) the user has
   cardLast4s?: string[];
   customerIds?: string[];
 }
@@ -256,6 +271,7 @@ export interface VaultData {
   medicines: Medicine[];
   people: Person[];
   notes: Note[];
+  ids?: IdDoc[];
   senders: SenderProfile[];
   pending: PendingItem[];
   seenMessageIds: string[];
@@ -269,5 +285,5 @@ export interface VaultData {
   cycle?: CycleData;
   sos?: { contacts: SosContact[]; message?: string; lastUsed?: string };
   admin?: { code?: string; alertsOnThisPhone?: boolean; lastUsage?: { bytes: number; at: string; limitBytes: number; pct: number; blocked: boolean } };
-  push?: { deviceId: string; token: string; endpoint?: string; enabled: boolean; lastSync?: string };
+  push?: { deviceId: string; token: string; endpoint?: string; enabled: boolean; lastSync?: string; checkedAt?: string; pending?: number; lastSent?: number; note?: string };
 }

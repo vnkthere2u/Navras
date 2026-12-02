@@ -101,6 +101,50 @@ export async function syncPushSchedule(v: VaultData, extra: { id: string; at: Da
   return items.length;
 }
 
+export interface PushHealth { pending: number; lastPut?: number; lastSent?: number; lastStatus?: number; gone?: number; sent?: number; failed?: number }
+
+/**
+ * Check delivery health with the relay and repair it: a push subscription that the phone's push
+ * service has expired (or a device the relay no longer knows) is renewed and the schedule re-sent.
+ * Returns the health after any repair, plus what was done.
+ */
+export async function checkAndRepairPush(v: VaultData, save: (push: NonNullable<VaultData['push']>) => Promise<void>): Promise<{ health?: PushHealth; repaired?: string }> {
+  const push = v.push;
+  if (!push?.enabled || !v.settings.relayUrl || !pushSupported()) return {};
+  if (Notification.permission !== 'granted') return { repaired: 'Notifications are blocked for Navras in the browser settings' };
+  const relay = v.settings.relayUrl;
+  const status = async (p: { deviceId: string; token: string }) => fetch(`${base(relay)}/v1/push/${p.deviceId}/status`, { headers: { authorization: `Bearer ${p.token}` } });
+  let r = await status(push);
+  let current = { ...push };
+  let repaired: string | undefined;
+  if (r.status === 401 || r.status === 404) {
+    // The relay forgot this device: register again with a fresh subscription.
+    const reg = await navigator.serviceWorker.ready;
+    await (await reg.pushManager.getSubscription())?.unsubscribe().catch(() => {});
+    const fresh = await enablePush(relay);
+    current = { ...push, deviceId: fresh.deviceId, token: fresh.token, endpoint: fresh.endpoint };
+    await save(current);
+    repaired = 'Registered this phone again';
+  } else if (r.ok) {
+    const h = (await r.json()) as PushHealth;
+    const sub = await subscription(relay, false);
+    if (h.gone || !sub || sub.endpoint !== push.endpoint) {
+      const reg = await navigator.serviceWorker.ready;
+      await sub?.unsubscribe().catch(() => {});
+      const { publicKey } = await (await fetch(`${base(relay)}/v1/push/vapid`)).json();
+      const n = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64u(publicKey) as BufferSource });
+      current = { ...push, endpoint: n.endpoint };
+      await save(current);
+      repaired = 'Renewed the push subscription';
+    } else if (h.pending > 0 || !planNotifications(v, 14, 140).length) {
+      return { health: h };
+    }
+  } else return { repaired: `Relay error ${r.status}` };
+  await syncPushSchedule({ ...v, push: current }, [], true);
+  r = await status(current);
+  return { health: r.ok ? ((await r.json()) as PushHealth) : undefined, repaired: repaired ?? 'Re-sent the reminder schedule' };
+}
+
 /** Owner only: receive server alerts (storage) on this phone. Shares this browser's push keys with the relay. */
 export async function subscribeOwnerAlerts(relayUrl: string, code: string): Promise<void> {
   if (!pushSupported()) throw new Error('This browser can’t receive push notifications');

@@ -23,7 +23,7 @@ export function useSos() {
 
 const tel = (p: string) => p.replace(/[^\d+]/g, '');
 
-/** Big home-screen button. Hold for 3 seconds to trigger (prevents pocket presses). */
+/** Big home-screen button. Hold for 2 seconds to trigger (prevents pocket presses). */
 export function SosButton({ compact, card }: { compact?: boolean; card?: { name?: string; contacts: { name: string; phone: string }[] } }) {
   const [open, setOpen] = useState(false);
   return (
@@ -56,12 +56,20 @@ function SosOverlay({ onClose, card }: { onClose: () => void; card?: { name?: st
   const timer = useRef<number | undefined>(undefined);
   const audio = useRef<{ ctx: AudioContext; osc: OscillatorNode; lfo: OscillatorNode } | null>(null);
 
-  const message = () => `🆘 SOS from ${name?.split(' ')[0] ?? 'me'}: I need help urgently.${loc ? ` My location: ${loc}` : ''} (sent from Navras)`;
+  const locRef = useRef('');
+  const message = () => { const l = loc || locRef.current; return `🆘 SOS from ${name?.split(' ')[0] ?? 'me'}: I need help urgently.${l ? ` My location: ${l}` : ''} (sent from Navras)`; };
+  // Start finding the location as soon as SOS opens, so it is ready when the alert fires.
+  useEffect(() => {
+    navigator.geolocation?.getCurrentPosition(
+      p => { locRef.current = `https://maps.google.com/?q=${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}`; setLoc(locRef.current); },
+      () => {}, { enableHighAccuracy: true, timeout: 8000, maximumAge: 120000 }
+    );
+  }, []);
 
   const start = () => {
     const t0 = Date.now();
     timer.current = window.setInterval(() => {
-      const p = Math.min(1, (Date.now() - t0) / 3000);
+      const p = Math.min(1, (Date.now() - t0) / 2000);
       setProgress(p);
       if (p >= 1) { window.clearInterval(timer.current); trigger(); }
     }, 30);
@@ -71,6 +79,21 @@ function SosOverlay({ onClose, card }: { onClose: () => void; card?: { name?: st
   const trigger = () => {
     setFired(true);
     navigator.vibrate?.([500, 200, 500]);
+    // Fire every channel at once, while the press still counts as the user's action:
+    // WhatsApp to the first contact, the SMS to everyone, then the phone call.
+    if (contacts.length) {
+      const msg = message();
+      const first = contacts[0];
+      try { window.open(whatsappLink(msg, first.phone), '_blank', 'noopener'); } catch { /* blocked — buttons below */ }
+      try {
+        const f = document.createElement('iframe');
+        f.style.display = 'none';
+        f.src = `sms:${contacts.map(c => tel(c.phone)).join(',')}?body=${encodeURIComponent(msg)}`;
+        document.body.appendChild(f);
+        setTimeout(() => f.remove(), 4000);
+      } catch { /* ignore */ }
+      setTimeout(() => { window.location.href = `tel:${tel(first.phone)}`; }, 700);
+    }
     if (!card) update(d => { d.sos = { ...(d.sos ?? { contacts: [] }), lastUsed: new Date().toISOString() }; });
     navigator.geolocation?.getCurrentPosition(
       p => setLoc(`https://maps.google.com/?q=${p.coords.latitude.toFixed(5)},${p.coords.longitude.toFixed(5)}`),
@@ -111,13 +134,14 @@ function SosOverlay({ onClose, card }: { onClose: () => void; card?: { name?: st
             className="relative grid h-56 w-56 place-items-center rounded-full bg-white text-red-700 shadow-[0_0_0_18px_rgba(255,255,255,.15),0_0_0_40px_rgba(255,255,255,.08)]"
             style={{ touchAction: 'none' }} aria-label="Hold to send SOS">
             <svg className="absolute inset-0 -rotate-90" viewBox="0 0 100 100"><circle cx="50" cy="50" r="47" fill="none" stroke="#DC2626" strokeWidth="5" strokeDasharray={295} strokeDashoffset={295 * (1 - progress)} strokeLinecap="round" /></svg>
-            <div><div className="text-[44px] font-black tracking-wider">SOS</div><div className="text-[13px] font-semibold">Hold 3 seconds</div></div>
+            <div><div className="text-[44px] font-black tracking-wider">SOS</div><div className="text-[13px] font-semibold">Hold 2 seconds</div></div>
           </button>
-          <p className="mt-10 text-[14px] text-white/85">Alerts {contacts.map(c => c.name.split(' ')[0]).join(', ')} with your location.</p>
+          <p className="mt-10 text-[14px] text-white/85">Calls {contacts[0].name.split(' ')[0]} and opens WhatsApp and SMS to {contacts.map(c => c.name.split(' ')[0]).join(', ')} with your location, all at once.</p>
         </div>
       ) : (
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-5 pt-4">
-          <div className="text-[26px] leading-tight font-black">Send the alert</div>
+          <div className="text-[26px] leading-tight font-black">Alert started</div>
+          <div className="text-[13px] text-white/85">Calling {contacts[0].name}, with WhatsApp and SMS ready. If any didn’t open, tap it below.</div>
           <div className="flex items-center gap-2 text-[13px] text-white/85"><MapPin size={15} />{loc ? 'Location attached' : 'Getting your location… (allow location if asked)'}</div>
           <a href={smsAll} className="flex items-center gap-3 rounded-2xl bg-white p-4 text-red-700"><MessageSquare size={24} /><div className="flex-1"><div className="text-[17px] font-bold">Text all {contacts.length} contacts</div><div className="text-[12px] text-red-700/70">Message is ready, just press Send</div></div></a>
           <a href={`tel:${tel(contacts[0].phone)}`} className="flex items-center gap-3 rounded-2xl bg-white p-4 text-red-700"><Phone size={24} /><div className="flex-1"><div className="text-[17px] font-bold">Call {contacts[0].name}</div><div className="text-[12px] text-red-700/70">{contacts[0].phone}</div></div></a>

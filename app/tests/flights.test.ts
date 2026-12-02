@@ -140,3 +140,31 @@ describe('flight booking email with PDF attachments (end to end)', () => {
     expect(b.passengers).toEqual([{ name: 'Arjun Mehta', eticket: '607-1234567890' }]);
   });
 });
+
+describe('mixed-airline return with two PNRs', () => {
+  const MAIL = `Airline Booking Reference (PNR): 1AB234, XYZQWE
+Ticket Number: 607-1111111111
+Departure: Abu Dhabi - Kolkata | December 3, 2026
+* All departure/arrival times are in local time.
+17:45 AUH Zayed International Airport A
+Air Arabia Abu Dhabi 3L166 | Economy | Airbus A320 | No meals
+23:45 CCU Netaji Subhash Chandra Bose International Airport
+Return: Kolkata - Abu Dhabi | December 7, 2026
+21:00 CCU Netaji Subhash Chandra Bose International Airport
+Etihad Airways EY223 | Economy | Airbus A321neo | Meal
+Dec 8
+00:55 AUH Zayed International Airport A
+TEST (First name) PERSON (Last name)`;
+  it('gives each leg its own airline, flight number, PNR and meal', () => {
+    const b = parseFlightBooking([MAIL])!;
+    expect(b.legs.map(l => `${l.carrier}|${l.number}|${l.pnr}|${l.meal}|${l.aircraft}|${l.depart}→${l.arrive}`)).toEqual([
+      'Air Arabia Abu Dhabi|3L166|1AB234|No meals|Airbus A320|2026-12-03T17:45→2026-12-03T23:45',
+      'Etihad Airways|EY223|XYZQWE|Meal|Airbus A321neo|2026-12-07T21:00→2026-12-08T00:55'
+    ]);
+    expect(b.legs[0].fromName).toBe('Zayed International Airport');
+    expect(b.pnr).toBe('1AB234, XYZQWE');
+    const t = bookingToTrip(b, 'Trip.com');
+    expect(t.title).toBe('Abu Dhabi → Kolkata · return');
+    expect(sameTrip({ ...t, id: 'a', source: {} as any, createdAt: '' } as Trip, { pnr: 'XYZQWE' })).toBe(true);
+  });
+});

@@ -97,3 +97,17 @@ export function fxFromRates(payload: { rates: Record<string, number>; time?: str
   for (const [k, v] of Object.entries(payload.rates)) if (v > 0) inrPer[k] = 1 / v;
   return { inrPer, at: payload.time ?? new Date().toISOString(), source: 'live' };
 }
+
+/** Amounts kept per currency (AED stays AED), e.g. { AED: 627.15, INR: 1200 }. */
+export type Totals = Record<string, number>;
+export function addTotal(t: Totals, amount: number | undefined, currency = 'INR', factor = 1): Totals {
+  if (amount) t[currency] = (t[currency] ?? 0) + amount * factor;
+  return t;
+}
+export function totalsINR(t: Totals, fx: FxTable | undefined): number {
+  return Object.entries(t).reduce((s, [c, v]) => s + toINR(v, c, fx), 0);
+}
+/** Currencies in a total, largest (by rupee value) first. */
+export function totalsOrder(t: Totals, fx: FxTable | undefined): [string, number][] {
+  return Object.entries(t).filter(([, v]) => v).sort((a, b) => toINR(b[1], b[0], fx) - toINR(a[1], a[0], fx));
+}

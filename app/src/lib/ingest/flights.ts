@@ -37,13 +37,18 @@ function timeIn(line: string): string | undefined {
 }
 
 const FLIGHT_NO = /\b([A-Z]{2}|[A-Z]\d|\d[A-Z])\s?-?\s?(\d{1,4})\b/g;
+// Words that mark a line as describing a flight, so an airline code we don't know is accepted too.
+const FLIGHT_CTX = /\b(?:air|airways|airlines?|aviation|jet|fly\w*|flight|economy|business|premium|first\s+class)\b|\|/i;
 function flightsIn(line: string): string[] {
   const out: string[] = [];
+  const ctx = FLIGHT_CTX.test(line);
   for (const m of line.matchAll(FLIGHT_NO)) {
     const code = m[1], num = m[2];
-    if (!AIRLINES[code]) continue;
+    if (!AIRLINES[code] && !(ctx && /[A-Z]/.test(code) && num.length >= 2 && !/\d{1,2}:\d/.test(line.slice(m.index! - 1, m.index! + m[0].length + 2)))) continue;
+    if (!AIRLINES[code] && /^(?:AM|PM|KG|NO|TO|OF|IN|ON|AT|BY|ID|EK\d)$/.test(code)) continue;
     if (/^(?:19|20)\d\d$/.test(num) && /\s/.test(m[0])) continue;       // "UK 2026"
-    if (/^\d[A-Z]$/.test(code) && code !== '6E' && code !== '9W') continue;
+    if (/^\d[A-Z]$/.test(code) && !AIRLINES[code]) continue;
+    if (/(?:airbus|boeing|atr|embraer|bombardier)\s*$/i.test(line.slice(Math.max(0, m.index! - 10), m.index!))) continue;
     out.push(`${code}${num}`);
   }
   return out;
@@ -55,7 +60,7 @@ function airportIn(line: string): { code: string; name?: string; terminal?: stri
   const named = airportFrom(line.replace(/\b[A-Z]{3}\b/g, ' '));
   const code = codes[0] ?? named;
   if (!code) return undefined;
-  const nameMatch = line.match(/([A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*)*\s+(?:International\s+)?Airport)/);
+  const nameMatch = line.replace(/(?:^|\s)[A-Z]{3}(?=\s+[A-Z][a-z])/g, ' ').match(/([A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*)*\s+(?:International\s+)?Airport)/);
   const term = line.match(/\bTerminal\s*[:\-]?\s*([A-Z0-9]{1,2})\b/i)?.[1] ?? line.match(/\b(T[1-9])\b/)?.[1]?.slice(1) ?? line.match(/Airport\s+([A-Z]|\d{1,2})(?![\w])/)?.[1];
   return { code, name: nameMatch?.[1], terminal: term };
 }
@@ -134,17 +139,28 @@ function parseSource(text: string): FlightLeg[] {
     i++;
   }
 
-  // Flight numbers: in order if counts match, else the nearest one around each leg.
+  // Flight numbers: the one printed between a leg's departure and arrival wins; otherwise
+  // in order if the counts match; otherwise the nearest unused one. Never reuse a number.
   const distinct = flights.filter((f, i) => flights.findIndex(g => g.no === f.no) === i);
+  const used = new Set<string>();
+  const inside = legs.map(leg => distinct.filter(f => f.line >= leg._a && f.line <= leg._b));
   legs.forEach((leg, k) => {
-    const pick = distinct.length === legs.length ? distinct[k]
-      : [...flights].sort((x, y) => dist(x.line, leg) - dist(y.line, leg))[0];
+    const free = distinct.filter(f => !used.has(f.no));
+    const pick = inside[k].find(f => !used.has(f.no))
+      ?? (distinct.length === legs.length && !used.has(distinct[k].no) ? distinct[k] : undefined)
+      ?? free.filter(f => !legs.some((_l, j) => j !== k && inside[j].some(x => x.no === f.no))).sort((x, y) => dist(x.line, leg) - dist(y.line, leg))[0];
     if (pick && dist(pick.line, leg) < 14) {
+      used.add(pick.no);
       leg.number = pick.no;
-      leg.carrier = AIRLINES[pick.no.replace(/\d+$/, '')];
+      // Carrier as printed before the number ("Air Arabia Abu Dhabi 3L166"), else from the code.
+      const named = lines[pick.line].match(new RegExp(`([A-Z][A-Za-z.&'-]+(?:\\s+[A-Z][A-Za-z.&'-]+){0,4})\\s+${pick.no.slice(0, 2)}\\s?-?${pick.no.slice(2)}\\b`))?.[1];
+      leg.carrier = named && /air|jet|fly|lines|ways|wings|aviation|etihad|emirates|indigo|vistara|spicejet|akasa|saudia|qatar|lufthansa|klm|scoot/i.test(named) ? named.replace(/^(?:Airline|Operated by|Flight)\s+/i, '') : AIRLINES[pick.no.replace(/\d+$/, '')];
       const near = lines.slice(Math.max(0, pick.line - 1), pick.line + 3).join(' ');
-      leg.cabin = near.match(/\b(Premium Economy|Economy|Business|First)\b/i)?.[1];
-      leg.aircraft = near.match(/\b((?:Airbus|Boeing|ATR|Embraer|Bombardier)\s?[A-Z]?\d{2,3}[\w-]*)/i)?.[1] ?? near.match(/\b(A3[2-8]\d(?:neo)?|B7[3-8]7(?:-\d+)?|7[3-8]7(?:-\d+)?)\b/)?.[1];
+      const own = lines[pick.line];
+      leg.cabin = (own.match(/\b(Premium Economy|Economy|Business|First)\b/i) ?? near.match(/\b(Premium Economy|Economy|Business|First)\b/i))?.[1];
+      leg.aircraft = own.match(/\b((?:Airbus|Boeing|ATR|Embraer|Bombardier)\s?[A-Z]?\d{2,3}[\w-]*)/i)?.[1] ?? near.match(/\b((?:Airbus|Boeing|ATR|Embraer|Bombardier)\s?[A-Z]?\d{2,3}[\w-]*)/i)?.[1] ?? near.match(/\b(A3[2-8]\d(?:neo)?|B7[3-8]7(?:-\d+)?|7[3-8]7(?:-\d+)?)\b/)?.[1];
+      const meal = (own.match(/\b(no\s+meals?|meals?\s+(?:not\s+)?(?:included|provided|available)|(?:free\s+|hot\s+)?meals?|snacks?(?:\s+\w+)?|food\s+(?:not\s+)?included|refreshments?)\b/i) ?? near.match(/\b(no\s+meals?|meals?\s+(?:not\s+)?(?:included|provided)|food\s+(?:not\s+)?included)\b/i))?.[1];
+      if (meal) leg.meal = meal.charAt(0).toUpperCase() + meal.slice(1).toLowerCase();
     }
     const span = lines.slice(leg._a, leg._b + 1).join(' ');
     if (/cancel{1,2}ed/i.test(span)) leg.cancelled = true;
@@ -182,6 +198,17 @@ function blockMinutes(depart: string, from: string, arrive: string | undefined, 
 // ---------- identifiers & extras ----------
 
 const STOP = new Set(['NUMBER', 'BOOKING', 'AIRLINE', 'STATUS', 'TICKET', 'DETAILS', 'CONFIRM', 'RECORD', 'LOCATOR', 'REFERENCE', 'FLIGHT', 'ETICKET', 'ISSUED', 'PLEASE', 'AIRWAYS', 'ECONOMY']);
+
+/** Every airline reference after a PNR label — one per direction when airlines differ ("1NB090, DQCUFA"). */
+function findPnrs(t: string): string[] {
+  const label = /(?:airline\s+)?(?:PNR|booking\s+reference|record\s+locator|reservation\s+code|airline\s+(?:reference|confirmation))(?:\s*\(\s*PNR\s*\))?\s*[:#\-]?\s*/gi;
+  const out: string[] = [];
+  for (const m of t.matchAll(label)) {
+    const list = t.slice(m.index! + m[0].length, m.index! + m[0].length + 60).match(/^((?:[A-Z0-9]{5,8}\s*[,/&]\s*)*[A-Z0-9]{5,8})\b/)?.[1];
+    for (const v of list?.split(/\s*[,/&]\s*/) ?? []) if (/^[A-Z0-9]{6}$/.test(v) && /[A-Z]/.test(v) && !STOP.has(v) && !out.includes(v)) out.push(v);
+  }
+  return out;
+}
 
 function findPnr(t: string): string | undefined {
   const re = /(?:airline\s+)?(?:PNR|booking\s+reference|record\s+locator|confirmation\s+(?:code|number|no\.?)|reservation\s+(?:code|number)|airline\s+(?:reference|confirmation)|booking\s+code)(?:\s*\(\s*PNR\s*\))?/gi;
@@ -286,11 +313,23 @@ export function parseFlightBooking(sources: string[]): FlightBooking | null {
   if (seats.length === legs.length) legs.forEach((l, i) => { l.seat = seats[i]; });
   else if (seats.length && passengers.length === 1) legs[0].seat = seats[0];
 
+  // Separate airline references per direction (different airlines out and back).
+  const pnrs = findPnrs(all);
+  if (pnrs.length > 1) {
+    const groups: FlightLeg[][] = [];
+    legs.forEach((l, i) => {
+      const prev = legs[i - 1];
+      const gap = prev ? utcMin(l.depart, l.from) - utcMin(prev.arrive ?? prev.depart, prev.to) : Infinity;
+      if (!prev || gap > 24 * 60) groups.push([l]); else groups[groups.length - 1].push(l);
+    });
+    if (groups.length === pnrs.length) groups.forEach((g, i) => g.forEach(l => { l.pnr = pnrs[i]; }));
+    else if (legs.length === pnrs.length) legs.forEach((l, i) => { l.pnr = pnrs[i]; });
+  }
   const money = findAmount(all);
   const cancelled = /\b(?:booking|flight|reservation|ticket)\s+(?:has\s+been\s+|is\s+)?cancel{1,2}ed\b|cancel{1,2}ation\s+confirm/i.test(all) || legs.every(l => l.cancelled);
   const changed = /schedule\s+change|time\s+change|flight\s+(?:has\s+been\s+|was\s+)?(?:changed|rescheduled|re-?timed|delayed)|reschedul|new\s+(?:departure|flight)\s+time|revised\s+itinerary/i.test(all);
   return {
-    legs, pnr: findPnr(all), bookingNo: findBookingNo(all), passengers,
+    legs, pnr: pnrs.length ? pnrs.join(', ') : findPnr(all), bookingNo: findBookingNo(all), passengers,
     baggage: findBaggage(all), amount: money?.amount, currency: money?.currency,
     status: cancelled ? 'cancelled' : changed ? 'changed' : 'confirmed'
   };
@@ -367,7 +406,8 @@ export function mergeTrip(old: Trip, inc: Partial<Trip>, at: string): string[] {
 
 /** Does an incoming trip refer to an existing one (same PNR / booking no / same flight on the same day)? */
 export function sameTrip(t: Trip, e: Partial<Trip>): boolean {
-  if (e.pnr && (t.pnr === e.pnr || t.bookingNo === e.pnr)) return true;
+  const refs = (x?: string) => (x ?? '').split(/\s*,\s*/).filter(Boolean);
+  if (e.pnr && (refs(e.pnr).some(r => refs(t.pnr).includes(r) || t.legs?.some(l => l.pnr === r)) || t.bookingNo === e.pnr)) return true;
   if (e.bookingNo && (t.bookingNo === e.bookingNo || t.pnr === e.bookingNo)) return true;
   if (e.legs?.length && t.legs?.length) return e.legs.some(l => l.number && t.legs!.some(x => x.number === l.number && x.depart.slice(0, 10) === l.depart.slice(0, 10)));
   return !!(e.number && t.number === e.number && e.start && t.start.slice(0, 10) === e.start.slice(0, 10));

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useStore, lastSync } from './lib/store';
+import { setGrace, clearGrace } from './lib/vault';
 import { Welcome, Lock } from './screens/Welcome';
 import { Today } from './screens/Today';
 import { Money } from './screens/Money';
@@ -20,7 +21,7 @@ import { QuickAdd } from './components/QuickAdd';
 import { Toasts } from './components/ui';
 import { takeSharedFiles } from './lib/share';
 
-const AUTO_LOCK_MS = 5 * 60 * 1000;
+const AUTO_LOCK_MS = 5 * 60 * 1000; // never less than the 3-minute grace
 
 export default function App() {
   const phase = useStore(s => s.phase);
@@ -34,10 +35,19 @@ export default function App() {
   useEffect(() => {
     let hiddenAt = 0;
     const on = () => {
-      if (document.hidden) hiddenAt = Date.now();
-      else if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS && useStore.getState().phase === 'ready') useStore.getState().lock();
+      if (document.hidden) {
+        hiddenAt = Date.now();
+        const st = useStore.getState();
+        if (st.phase === 'ready' && st.dek) {
+          setGrace(st.dek).catch(() => {});
+          try { sessionStorage.setItem('navras.route', JSON.stringify(st.route)); } catch { /* ignore */ }
+        }
+        return;
+      }
+      clearGrace().catch(() => {});
+      if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS && useStore.getState().phase === 'ready') useStore.getState().lock();
       else if (useStore.getState().phase === 'ready' && Date.now() - lastSync > 2 * 60e3) useStore.getState().syncAll(true).catch(() => {});
-      if (!document.hidden && useStore.getState().phase === 'ready') useStore.getState().dailyPrices().catch(() => {});
+      if (!document.hidden && useStore.getState().phase === 'ready') { useStore.getState().dailyPrices().catch(() => {}); useStore.getState().repairPush().catch(() => {}); }
     };
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);

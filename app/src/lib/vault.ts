@@ -40,6 +40,29 @@ export async function unlockVault(passcode: string): Promise<{ dek: CryptoKey; d
   return { dek, data: { ...emptyVault(), ...data, settings } };
 }
 
+/** Same as unlockVault, with the data key kept from a moment ago (see grace below). */
+export async function openVaultWithKey(dek: CryptoKey): Promise<VaultData> {
+  const env = (await get(KEY)) as VaultEnvelope | undefined;
+  if (!env) throw new Error('No vault');
+  const data = await openJson<VaultData>(dek, env.iv, env.ct);
+  const defaults = emptyVault().settings;
+  return { ...emptyVault(), ...data, settings: { ...defaults, ...data.settings, relayUrl: data.settings?.relayUrl || defaults.relayUrl } };
+}
+
+// ---------- 3-minute grace ----------
+// Android often reloads a web app when you switch to the file picker, camera or another app.
+// For 3 minutes after leaving, the data key is kept on this phone (as a non-readable browser
+// key object, never as text) so coming back doesn't ask for the passcode again.
+const GRACE = 'navras.grace';
+export const GRACE_MS = 3 * 60 * 1000;
+export async function setGrace(dek: CryptoKey): Promise<void> { await set(GRACE, { dek, until: Date.now() + GRACE_MS }); }
+export async function clearGrace(): Promise<void> { await del(GRACE); }
+export async function takeGrace(): Promise<CryptoKey | undefined> {
+  const g = (await get(GRACE)) as { dek: CryptoKey; until: number } | undefined;
+  if (!g || g.until < Date.now()) { if (g) await del(GRACE); return undefined; }
+  return g.dek;
+}
+
 export async function saveVault(dek: CryptoKey, data: VaultData): Promise<void> {
   const env = (await get(KEY)) as VaultEnvelope;
   const sealed = await sealJson(dek, data);

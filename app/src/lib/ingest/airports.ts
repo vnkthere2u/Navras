@@ -39,6 +39,9 @@ export const AIRLINES: Record<string, string> = {
   EK: 'Emirates', EY: 'Etihad Airways', FZ: 'flydubai', G9: 'Air Arabia', QR: 'Qatar Airways', WY: 'Oman Air', GF: 'Gulf Air', KU: 'Kuwait Airways',
   SV: 'Saudia', XY: 'flynas', J9: 'Jazeera Airways', SQ: 'Singapore Airlines', TR: 'Scoot', MH: 'Malaysia Airlines', AK: 'AirAsia', TG: 'Thai Airways',
   CX: 'Cathay Pacific', UL: 'SriLankan Airlines', BG: 'Biman', LH: 'Lufthansa', BA: 'British Airways', AF: 'Air France', KL: 'KLM', LX: 'Swiss',
+  '3L': 'Air Arabia Abu Dhabi', E5: 'Air Arabia Egypt', '3O': 'Air Arabia Maroc', J2: 'Azerbaijan Airlines', PC: 'Pegasus', OV: 'SalamAir',
+  RJ: 'Royal Jordanian', ME: 'Middle East Airlines', MS: 'EgyptAir', PK: 'PIA', '9W': 'Jet Airways', S5: 'Star Air', '2T': 'Fly91', OD: 'Batik Air', FD: 'Thai AirAsia',
+  VJ: 'VietJet', OZ: 'Asiana', KE: 'Korean Air', JL: 'Japan Airlines', NH: 'ANA', CA: 'Air China', MU: 'China Eastern', CZ: 'China Southern', W6: 'Wizz Air', FR: 'Ryanair', U2: 'easyJet',
   TK: 'Turkish Airlines', VS: 'Virgin Atlantic', UA: 'United', AA: 'American Airlines', DL: 'Delta', AC: 'Air Canada', QF: 'Qantas', ET: 'Ethiopian'
 };
 

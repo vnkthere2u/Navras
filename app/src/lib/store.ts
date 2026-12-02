@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { sameTrip, mergeTrip } from './ingest/flights';
 import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order } from './types';
 import { STATUS_RANK } from './ingest/orders';
-import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard } from './vault';
+import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
 import { demoVault } from './demo';
 import { ingestRawEmail, ingestFile, unlockPdf, type IngestResult, type IngestContext } from './ingest/pipeline';
 import { convertEntity } from './convert';
@@ -55,6 +55,8 @@ interface State {
   refreshPrices(silent?: boolean): Promise<void>;
   /** Once a day after market close (8 pm IST), when the app is opened. */
   dailyPrices(): Promise<void>;
+  /** Check locked-screen reminder delivery with the relay and repair it if broken. */
+  repairPush(force?: boolean): Promise<string | undefined>;
 }
 
 const clone = <T,>(v: T): T => structuredClone(v);
@@ -204,7 +206,22 @@ export const useStore = create<State>((set, get) => ({
   syncing: false,
 
   async boot() {
-    set({ phase: (await vaultExists()) ? 'locked' : 'welcome' });
+    if (!(await vaultExists())) { set({ phase: 'welcome' }); return; }
+    // Came back within 3 minutes of leaving (e.g. Android reloaded the page after a file picker).
+    const dek = await takeGrace().catch(() => undefined);
+    if (dek) {
+      try {
+        const data = await openVaultWithKey(dek);
+        healthCheck(data);
+        let route: Route = { name: 'today' };
+        try { route = JSON.parse(sessionStorage.getItem('navras.route') ?? '') ?? route; } catch { /* default */ }
+        set({ dek, data, phase: 'ready', route, history: [] });
+        await clearGrace();
+        scheduleAll(data).catch(() => {});
+        return;
+      } catch { await clearGrace(); }
+    }
+    set({ phase: 'locked' });
   },
 
   async createVault(passcode, demo) {
@@ -227,6 +244,7 @@ export const useStore = create<State>((set, get) => ({
       get().refreshFx().catch(() => {});
       setTimeout(() => get().syncAll(true).catch(() => {}), 400);
       setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
+      setTimeout(() => get().repairPush().catch(() => {}), 3000);
       return true;
     } catch {
       return false;
@@ -234,10 +252,12 @@ export const useStore = create<State>((set, get) => ({
   },
 
   lock() {
+    clearGrace().catch(() => {});
     set({ dek: undefined, data: emptyVault(), phase: 'locked', route: { name: 'today' }, history: [] });
   },
 
   async wipe() {
+    await clearGrace();
     await wipeVault();
     await writeSosCard(null);
     set({ dek: undefined, data: emptyVault(), phase: 'welcome', route: { name: 'today' }, history: [] });
@@ -452,6 +472,28 @@ export const useStore = create<State>((set, get) => ({
       if (!silent) get().toast(`Sync failed: ${e.message}`, 'err');
     } finally {
       set({ syncing: false });
+    }
+  },
+
+  async repairPush(force) {
+    const { data } = get();
+    if (!data.push?.enabled) return;
+    if (!force && data.push.checkedAt && Date.now() - Date.parse(data.push.checkedAt) < 6 * 3600e3) return;
+    try {
+      const { checkAndRepairPush } = await import('./push');
+      const r = await checkAndRepairPush(data, async p => { await get().update(d => { d.push = { ...p }; }); });
+      await get().update(d => {
+        if (!d.push) return;
+        d.push.checkedAt = new Date().toISOString();
+        d.push.pending = r.health?.pending;
+        d.push.lastSent = r.health?.lastSent;
+        d.push.note = r.repaired;
+        if (r.repaired) d.push.lastSync = new Date().toISOString();
+      });
+      return r.repaired;
+    } catch (e: any) {
+      await get().update(d => { if (d.push) { d.push.checkedAt = new Date().toISOString(); d.push.note = `Check failed: ${e?.message ?? e}`; } });
+      return `Check failed: ${e?.message ?? e}`;
     }
   },
 

@@ -81,6 +81,7 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
     const st = cycleStatus(v.cycle);
     if (st.nextStart && !st.lateBy) add(`cycle-${st.nextStart}`, 'Cycle reminder', 'Open Navras → Health → P-Track', atTime(addDays(st.nextStart, -2), '09:00'));
   }
+  for (const x of v.ids ?? []) if (x.validTo) for (const before of [60, 30, 7]) add(`idexp-${x.id}-${before}`, `${x.type} expires in ${before} days`, `${x.number ? `No. ${x.number} · ` : ''}valid till ${x.validTo}`, atTime(addDays(x.validTo, -before), '10:00'));
   for (const n of v.notes) if (n.remindAt) add(`note-${n.id}`, n.title, n.body.slice(0, 80), atTime(n.remindAt.slice(0, 10), n.remindAt.length > 10 ? n.remindAt.slice(11, 16) : '09:00'));
   return out.sort((a, b) => +a.at - +b.at).slice(0, max); // iOS caps pending local notifications at 64
 }

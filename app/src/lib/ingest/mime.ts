@@ -20,10 +20,22 @@ const toBytes = (c: ArrayBuffer | Uint8Array | string): Uint8Array =>
 
 const htmlToText = (html: string) =>
   html.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, '\n')
+    .replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d|table)>/gi, '\n')
+    .replace(/<\/t[dh]>/gi, '   ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&#8377;|&#x20b9;/gi, '₹').replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d)).replace(/&amp;/g, '&').replace(/&[a-z]+;/g, ' ')
-    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+    .replace(/[ \t]{3,}/g, '\u0001').replace(/[ \t]+/g, ' ').replace(/ ?\u0001 ?/g, '   ')
+    .replace(/^[ \t]+|[ \t]+$/gm, '').replace(/\n\s*\n+/g, '\n').trim();
+
+/** Many HTML emails carry a stub plain-text part ("View this email in your browser").
+ *  Use the HTML's text whenever it carries more of the content (amounts, dates). */
+export function bestText(text: string | undefined, html: string | undefined): string {
+  if (!html) return text ?? '';
+  const h = htmlToText(html);
+  if (!text?.trim()) return h;
+  const weight = (s: string) => (s.match(/\d[\d,.]*\d|\d/g)?.length ?? 0) + s.length / 400;
+  return weight(h) > weight(text) * 1.15 ? h : text;
+}
 
 const addr = (a: any): string | undefined => {
   if (!a) return undefined;
@@ -39,7 +51,7 @@ export async function parseMime(raw: Uint8Array | string): Promise<ParsedMail[]>
     to: addr(email.to),
     subject: email.subject ?? '',
     date: email.date ? new Date(email.date).toISOString() : undefined,
-    text: email.text ?? (email.html ? htmlToText(email.html) : ''),
+    text: bestText(email.text, email.html),
     html: email.html,
     attachments: []
   };

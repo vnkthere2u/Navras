@@ -74,7 +74,7 @@ export function Profile() {
           <div className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-red-600 text-white"><Siren size={19} /></div>
           <div className="flex-1">
             <div className="text-[14.5px] font-bold">SOS button on the home screen</div>
-            <div className="text-[12px] leading-snug text-slate-500">{senior ? 'Always on for ages 60 and above.' : 'Optional. Always on automatically from age 60.'} Hold it for 3 seconds to text your contacts your location, call them, or sound a siren.</div>
+            <div className="text-[12px] leading-snug text-slate-500">{senior ? 'Always on for ages 60 and above.' : 'Optional. Always on automatically from age 60.'} Hold it for 2 seconds: it calls your first contact and opens WhatsApp and SMS with your location to all of them at once.</div>
           </div>
           <button disabled={senior} onClick={() => update(d => { d.settings.sosEnabled = !d.settings.sosEnabled; })} className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${senior || data.settings.sosEnabled ? 'bg-red-600' : 'bg-slate-300'} disabled:opacity-60`} aria-label="Toggle SOS">
             <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${senior || data.settings.sosEnabled ? 'left-[22px]' : 'left-0.5'}`} />

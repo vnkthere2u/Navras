@@ -54,6 +54,9 @@ export function WishSheet({ person, onClose }: { person: Person; onClose: () => 
         <span>{person.phone ? `Sends to ${person.phone}` : 'No number saved — WhatsApp will ask whom to send it to'}</span>
         <button onClick={pickPhone} className="font-semibold text-indigo-600">{person.phone ? 'Change' : 'Pick contact'}</button>
       </div>
+      <Button full variant={person.wishedFor === next ? 'secondary' : 'primary'} className="mt-3" onClick={() => { update(d => { const p = d.people.find(x => x.id === person.id)!; p.wishedFor = p.wishedFor === next ? undefined : next; }); onClose(); }}>
+        <Check size={16} /> {person.wishedFor === next ? 'Show on Today again' : 'I’ve wished — hide from Today'}
+      </Button>
     </Sheet>
   );
 }

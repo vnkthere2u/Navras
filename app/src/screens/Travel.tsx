@@ -54,7 +54,9 @@ function LegBlock({ l, first }: { l: FlightLeg; first?: boolean }) {
             {l.minutes != null && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{fmtMinutes(l.minutes)}</span>}
             {l.cabin && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{l.cabin}</span>}
             {l.aircraft && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{l.aircraft}</span>}
+            {l.meal && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{l.meal}</span>}
             {l.seat && <span className="rounded-full bg-[#C9D9EE] px-2 py-0.5">Seat {l.seat}</span>}
+            {l.pnr && <span className="rounded-full bg-white px-2 py-0.5 font-mono">PNR {l.pnr}</span>}
           </div>
         </div>
         <div className="num whitespace-nowrap text-[16px] font-bold leading-tight">{l.arrive ? timeOf(l.arrive) : '—'}{extra > 0 && <sup className="ml-0.5 text-[10px] text-[#B4441C]">+{extra}</sup>}</div>
@@ -90,7 +92,7 @@ function NextPass({ t, l, onOpen }: { t: Trip; l: FlightLeg; onOpen: () => void 
         <div className="text-right"><div className="serif text-[44px] leading-none">{l.to}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.to)}</div><div className="num text-[15px] font-bold">{l.arrive ? timeOf(l.arrive) : '—'}{plusDays(l.depart, l.arrive) > 0 && <sup className="text-[10px]">+{plusDays(l.depart, l.arrive)}</sup>}</div></div>
       </div>
       <div className="mt-4 grid grid-cols-4 gap-2 border-t-[1.5px] border-dashed border-[#191714]/30 pt-3">
-        <PassCell k="PNR" v={t.pnr ?? '—'} />
+        <PassCell k="PNR" v={l.pnr ?? t.pnr?.split(',')[0] ?? '—'} />
         <PassCell k="Terminal" v={l.fromTerminal ?? '—'} />
         <PassCell k="Seat" v={l.seat ?? t.passengers?.[0]?.seat ?? '—'} />
         <PassCell k="Check-in" v={open ? 'Open' : relDay(localIso(checkIn))} right />

@@ -18,12 +18,12 @@ export function Settings() {
   const wipe = useStore(s => s.wipe);
   const toast = useStore(s => s.toast);
   const [relay, setRelay] = useState(data.settings.relayUrl ?? '');
-  const [id, setId] = useState({ ...data.identity, cards: (data.identity.cardLast4s ?? []).join(', ') });
+  const [id, setId] = useState({ ...data.identity, cards: (data.identity.cardLast4s ?? []).join(', '), phones: (data.identity.mobiles?.length ? data.identity.mobiles : data.identity.mobileLast4 ? [data.identity.mobileLast4] : []).join(', ') });
   const [confirmWipe, setConfirmWipe] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const saveIdentity = () => update(d => {
-    d.identity = { fullName: id.fullName?.trim(), pan: id.pan?.toUpperCase().trim(), dob: id.dob, mobileLast4: id.mobileLast4?.trim(), cardLast4s: id.cards.split(/[,\s]+/).filter(x => /^\d{4}$/.test(x)) };
+    d.identity = { fullName: id.fullName?.trim(), pan: id.pan?.toUpperCase().trim(), dob: id.dob, mobiles: id.phones.split(/[,;]+/).map(x => x.trim()).filter(x => x.replace(/\D/g, '').length >= 4), mobileLast4: id.phones.split(/[,;]+/).map(x => x.replace(/\D/g, '')).find(x => x.length >= 4)?.slice(-4), cardLast4s: id.cards.split(/[,\s]+/).filter(x => /^\d{4}$/.test(x)) };
   }).then(() => toast('Saved. These details stay on this phone only.'));
 
   return (
@@ -36,10 +36,8 @@ export function Settings() {
           <Field label="PAN"><input className="field uppercase" maxLength={10} value={id.pan ?? ''} onChange={e => setId({ ...id, pan: e.target.value })} /></Field>
           <Field label="Date of birth"><input className="field" type="date" value={id.dob ?? ''} onChange={e => setId({ ...id, dob: e.target.value })} /></Field>
         </div>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Mobile (last 4)"><input className="field" inputMode="numeric" maxLength={4} value={id.mobileLast4 ?? ''} onChange={e => setId({ ...id, mobileLast4: e.target.value })} /></Field>
-          <Field label="Card last 4s"><input className="field" inputMode="numeric" placeholder="4417, 9021" value={id.cards} onChange={e => setId({ ...id, cards: e.target.value })} /></Field>
-        </div>
+        <Field label="Mobile numbers (separate with commas)"><input className="field" inputMode="tel" placeholder="98100 12345, +971 50 123 4567" value={id.phones} onChange={e => setId({ ...id, phones: e.target.value })} /></Field>
+        <Field label="Card last 4s (separate with commas)"><input className="field" inputMode="numeric" placeholder="4417, 9021" value={id.cards} onChange={e => setId({ ...id, cards: e.target.value })} /></Field>
         <div className="flex items-center justify-between">
           <span className="text-[11.5px] text-slate-400">{passwordCandidates(data.identity).length} password patterns ready</span>
           <Button onClick={saveIdentity}><KeyRound size={16} /> Save</Button>
@@ -63,6 +61,9 @@ export function Settings() {
         </>
       ) : null}
 
+      <details className="group rounded-[22px] bg-[#191714]/[.03] px-4 py-3">
+        <summary className="flex cursor-pointer list-none items-center justify-between text-[14px] font-bold text-[#6E675D]">Advanced (server)<span className="text-[12px] font-semibold group-open:hidden">Show</span><span className="hidden text-[12px] font-semibold group-open:inline">Hide</span></summary>
+        <div className="mt-3 space-y-3">
       <SectionTitle>Relay server</SectionTitle>
       <Card className="space-y-3 p-5">
         <p className="text-[12.5px] leading-relaxed text-slate-500">The relay receives forwarded mail at your private addresses and locks it with your phone’s key before storing it. It also serves the public fund price list (NAV). It can’t read your mail.</p>
@@ -73,6 +74,8 @@ export function Settings() {
 
       <SectionTitle>Owner · server storage</SectionTitle>
       <OwnerCard />
+        </div>
+      </details>
 
       <SectionTitle>Backup</SectionTitle>
       <Card className="space-y-2.5 p-5">
@@ -186,7 +189,13 @@ function PushCard() {
       {!pushSupported() && <div className="mt-3 rounded-xl bg-amber-50 p-3 text-[12px] text-amber-900">This browser can’t receive push. On iPhone, open Navras from the Home Screen icon (Share → Add to Home Screen) and try again.</div>}
       {on && (
         <>
-          <Button full variant="secondary" className="mt-4" disabled={busy} onClick={test}>{busy ? <Loader2 size={16} className="spin" /> : <Bell size={16} />} Send a test in 1 minute</Button>
+          <div className="mt-3 rounded-xl bg-slate-50 p-3 text-[12px] leading-snug text-slate-600">
+            {data.push?.pending != null ? <><b>{data.push.pending}</b> reminders waiting on the server</> : 'Status not checked yet'}
+            {data.push?.lastSent ? <> · last delivered {new Date(data.push.lastSent).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</> : null}
+            {data.push?.note ? <div className="mt-1 text-amber-700">{data.push.note}</div> : null}
+            <button className="mt-1.5 block font-semibold text-slate-900 underline" disabled={busy} onClick={async () => { setBusy(true); const r = await useStore.getState().repairPush(true); toast(r ?? 'Reminders are scheduled and healthy'); setBusy(false); }}>Check & repair now</button>
+          </div>
+          <Button full variant="secondary" className="mt-3" disabled={busy} onClick={test}>{busy ? <Loader2 size={16} className="spin" /> : <Bell size={16} />} Send a test in 1 minute</Button>
           <details className="mt-3 text-[12px] leading-relaxed text-slate-500">
             <summary className="cursor-pointer font-semibold text-slate-600">Samsung / Android: make sure it rings</summary>
             <ol className="mt-2 list-decimal space-y-1 pl-4">
