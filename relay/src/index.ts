@@ -9,6 +9,7 @@
 // The relay never logs, inspects or persists plaintext. It has no user accounts.
 
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
+import { registerDevice, authDevice, putSchedule, deleteDevice, sendDue } from './push';
 
 export interface Env {
   ALIASES: KVNamespace;
@@ -16,12 +17,60 @@ export interface Env {
   MAIL_DOMAIN: string;
   MAX_MAIL_BYTES: string;
   RETENTION_DAYS: string;
+  VAPID_PUBLIC: string;
+  VAPID_PRIVATE_JWK: string;
 }
 
 interface AliasRecord { pub: JsonWebKey; tokenHash: string; createdAt: string }
 
 const AMFI_URL = 'https://www.amfiindia.com/spages/NAVAll.txt';
 const AMFI_KEY = 'market/amfi/NAVAll.txt';
+const EQ_KEY = 'market/equity/latest.csv';
+const FX_KEY = 'market/fx/latest.json';
+const UA = { 'user-agent': 'Mozilla/5.0 (compatible; navras-relay/0.2)' };
+
+/** BSE end-of-day bhavcopy (includes ISIN) → compact "ISIN,SYMBOL,CLOSE,DATE" CSV. */
+async function refreshEquity(env: Env): Promise<string> {
+  for (let back = 0; back < 8; back++) {
+    const d = new Date(Date.now() + 5.5 * 3600e3 - back * 864e5); // IST calendar day
+    const ymd = d.toISOString().slice(0, 10).replace(/-/g, '');
+    const url = `https://www.bseindia.com/download/BhavCopy/Equity/BhavCopy_BSE_CM_0_0_0_${ymd}_F_0000.CSV`;
+    const r = await fetch(url, { headers: { ...UA, referer: 'https://www.bseindia.com/' } }).catch(() => undefined);
+    if (!r?.ok) continue;
+    const text = await r.text();
+    const lines = text.split(/\r?\n/);
+    const head = lines[0].split(',').map(s => s.trim());
+    const iIsin = head.indexOf('ISIN'), iSym = head.indexOf('TckrSymb'), iClose = head.indexOf('ClsPric'), iDate = head.indexOf('TradDt');
+    if (iIsin < 0 || iClose < 0) continue;
+    const out = ['ISIN,SYMBOL,CLOSE,DATE'];
+    for (const l of lines.slice(1)) {
+      const c = l.split(',');
+      if (/^IN[A-Z0-9]{10}$/.test(c[iIsin] ?? '') && Number(c[iClose]) > 0) out.push(`${c[iIsin]},${c[iSym] ?? ''},${c[iClose]},${c[iDate] ?? ymd}`);
+    }
+    if (out.length < 100) continue;
+    const csv = out.join('\n');
+    await env.BLOBS.put(EQ_KEY, csv, { httpMetadata: { contentType: 'text/csv' }, customMetadata: { source: url } });
+    return csv;
+  }
+  throw new Error('No BSE bhavcopy in the last 8 days');
+}
+
+/** Daily FX reference rates with INR as base. */
+async function refreshFx(env: Env): Promise<string> {
+  const r = await fetch('https://open.er-api.com/v6/latest/INR', { headers: UA });
+  if (!r.ok) throw new Error(`FX ${r.status}`);
+  const j = await r.json<{ result: string; rates: Record<string, number>; time_last_update_utc: string }>();
+  if (j.result !== 'success') throw new Error('FX source error');
+  const body = JSON.stringify({ base: 'INR', rates: j.rates, time: new Date(j.time_last_update_utc).toISOString() });
+  await env.BLOBS.put(FX_KEY, body, { httpMetadata: { contentType: 'application/json' } });
+  return body;
+}
+
+async function cachedOr(env: Env, key: string, maxAgeH: number, refresh: (e: Env) => Promise<string>): Promise<string> {
+  const obj = await env.BLOBS.get(key);
+  if (obj && Date.now() - obj.uploaded.getTime() < maxAgeH * 3600e3) return obj.text();
+  try { return await refresh(env); } catch { return obj ? obj.text() : ''; }
+}
 
 const cors = {
   'access-control-allow-origin': '*',
@@ -131,6 +180,40 @@ export default {
       return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600', ...cors } });
     }
 
+    // ---- Push reminders ----
+    if (parts[1] === 'push' && parts[2] === 'vapid' && req.method === 'GET') return json({ publicKey: env.VAPID_PUBLIC });
+    if (parts[1] === 'devices' && req.method === 'POST' && parts.length === 2) {
+      if (await rateLimited(env, req, 'device', 20)) return json({ error: 'rate_limited' }, 429);
+      return json(await registerDevice(env), 201);
+    }
+    if (parts[1] === 'devices' && parts[2] && req.method === 'DELETE') {
+      if (!(await authDevice(env, parts[2], req))) return json({ error: 'unauthorised' }, 401);
+      await deleteDevice(env, parts[2]);
+      return json({ ok: true });
+    }
+    if (parts[1] === 'push' && parts[2] && parts[3] === 'schedule' && req.method === 'PUT') {
+      if (!(await authDevice(env, parts[2], req))) return json({ error: 'unauthorised' }, 401);
+      try {
+        const n = await putSchedule(env, parts[2], await req.json());
+        return json({ ok: true, scheduled: n });
+      } catch (e: any) {
+        return json({ error: e.message ?? 'bad_request' }, 400);
+      }
+    }
+
+    // GET /v1/market/equity — whole-market closing prices, identical for everyone.
+    if (req.method === 'GET' && parts[1] === 'market' && parts[2] === 'equity') {
+      const csv = await cachedOr(env, EQ_KEY, 20, refreshEquity);
+      if (!csv) return json({ error: 'unavailable' }, 503);
+      return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'public, max-age=3600', ...cors } });
+    }
+    // GET /v1/market/fx — INR-based reference rates.
+    if (req.method === 'GET' && parts[1] === 'market' && parts[2] === 'fx') {
+      const body = await cachedOr(env, FX_KEY, 20, refreshFx);
+      if (!body) return json({ error: 'unavailable' }, 503);
+      return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600', ...cors } });
+    }
+
     return json({ error: 'not_found' }, 404);
   },
 
@@ -146,8 +229,11 @@ export default {
     await env.BLOBS.put(`inbox/${local}/${id}`, JSON.stringify(sealed), { httpMetadata: { contentType: 'application/json' } });
   },
 
-  async scheduled(_: ScheduledController, env: Env): Promise<void> {
+  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    if (controller.cron === '* * * * *') { await sendDue(env); return; }
     await refreshAmfi(env).catch(() => { /* retry next night; last good copy keeps serving */ });
+    await refreshEquity(env).catch(() => {});
+    await refreshFx(env).catch(() => {});
     // Retention sweep: ciphertext the phone never collected is deleted after RETENTION_DAYS.
     const cutoff = Date.now() - Number(env.RETENTION_DAYS) * 864e5;
     let cursor: string | undefined;

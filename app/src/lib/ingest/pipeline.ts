@@ -1,15 +1,18 @@
 // The on-device ingestion pipeline:
 //   raw email → MIME parse (+unwrap forwards) → forwarding-verification capture
-//   → OTP firewall (destroy) → dedup → sender profile (track/ignore/new)
-//   → schema.org JSON-LD → generic extractor → PDF attachments (unlock + parse) → entities
+//   → OTP firewall (destroy) → dedup → sender profile (track / ignore / forced category)
+//   → schema.org JSON-LD → PDF attachments (unlock; ask the user if we can't) → investments
+//   → generic extractor → drafts (with missing fields flagged for the user)
 
-import type { IdentityProfile, PendingItem, SenderProfile, SourceRef, SectionId } from '../types';
+import type { IdentityProfile, PendingItem, SenderProfile, SourceRef, SectionId, EntityType } from '../types';
 import { parseMime, type ParsedMail } from './mime';
 import { otpFirewall, isForwardingVerification, extractVerification } from './firewall';
 import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
-import { extractGeneric, senderDomain, senderName } from './extract';
-import { extractPdfText, parseCas } from './pdf';
+import { extractGeneric, senderDomain, senderName, classify } from './extract';
+import { extractPdfText } from './pdf';
+import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } from './invest';
 import { parseIcs, birthdayName } from './ics';
+import { parseVcf } from './vcf';
 import { randomId, sha256Hex } from '../crypto';
 
 export interface IngestContext {
@@ -18,21 +21,26 @@ export interface IngestContext {
   identity: IdentityProfile;
   senders: SenderProfile[];
   seen: Set<string>;
+  sample?: boolean;
+  /** Persist a locked PDF (encrypted) so the user can unlock it later. Returns a blob id. */
+  saveBlob?: (bytes: Uint8Array) => Promise<string>;
 }
 
 export interface IngestResult {
-  items: PendingItem[];           // drafts; caller auto-commits for tracked senders
+  items: PendingItem[];           // drafts waiting for review
   autoCommit: PendingItem[];      // sender already marked "track"
   blocked: { subject: string; reason: string }[];
   ignored: number;
   duplicates: number;
   verification?: { code?: string; link?: string };
-  learnedPassword?: { sender: string; pattern: string };
+  learnedPassword?: { sender: string; pattern?: string; password?: string };
   lockedPdf?: { sender: string; filename: string }[];
   log: string[];
 }
 
 const empty = (): IngestResult => ({ items: [], autoCommit: [], blocked: [], ignored: 0, duplicates: 0, log: [] });
+
+type Push = (section: SectionId, summary: string, confidence: number, type: EntityType, data: any, extra?: Partial<PendingItem>) => void;
 
 export async function ingestRawEmail(raw: Uint8Array | string, ctx: IngestContext): Promise<IngestResult> {
   const res = empty();
@@ -47,82 +55,107 @@ async function dedupKey(m: ParsedMail): Promise<string> {
   return sha256Hex(`${senderDomain(m.from)}|${m.subject.toLowerCase().replace(/^(re|fwd?|fw):\s*/i, '')}|${m.date?.slice(0, 10)}|${att}`);
 }
 
+export function holdingDraft(h: ParsedHolding, platform: string, asOf?: string, isTxn = false) {
+  return {
+    assetClass: h.assetClass, name: h.name, isin: h.isin, folio: h.folio, platform,
+    units: h.units, invested: h.invested ?? 0, costUnknown: h.invested == null,
+    price: h.nav ?? (h.value && h.units ? h.value / h.units : undefined), pricedAt: asOf,
+    asOf, transactions: h.transactions, txn: isTxn
+  };
+}
+
 async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult) {
-  // 1. Provider forwarding verification (needed during "+ Add mailbox").
   if (isForwardingVerification(m)) {
     res.verification = extractVerification(m);
     res.log.push(`Forwarding confirmation captured from ${m.from}`);
     return;
   }
-  // 2. OTP / auth firewall — destroyed unread.
   const fw = otpFirewall(m);
   if (fw.blocked) {
     res.blocked.push({ subject: '(hidden)', reason: fw.reason ?? 'auth' });
     res.log.push('Authentication email destroyed by firewall');
     return;
   }
-  // 3. Dedup across mailboxes.
   const key = await dedupKey(m);
   if (ctx.seen.has(key)) { res.duplicates++; return; }
   ctx.seen.add(key);
 
-  // 4. Sender profile.
   const domain = senderDomain(m.from);
   const profile = ctx.senders.find(s => s.sender === domain || s.sender === m.from);
   if (profile?.decision === 'ignore') { res.ignored++; return; }
 
-  const source: SourceRef = { mailboxId: ctx.mailboxId, channel: ctx.channel, sender: m.from, subject: m.subject, messageId: key, receivedAt: m.date ?? new Date().toISOString() };
+  const source: SourceRef = { mailboxId: ctx.mailboxId, channel: ctx.channel, sender: m.from, subject: m.subject, messageId: key, receivedAt: m.date ?? new Date().toISOString(), sample: ctx.sample || undefined };
   const drafts: PendingItem[] = [];
-  const push = (section: SectionId, summary: string, confidence: number, type: PendingItem['entity']['type'], data: any) =>
-    drafts.push({ id: randomId(), source, section, summary, confidence, entity: { type, data } });
+  const push: Push = (section, summary, confidence, type, data, extra) =>
+    drafts.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra });
+  const forced = profile?.section;
 
-  // 5. schema.org JSON-LD (highest precision, sender-agnostic).
+  // 1. schema.org JSON-LD
   for (const e of extractJsonLd(m.html)) {
     const trip = ldToTrip(e);
     if (trip?.start) { push('travel', `${trip.title}${trip.pnr ? ' · PNR ' + trip.pnr : ''}`, 0.95, 'trip', trip); continue; }
     const inv = ldToInvoice(e);
-    if (inv) push('bills', `${inv.payee}${inv.amount ? ' · ₹' + inv.amount.toLocaleString('en-IN') : ''}`, 0.9, 'bill', { ...inv, category: 'other' });
+    if (inv) push(forced ?? 'bills', inv.payee, 0.9, 'bill', { ...inv, category: 'other' }, { missing: inv.dueDate ? [] : ['dueDate'] });
   }
 
-  // 6. PDF attachments (statements, CAS, e-tickets, invoices).
+  // 2. PDF attachments
   for (const a of m.attachments) {
     if (!/pdf/i.test(a.mimeType) && !/\.pdf$/i.test(a.filename)) continue;
     try {
-      const pdf = await extractPdfText(a.content, ctx.identity, profile?.pdfPasswordPattern ? [profile.pdfPasswordPattern] : undefined);
-      if (pdf.locked) { (res.lockedPdf ??= []).push({ sender: domain, filename: a.filename }); continue; }
-      if (pdf.passwordPattern) res.learnedPassword = { sender: domain, pattern: pdf.passwordPattern };
-      ingestDocumentText(pdf.text, m.from, m.subject, source, push);
+      const pdf = await extractPdfText(a.content, ctx.identity, profile?.pdfPasswordPattern ? [profile.pdfPasswordPattern] : undefined, profile?.pdfPassword ? [profile.pdfPassword] : undefined);
+      if (pdf.locked) {
+        (res.lockedPdf ??= []).push({ sender: domain, filename: a.filename });
+        const blobId = ctx.saveBlob ? await ctx.saveBlob(a.content) : '';
+        const section = forced ?? classify(m.subject, m.text).section;
+        push(section, `Locked PDF from ${senderName(m.from)}: ${a.filename}`, 0.5, 'locked', { filename: a.filename }, { locked: { blobId, filename: a.filename, sender: domain } });
+        continue;
+      }
+      if (pdf.passwordPattern || pdf.usedPassword) res.learnedPassword = { sender: domain, pattern: pdf.passwordPattern };
+      ingestDocumentText(pdf.text, m.from, m.subject, push, m.date, forced);
     } catch (e: any) {
       res.log.push(`PDF ${a.filename} unreadable: ${e?.message ?? e}`);
     }
   }
 
-  // 7. Generic extraction from body when nothing more precise matched.
+  // 3. Body text
   if (drafts.length === 0) {
-    const g = extractGeneric(m.from, m.subject, m.text, m.date);
-    push(g.section, g.summary, g.confidence, g.entity.type, g.entity.data);
+    const section = forced ?? classify(m.subject, m.text).section;
+    if (section === 'investments') {
+      const h = parseInvestmentEmail(m.subject, m.text);
+      if (h) push('investments', `${h.name} · ${h.units > 0 ? '+' : ''}${h.units.toFixed(3)} units`, 0.8, 'holding', holdingDraft(h, senderName(m.from), m.date?.slice(0, 10), true));
+      else res.log.push(`Investment email from ${senderName(m.from)} had no holding details (a CAS PDF is needed)`);
+    } else {
+      const g = extractGeneric(m.from, m.subject, m.text, m.date, forced);
+      if (g) push(g.section, g.summary, g.confidence, g.entity.type, g.entity.data, { missing: g.missing });
+    }
   }
 
-  if (profile?.decision === 'track') res.autoCommit.push(...drafts);
+  if (profile?.decision === 'track' && drafts.every(d => !d.locked && !(d.missing?.length))) res.autoCommit.push(...drafts);
   else res.items.push(...drafts);
 }
 
-type Push = (section: SectionId, summary: string, confidence: number, type: PendingItem['entity']['type'], data: any) => void;
-
-function ingestDocumentText(text: string, from: string | undefined, subject: string, _source: SourceRef, push: Push) {
-  const cas = /consolidated\s+account\s+statement|\bCAS\b|statement\s+of\s+holdings/i.test(text.slice(0, 3000)) ? parseCas(text) : [];
-  if (cas.length) {
-    for (const h of cas) {
-      push('investments', `${h.name} · ${h.units.toFixed(3)} units`, 0.85, 'holding', {
-        assetClass: h.isin?.startsWith('INF') ? 'mutual_fund' : 'equity', name: h.name, isin: h.isin,
-        platform: senderName(from), units: h.units, invested: h.invested ?? h.value ?? 0,
-        price: h.nav ?? (h.value && h.units ? h.value / h.units : undefined)
-      });
+/** Text of a statement/invoice PDF (or any document) → drafts. */
+export function ingestDocumentText(text: string, from: string | undefined, subject: string, push: Push, receivedAt?: string, forced?: SectionId) {
+  const inv = parseInvestmentStatement(text);
+  if (inv.holdings.length && (!forced || forced === 'investments')) {
+    const platform = senderName(from);
+    for (const h of inv.holdings) {
+      push('investments', `${h.name} · ${h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units`, 0.9, 'holding', holdingDraft(h, h.platform ?? platform, inv.asOf));
     }
     return;
   }
-  const g = extractGeneric(from, subject, text);
-  push(g.section, g.summary, Math.min(0.95, g.confidence + 0.1), g.entity.type, g.entity.data);
+  const g = extractGeneric(from, subject, `${subject}\n${text}`, receivedAt, forced === 'investments' ? undefined : forced);
+  if (g) push(g.section, g.summary, Math.min(0.95, g.confidence + 0.05), g.entity.type, g.entity.data, { missing: g.missing });
+}
+
+/** Retry a locked PDF with a password the user typed. */
+export async function unlockPdf(bytes: Uint8Array, password: string, identity: IdentityProfile, source: SourceRef, forced?: SectionId): Promise<{ ok: boolean; drafts: PendingItem[] }> {
+  const pdf = await extractPdfText(bytes, identity, undefined, [password]);
+  if (pdf.locked) return { ok: false, drafts: [] };
+  const drafts: PendingItem[] = [];
+  ingestDocumentText(pdf.text, source.sender, source.subject ?? '', (section, summary, confidence, type, data, extra) =>
+    drafts.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra }), source.receivedAt, forced);
+  return { ok: true, drafts };
 }
 
 /** Share-sheet / file picker entry point. */
@@ -130,23 +163,38 @@ export async function ingestFile(file: { name: string; type: string; bytes: Uint
   const name = file.name.toLowerCase();
   if (name.endsWith('.eml') || file.type === 'message/rfc822') return ingestRawEmail(file.bytes, ctx);
   const res = empty();
-  const source: SourceRef = { channel: ctx.channel, sender: file.name, subject: file.name, receivedAt: new Date().toISOString() };
-  const push: Push = (section, summary, confidence, type, data) =>
-    res.items.push({ id: randomId(), source, section, summary, confidence, entity: { type, data } });
+  const source: SourceRef = { channel: ctx.channel, sender: file.name, subject: file.name, receivedAt: new Date().toISOString(), sample: ctx.sample || undefined };
+  const push: Push = (section, summary, confidence, type, data, extra) =>
+    res.items.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra });
 
+  if (name.endsWith('.vcf') || /vcard/.test(file.type)) {
+    for (const c of parseVcf(new TextDecoder().decode(file.bytes))) {
+      if (c.birthday) push('people', `${c.name} · birthday`, 0.95, 'person', { name: c.name, birthday: c.birthday, phone: c.phone, relation: '' });
+      if (c.anniversary) push('people', `${c.name} · anniversary`, 0.95, 'person', { name: c.name, anniversary: c.anniversary, phone: c.phone, relation: 'Anniversary' });
+    }
+    if (!res.items.length) res.log.push('No birthdays or anniversaries found in that contacts file');
+    return res;
+  }
   if (name.endsWith('.ics') || file.type === 'text/calendar') {
     for (const ev of parseIcs(new TextDecoder().decode(file.bytes))) {
       const who = birthdayName(ev.summary);
-      if (who || ev.yearly) push('people', ev.summary, 0.9, 'person', { name: who ?? ev.summary, birthday: ev.start, relation: '' });
+      const anniv = /anniversary/i.test(ev.summary);
+      if (who || ev.yearly) push('people', ev.summary, 0.9, 'person', anniv ? { name: who ?? ev.summary, anniversary: ev.start, relation: 'Anniversary' } : { name: who ?? ev.summary, birthday: ev.start, relation: '' });
       else push('notes', ev.summary, 0.7, 'note', { title: ev.summary, body: ev.description ?? '', remindAt: ev.start });
     }
     return res;
   }
   if (name.endsWith('.pdf') || file.type === 'application/pdf') {
     const pdf = await extractPdfText(file.bytes, ctx.identity);
-    if (pdf.locked) { res.lockedPdf = [{ sender: file.name, filename: file.name }]; return res; }
+    if (pdf.locked) {
+      res.lockedPdf = [{ sender: file.name, filename: file.name }];
+      const blobId = ctx.saveBlob ? await ctx.saveBlob(file.bytes) : '';
+      push('investments', `Locked PDF: ${file.name}`, 0.5, 'locked', { filename: file.name }, { locked: { blobId, filename: file.name, sender: file.name } });
+      return res;
+    }
     if (pdf.passwordPattern) res.learnedPassword = { sender: file.name, pattern: pdf.passwordPattern };
-    ingestDocumentText(pdf.text, file.name, '', source, push);
+    ingestDocumentText(pdf.text, file.name, file.name.replace(/\.pdf$/i, ''), push);
+    if (!res.items.length) res.log.push(`Nothing recognisable in ${file.name}`);
     return res;
   }
   res.log.push(`Unsupported file type: ${file.name}`);

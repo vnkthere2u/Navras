@@ -1,0 +1,119 @@
+// Scheduled Web Push. The phone encrypts every reminder itself (RFC 8291, to its own push
+// subscription keys) and uploads only { time, ciphertext }. At that minute the relay forwards the
+// ciphertext to the browser's push service with a VAPID signature (RFC 8292). The relay never
+// sees reminder text — only when to deliver an opaque blob.
+
+import { sha256Hex, randomAlias, randomToken } from './crypto';
+
+export interface PushEnv {
+  ALIASES: KVNamespace;
+  BLOBS: R2Bucket;
+  VAPID_PUBLIC: string;       // base64url raw P-256 public key (65 bytes)
+  VAPID_PRIVATE_JWK: string;  // JSON JWK (secret)
+  VAPID_SUBJECT?: string;
+}
+
+const PUSH_HOSTS = [/(^|\.)fcm\.googleapis\.com$/, /(^|\.)push\.services\.mozilla\.com$/, /(^|\.)notify\.windows\.com$/, /(^|\.)push\.apple\.com$/, /(^|\.)web\.push\.apple\.com$/];
+const MAX_ITEMS = 150;
+const MAX_AHEAD_MS = 15 * 864e5;
+
+const b64u = (b: ArrayBuffer | Uint8Array) => btoa(String.fromCharCode(...(b instanceof Uint8Array ? b : new Uint8Array(b)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const fromB64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+
+const slot = (ms: number) => {
+  const d = new Date(ms);
+  const iso = d.toISOString(); // 2026-12-02T11:05:..
+  return { hour: iso.slice(0, 13).replace(/[-T:]/g, ''), minute: iso.slice(14, 16) };
+};
+
+export async function registerDevice(env: PushEnv): Promise<{ deviceId: string; token: string }> {
+  const deviceId = randomAlias(16);
+  const token = randomToken();
+  await env.ALIASES.put(`dev:${deviceId}`, JSON.stringify({ tokenHash: await sha256Hex(token), createdAt: new Date().toISOString() }));
+  return { deviceId, token };
+}
+
+export async function authDevice(env: PushEnv, deviceId: string, req: Request): Promise<boolean> {
+  const rec = await env.ALIASES.get<{ tokenHash: string }>(`dev:${deviceId}`, 'json');
+  const token = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+  return !!rec && !!token && (await sha256Hex(token)) === rec.tokenHash;
+}
+
+async function clearSchedule(env: PushEnv, deviceId: string) {
+  const idx = await env.BLOBS.get(`pushidx/${deviceId}`);
+  if (!idx) return;
+  const keys = (await idx.json<string[]>()) ?? [];
+  for (let i = 0; i < keys.length; i += 500) await env.BLOBS.delete(keys.slice(i, i + 500));
+  await env.BLOBS.delete(`pushidx/${deviceId}`);
+}
+
+/** Replace a device's whole schedule. */
+export async function putSchedule(env: PushEnv, deviceId: string, body: { endpoint: string; items: { id: string; at: number; body: string; urgent?: boolean }[] }): Promise<number> {
+  let host: string;
+  try { const u = new URL(body.endpoint); if (u.protocol !== 'https:') throw 0; host = u.hostname; } catch { throw new Error('bad_endpoint'); }
+  if (!PUSH_HOSTS.some(re => re.test(host))) throw new Error('unsupported_push_service');
+  await clearSchedule(env, deviceId);
+  const now = Date.now();
+  const items = (body.items ?? []).filter(i => i.at > now - 60e3 && i.at < now + MAX_AHEAD_MS && typeof i.body === 'string' && i.body.length < 6000).slice(0, MAX_ITEMS);
+  const keys: string[] = [];
+  for (const it of items) {
+    const s = slot(it.at);
+    const key = `push/${s.hour}/${s.minute}/${deviceId}/${String(it.id).replace(/[^\w-]/g, '').slice(0, 40)}`;
+    await env.BLOBS.put(key, JSON.stringify({ endpoint: body.endpoint, body: it.body, at: it.at, urgent: !!it.urgent }));
+    keys.push(key);
+  }
+  await env.BLOBS.put(`pushidx/${deviceId}`, JSON.stringify(keys));
+  return keys.length;
+}
+
+export async function deleteDevice(env: PushEnv, deviceId: string) {
+  await clearSchedule(env, deviceId);
+  await env.ALIASES.delete(`dev:${deviceId}`);
+}
+
+let signingKey: CryptoKey | undefined;
+async function vapidJwt(env: PushEnv, aud: string): Promise<string> {
+  signingKey ??= await crypto.subtle.importKey('jwk', JSON.parse(env.VAPID_PRIVATE_JWK), { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const enc = (o: object) => b64u(new TextEncoder().encode(JSON.stringify(o)));
+  const unsigned = `${enc({ typ: 'JWT', alg: 'ES256' })}.${enc({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: env.VAPID_SUBJECT ?? 'mailto:push@navras.org' })}`;
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, signingKey, new TextEncoder().encode(unsigned));
+  return `${unsigned}.${b64u(sig)}`;
+}
+
+/** Called every minute by cron: deliver everything due (with a 10-minute catch-up window). */
+export async function sendDue(env: PushEnv): Promise<{ sent: number; failed: number }> {
+  const now = Date.now();
+  const hours = new Set([slot(now).hour, slot(now - 10 * 60e3).hour]);
+  let sent = 0, failed = 0;
+  for (const hour of hours) {
+    const list = await env.BLOBS.list({ prefix: `push/${hour}/`, limit: 1000 });
+    for (const o of list.objects) {
+      const minute = o.key.split('/')[2];
+      const due = Date.UTC(+hour.slice(0, 4), +hour.slice(4, 6) - 1, +hour.slice(6, 8), +hour.slice(8, 10), +minute);
+      if (due > now) continue;
+      const obj = await env.BLOBS.get(o.key);
+      await env.BLOBS.delete(o.key);
+      if (!obj) continue;
+      const job = await obj.json<{ endpoint: string; body: string; urgent: boolean }>();
+      if (now - due > 60 * 60e3) continue; // stale
+      try {
+        const aud = new URL(job.endpoint).origin;
+        const r = await fetch(job.endpoint, {
+          method: 'POST',
+          headers: {
+            authorization: `vapid t=${await vapidJwt(env, aud)}, k=${env.VAPID_PUBLIC}`,
+            'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream',
+            ttl: '3600', urgency: 'high'
+          },
+          body: fromB64(job.body)
+        });
+        if (r.status === 404 || r.status === 410) {
+          const deviceId = o.key.split('/')[3];
+          await clearSchedule(env, deviceId);
+        }
+        r.ok ? sent++ : failed++;
+      } catch { failed++; }
+    }
+  }
+  return { sent, failed };
+}

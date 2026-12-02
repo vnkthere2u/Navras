@@ -30,6 +30,7 @@ export function demoVault(): VaultData {
     { id: 'b2', payee: 'ACT Fibernet', category: 'utility', amount: 1179, dueDate: at(6), recurring: 'monthly', createdAt: now, source: src('m1', 'ACT <billing@actcorp.in>', 'Your ACT invoice') },
     { id: 'b3', payee: 'HDFC Life — Term Plan', category: 'insurance', amount: 18450, dueDate: at(16), recurring: 'yearly', reference: 'POL-88213', createdAt: now, source: src('m4', 'HDFC Life <service@hdfclife.com>', 'Premium due reminder') },
     { id: 'b4', payee: 'Home Loan EMI — ICICI', category: 'loan', amount: 42300, dueDate: at(4), recurring: 'monthly', createdAt: now, source: src('m1', 'ICICI Bank <loans@icicibank.com>', 'EMI due reminder') },
+    { id: 'b6', payee: 'DEWA (Dubai flat)', category: 'utility', amount: 612.4, currency: 'AED', dueDate: at(12), recurring: 'monthly', createdAt: now, source: src('m4', 'DEWA <billing@dewa.gov.ae>', 'Your DEWA bill') },
     { id: 'b5', payee: 'Airtel Postpaid', category: 'utility', amount: 799, dueDate: at(-1), paid: true, recurring: 'monthly', createdAt: now, source: src('m3', 'Airtel <ebill@airtel.com>', 'Airtel bill paid') }
   ];
   v.subscriptions = [
@@ -38,7 +39,7 @@ export function demoVault(): VaultData {
     { id: 's3', merchant: 'Spotify', plan: 'Individual', amount: 119, cycle: 'monthly', lastCharged: at(-3), renewsOn: at(27), store: 'google_play', active: true, createdAt: now, source: src('m1', 'Google Play <googleplay-noreply@google.com>', 'Your Google Play Order Receipt') },
     { id: 's4', merchant: 'iCloud+', plan: '200 GB', amount: 219, cycle: 'monthly', lastCharged: at(-8), renewsOn: at(22), store: 'app_store', active: true, createdAt: now, source: src('m4', 'Apple <no_reply@email.apple.com>', 'Your receipt from Apple') },
     { id: 's5', merchant: 'Amazon Prime', plan: 'Annual', amount: 1499, cycle: 'yearly', lastCharged: at(-340), renewsOn: at(25), store: 'direct', active: true, createdAt: now, source: src('m3', 'Amazon <auto-confirm@amazon.in>', 'Prime membership renewal') },
-    { id: 's6', merchant: 'Notion', plan: 'Plus', amount: 800, cycle: 'monthly', lastCharged: at(-2), renewsOn: at(28), store: 'direct', active: true, createdAt: now, source: src('m1', 'Notion <team@makenotion.com>', 'Your Notion receipt') }
+    { id: 's6', merchant: 'Notion', plan: 'Plus', amount: 10, currency: 'USD', cycle: 'monthly', lastCharged: at(-2), renewsOn: at(28), store: 'direct', active: true, createdAt: now, source: src('m1', 'Notion <team@makenotion.com>', 'Your Notion receipt') }
   ];
   const tx = (invested: number, monthsBack: number) =>
     Array.from({ length: monthsBack }, (_, i) => ({ date: addDays(t, -30 * (monthsBack - i)), amount: -invested / monthsBack }));
@@ -57,9 +58,9 @@ export function demoVault(): VaultData {
     { id: 't4', mode: 'train', title: 'SBC → MAS', carrier: 'IRCTC', number: '12028', pnr: '4521889031', from: 'SBC', to: 'MAS', start: `${at(34)}T06:00:00+05:30`, seat: 'C3 / 42', createdAt: now, source: src('m3', 'IRCTC <ticketadmin@irctc.co.in>', 'Booking Confirmation') }
   ];
   v.medicines = [
-    { id: 'md1', name: 'Vitamin D3', dose: '60K IU', times: ['09:00'], startDate: at(-40), withFood: 'after', stock: 3, taken: {}, createdAt: now, source: { channel: 'manual' } },
-    { id: 'md2', name: 'Metformin', dose: '500 mg', times: ['08:30', '20:30'], startDate: at(-90), withFood: 'after', stock: 24, taken: { [t]: ['08:30'] }, createdAt: now, source: { channel: 'manual' } },
-    { id: 'md3', name: 'Omega-3', dose: '1 capsule', times: ['13:30'], startDate: at(-20), withFood: 'after', stock: 40, taken: {}, createdAt: now, source: { channel: 'manual' } }
+    { id: 'md1', name: 'Vitamin D3', times: ['09:00'], days: [0], startDate: at(-40), withFood: 'after', stock: 3, taken: {}, createdAt: now, source: { channel: 'manual' } },
+    { id: 'md2', name: 'Metformin', times: ['08:30', '20:30'], startDate: at(-90), withFood: 'after', stock: 24, taken: { [t]: ['08:30'] }, createdAt: now, source: { channel: 'manual' } },
+    { id: 'md3', name: 'Omega-3', times: ['13:30'], days: [1, 3, 5], startDate: at(-20), withFood: 'after', stock: 40, taken: {}, createdAt: now, source: { channel: 'manual' } }
   ];
   const bd = (n: number, year: number) => `${year}-${at(n).slice(5)}`;
   v.people = [
@@ -99,6 +100,13 @@ export function demoVault(): VaultData {
     const drift = invested * (1 + 0.14 * k) + Math.sin(i * 1.3) * finalInvested * 0.018 + Math.cos(i * 0.7) * finalInvested * 0.012;
     return { date: at(-7 * (25 - i)), value: i === 25 ? finalValue : drift, invested: i === 25 ? finalInvested : invested };
   });
+  // Every sample record carries a SAMPLE tag so it is never confused with real data.
+  for (const s of v.subscriptions) { s.validTill = s.renewsOn; s.autoRenew = true; }
+  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending'] as const) {
+    for (const x of v[k] as { source: { sample?: boolean } }[]) x.source = { ...x.source, sample: true };
+  }
+  v.mailboxes.forEach(m => (m.sample = true));
+  v.senders.forEach(s => ((s as any).sample = true));
   return v;
 }
 

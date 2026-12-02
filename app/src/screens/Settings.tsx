@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react';
 import clsx from 'clsx';
-import { Lock, Download, Upload, Bell, Server, KeyRound, Trash2, ShieldCheck, ShieldX, Smartphone, Cloud, Ban, FileUp, Play, CheckCircle2 } from 'lucide-react';
+import { Lock, Download, Upload, Bell, Server, KeyRound, Trash2, ShieldCheck, ShieldX, Smartphone, Cloud, Ban, FileUp, Play, CheckCircle2, BellRing, Eraser, Loader2 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { exportVaultFile, importVaultFile } from '../lib/vault';
-import { requestPermission, scheduleAll, planNotifications } from '../lib/notify';
+import { planNotifications } from '../lib/notify';
+import { enablePush, disablePush, syncPushSchedule, pushSupported } from '../lib/push';
 import { sampleEmails } from '../lib/demo';
 import { passwordCandidates } from '../lib/ingest/passwords';
 import { shortDate, timeOf } from '../lib/format';
@@ -46,11 +47,21 @@ export function Settings() {
       </Card>
 
       <SectionTitle>Reminders</SectionTitle>
+      <PushCard />
       <Card className="space-y-3 p-5">
         <Field label="Morning brief time"><input className="field" type="time" value={data.settings.morningBriefTime} onChange={e => update(d => { d.settings.morningBriefTime = e.target.value; })} /></Field>
-        <Button full variant="secondary" onClick={async () => { const ok = await requestPermission(); if (ok) { const n = await scheduleAll(useStore.getState().data); toast(`${n} reminders scheduled`); } else toast('Notifications were not allowed', 'warn'); }}><Bell size={16} /> Allow notifications</Button>
         <div className="text-[11.5px] text-slate-400">Next: {planNotifications(data).slice(0, 3).map(p => `${p.title} (${shortDate(p.at.toISOString())} ${timeOf(p.at.toISOString())})`).join(' · ') || 'nothing scheduled'}</div>
       </Card>
+
+      {data.settings.demo || [data.cards, data.bills, data.subscriptions, data.holdings, data.trips, data.people, data.notes, data.medicines].some(l => (l as { source: { sample?: boolean } }[]).some(x => x.source?.sample)) ? (
+        <>
+          <SectionTitle>Sample data</SectionTitle>
+          <Card className="flex items-center gap-3 p-4">
+            <div className="flex-1 text-[12.5px] leading-snug text-slate-600">Items tagged <b>SAMPLE</b> are demo or test-lab data, not yours. Remove them before you start using Navras for real.</div>
+            <Button variant="secondary" onClick={async () => { const n = await useStore.getState().clearSample(); toast(`${n} sample items removed`); }}><Eraser size={16} /> Clear</Button>
+          </Card>
+        </>
+      ) : null}
 
       <SectionTitle>Relay server</SectionTitle>
       <Card className="space-y-3 p-5">
@@ -74,6 +85,70 @@ export function Settings() {
       </div>
       <p className="text-center text-[11px] text-slate-400">Navras v0.1 · information only, no advice or payments</p>
     </Screen>
+  );
+}
+
+function PushCard() {
+  const data = useStore(s => s.data);
+  const update = useStore(s => s.update);
+  const toast = useStore(s => s.toast);
+  const [busy, setBusy] = useState(false);
+  const on = !!data.push?.enabled;
+  const relay = data.settings.relayUrl;
+  const toggle = async () => {
+    if (!relay) { toast('Add the relay URL first', 'warn'); return; }
+    setBusy(true);
+    try {
+      if (on) {
+        await disablePush(relay, data.push!.deviceId, data.push!.token);
+        await update(d => { d.push = undefined; });
+        toast('Locked-screen reminders turned off');
+      } else {
+        const r = await enablePush(relay);
+        await update(d => { d.push = { deviceId: r.deviceId, token: r.token, endpoint: r.endpoint, enabled: true }; });
+        const n = await syncPushSchedule(useStore.getState().data, [], true);
+        await update(d => { if (d.push) d.push.lastSync = new Date().toISOString(); });
+        toast(`On. ${n} reminders scheduled for the next 2 weeks`);
+      }
+    } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  const test = async () => {
+    setBusy(true);
+    try {
+      await syncPushSchedule(useStore.getState().data, [{ id: 'test', at: new Date(Date.now() + 75e3), title: '🔔 Navras test reminder', body: 'If you see this with the screen locked, reminders work.' }], true);
+      toast('Test scheduled — lock your phone now; it should ring in about a minute');
+    } catch (e: any) { toast(e.message, 'err'); }
+    setBusy(false);
+  };
+  return (
+    <Card className="p-5">
+      <div className="flex items-start gap-3">
+        <div className={`grid h-10 w-10 shrink-0 place-items-center rounded-2xl ${on ? 'bg-emerald-500 text-white' : 'bg-slate-100 text-slate-500'}`}><BellRing size={19} /></div>
+        <div className="flex-1">
+          <div className="text-[14.5px] font-bold">Reminders on locked phone</div>
+          <div className="text-[12px] leading-snug text-slate-500">Medicines, dues, renewals and birthdays ring like any app notification, even when Navras is closed. Each reminder is encrypted on this phone, so the server only knows <i>when</i> to deliver it.</div>
+        </div>
+        <button disabled={busy || !pushSupported()} onClick={toggle} className={`relative h-7 w-12 shrink-0 rounded-full transition-colors ${on ? 'bg-emerald-500' : 'bg-slate-300'} disabled:opacity-50`} aria-label="Toggle push">
+          <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${on ? 'left-[22px]' : 'left-0.5'}`} />
+        </button>
+      </div>
+      {!pushSupported() && <div className="mt-3 rounded-xl bg-amber-50 p-3 text-[12px] text-amber-900">This browser can’t receive push. On iPhone, open Navras from the Home Screen icon (Share → Add to Home Screen) and try again.</div>}
+      {on && (
+        <>
+          <Button full variant="secondary" className="mt-4" disabled={busy} onClick={test}>{busy ? <Loader2 size={16} className="spin" /> : <Bell size={16} />} Send a test in 1 minute</Button>
+          <details className="mt-3 text-[12px] leading-relaxed text-slate-500">
+            <summary className="cursor-pointer font-semibold text-slate-600">Samsung / Android: make sure it rings</summary>
+            <ol className="mt-2 list-decimal space-y-1 pl-4">
+              <li>Settings → Apps → Chrome (or Navras, if installed) → Notifications → allow, and set <b>Sound</b> on with “Alert” style.</li>
+              <li>Settings → Apps → Chrome → Battery → <b>Unrestricted</b> (Samsung may otherwise delay notifications).</li>
+              <li>Settings → Battery → Background usage limits → remove Chrome from “Sleeping apps”.</li>
+              <li>Open Navras about once a week so the next 2 weeks of reminders stay scheduled.</li>
+            </ol>
+          </details>
+        </>
+      )}
+    </Card>
   );
 }
 
@@ -161,7 +236,7 @@ export function Lab() {
         </select>
         <div className="grid gap-2">
           {sampleEmails().map(s => (
-            <button key={s.label} disabled={busy} onClick={async () => { setBusy(true); const r = await ingestEmail(s.raw, mbId || undefined); setResults(x => [{ label: s.label, r }, ...x]); setBusy(false); }} className="pressable flex items-center gap-3 rounded-2xl bg-slate-50 px-4 py-3 text-left text-[13.5px] font-semibold">
+            <button key={s.label} disabled={busy} onClick={async () => { setBusy(true); const r = await ingestEmail(s.raw, mbId || undefined, true); setResults(x => [{ label: s.label, r }, ...x]); setBusy(false); }} className="pressable flex items-center gap-3 rounded-2xl bg-slate-50 px-4 py-3 text-left text-[13.5px] font-semibold">
               <Play size={15} className="text-indigo-600" /> {s.label}
             </button>
           ))}

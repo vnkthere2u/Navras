@@ -1,6 +1,7 @@
 import type { VaultData, SectionId, SourceRef } from './types';
 import { daysUntil, nextAnnual, todayIso, addDays } from './format';
 import { holdingValue } from './market';
+import { toINR } from './money';
 
 export interface TimelineItem {
   key: string;
@@ -10,6 +11,7 @@ export interface TimelineItem {
   title: string;
   detail: string;
   amount?: number;
+  currency?: string;
   source?: SourceRef;
   urgent?: boolean;
 }
@@ -20,15 +22,16 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso())
   const out: TimelineItem[] = [];
   for (const c of v.cards) {
     if (c.paid || !(c.outstanding! > 0) || !inRange(c.dueDate)) continue;
-    out.push({ key: `c${c.id}`, date: c.dueDate!, section: 'money', title: `${c.institution} ••${c.last4 ?? ''}`, detail: `Card bill · min ₹${(c.minDue ?? 0).toLocaleString('en-IN')}`, amount: c.outstanding, source: c.source, urgent: (daysUntil(c.dueDate) ?? 99) <= 3 });
+    out.push({ key: `c${c.id}`, date: c.dueDate!, section: 'money', title: `${c.institution} ••${c.last4 ?? ''}`, detail: 'Card bill', amount: c.outstanding, currency: c.currency, source: c.source, urgent: (daysUntil(c.dueDate) ?? 99) <= 3 });
   }
   for (const b of v.bills) {
     if (b.paid || !inRange(b.dueDate)) continue;
-    out.push({ key: `b${b.id}`, date: b.dueDate!, section: 'bills', title: b.payee, detail: b.category === 'loan' ? 'EMI' : b.category === 'insurance' ? 'Premium' : 'Bill', amount: b.amount, source: b.source, urgent: (daysUntil(b.dueDate) ?? 99) <= 2 });
+    out.push({ key: `b${b.id}`, date: b.dueDate!, section: 'bills', title: b.payee, detail: b.category === 'loan' ? 'EMI' : b.category === 'insurance' ? 'Premium' : 'Bill', amount: b.amount, currency: b.currency, source: b.source, urgent: (daysUntil(b.dueDate) ?? 99) <= 2 });
   }
   for (const s of v.subscriptions) {
-    if (!s.active || !inRange(s.renewsOn)) continue;
-    out.push({ key: `s${s.id}`, date: s.renewsOn!, section: 'subscriptions', title: s.merchant, detail: `Renews · ${s.cycle}`, amount: s.amount, source: s.source });
+    const until = s.validTill ?? s.renewsOn;
+    if (!s.active || !inRange(until)) continue;
+    out.push({ key: `s${s.id}`, date: until!, section: 'subscriptions', title: s.merchant, detail: s.autoRenew === false ? 'Expires' : `Renews · ${s.cycle}`, amount: s.amount, currency: s.currency, source: s.source });
   }
   for (const t of v.trips) {
     if (!inRange(t.start)) continue;
@@ -50,11 +53,17 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso())
 export function snapshot(v: VaultData) {
   const t = todayIso();
   const week = addDays(t, 7);
-  const dueWeek = [...v.cards.filter(c => !c.paid && c.dueDate && c.dueDate <= week).map(c => c.outstanding ?? 0), ...v.bills.filter(b => !b.paid && b.dueDate && b.dueDate <= week).map(b => b.amount ?? 0)].reduce((a, b) => a + b, 0);
-  const cardOutstanding = v.cards.reduce((s, c) => s + (c.paid ? 0 : c.outstanding ?? 0), 0);
+  const fx = v.fx;
+  const dueWeek = [
+    ...v.cards.filter(c => !c.paid && c.dueDate && c.dueDate <= week).map(c => toINR(c.outstanding, c.currency, fx)),
+    ...v.bills.filter(b => !b.paid && b.dueDate && b.dueDate <= week).map(b => toINR(b.amount, b.currency, fx))
+  ].reduce((a, b) => a + b, 0);
+  const cardOutstanding = v.cards.reduce((s, c) => s + (c.paid ? 0 : toINR(c.outstanding, c.currency, fx)), 0);
   const invested = v.holdings.reduce((s, h) => s + h.invested, 0);
   const value = v.holdings.reduce((s, h) => s + holdingValue(h), 0);
-  const subsMonthly = v.subscriptions.filter(s => s.active).reduce((s, x) => s + (x.amount ?? 0) * ({ weekly: 4.33, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12, unknown: 1 }[x.cycle]), 0);
-  const nextTrip = v.trips.filter(x => x.start.slice(0, 10) >= t).sort((a, b) => a.start.localeCompare(b.start))[0];
-  return { dueWeek, cardOutstanding, invested, value, gain: value - invested, subsMonthly, nextTrip };
+  const subsMonthly = v.subscriptions.filter(s => s.active).reduce((s, x) => s + toINR(x.amount, x.currency, fx) * ({ weekly: 4.33, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12, unknown: 1 }[x.cycle]), 0);
+  const nextTrip = v.trips.filter(x => x.start.slice(0, 10) >= t && x.mode !== 'hotel').sort((a, b) => a.start.localeCompare(b.start))[0]
+    ?? v.trips.filter(x => x.start.slice(0, 10) >= t).sort((a, b) => a.start.localeCompare(b.start))[0];
+  const hasForeign = [...v.cards, ...v.bills, ...v.subscriptions].some(x => (x as { currency?: string }).currency && (x as { currency?: string }).currency !== 'INR');
+  return { dueWeek, cardOutstanding, invested, value, gain: value - invested, subsMonthly, nextTrip, hasForeign };
 }

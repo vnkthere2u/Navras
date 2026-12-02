@@ -1,57 +1,182 @@
+import { useState } from 'react';
 import clsx from 'clsx';
-import { Check, X, Inbox as InboxIcon } from 'lucide-react';
+import { Check, X, Inbox as InboxIcon, Lock, KeyRound, Loader2, AlertCircle } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { senderDomain, senderName } from '../lib/ingest/extract';
+import { convertEntity } from '../lib/convert';
+import { fmtMoney } from '../lib/money';
 import { Screen, Card, IconTile, Pill, Empty, SourceChip } from '../components/ui';
 import { relDay } from '../lib/format';
+import type { PendingItem, SectionId } from '../lib/types';
+
+const CHOICES: SectionId[] = ['money', 'bills', 'subscriptions', 'travel', 'health', 'notes'];
+const CURRENCIES = ['INR', 'USD', 'AED', 'EUR', 'GBP', 'SGD', 'SAR', 'QAR', 'AUD', 'CAD'];
 
 export function Inbox() {
   const pending = useStore(s => s.data.pending);
-  const decide = useStore(s => s.decide);
-  const bySender = new Map<string, typeof pending>();
-  for (const p of pending) {
+  const locked = pending.filter(p => p.locked);
+  const rest = pending.filter(p => !p.locked);
+  const bySender = new Map<string, PendingItem[]>();
+  for (const p of rest) {
     const k = p.source.channel === 'email' ? senderDomain(p.source.sender) : p.source.sender ?? 'file';
     bySender.set(k, [...(bySender.get(k) ?? []), p]);
   }
 
   return (
-    <Screen title="Review" subtitle="New senders: confirm once and Navras remembers">
-      {pending.length === 0 ? (
-        <Empty icon={<InboxIcon size={26} />} title="All caught up" body="When an email arrives from a sender Navras hasn’t seen before, it waits here for one tap." />
-      ) : (
-        [...bySender.entries()].map(([sender, items], gi) => (
-          <div key={sender} className={clsx('rise', `rise-${Math.min(6, gi + 1)}`)}>
-            <div className="mb-1.5 flex items-center justify-between px-1">
-              <span className="text-[12.5px] font-bold text-slate-700">{senderName(items[0].source.sender)} <span className="font-normal text-slate-400">· {sender}</span></span>
-              <SourceChip source={items[0].source} />
-            </div>
-            <Card className="overflow-hidden">
-              {items.map((p, i) => {
-                const meta = section(p.section);
-                return (
-                  <div key={p.id} className={clsx('p-4', i && 'border-t border-slate-100')}>
-                    <div className="flex items-start gap-3">
-                      <IconTile meta={meta} size={36} />
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[14.5px] font-semibold">{p.summary}</div>
-                        <div className="mt-0.5 truncate text-[12px] text-slate-500">“{p.source.subject}” · {relDay(p.source.receivedAt)}</div>
-                        <div className="mt-1.5 flex gap-1.5"><Pill tone="slate">{meta.label}</Pill><Pill tone={p.confidence > 0.8 ? 'green' : p.confidence > 0.5 ? 'amber' : 'slate'}>{Math.round(p.confidence * 100)}% sure</Pill></div>
-                      </div>
-                    </div>
-                    <div className="mt-3 grid grid-cols-3 gap-2">
-                      <button onClick={() => decide(p.id, 'ignore')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl bg-slate-100 text-[13px] font-semibold text-slate-600"><X size={15} /> Ignore</button>
-                      <button onClick={() => decide(p.id, 'once')} className="pressable h-10 rounded-xl bg-slate-100 text-[13px] font-semibold text-slate-700">Just this</button>
-                      <button onClick={() => decide(p.id, 'track')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl bg-indigo-600 text-[13px] font-semibold text-white"><Check size={15} /> Track</button>
-                    </div>
-                  </div>
-                );
-              })}
-            </Card>
-          </div>
-        ))
+    <Screen title="Review" subtitle="Confirm once, fix anything that’s wrong, and Navras remembers">
+      {pending.length === 0 && <Empty icon={<InboxIcon size={26} />} title="All caught up" body="Items from senders Navras hasn’t seen before, and locked statements, wait here for one tap." />}
+
+      {locked.length > 0 && (
+        <>
+          <div className="px-1 pt-1 text-[12.5px] font-bold text-slate-700">Locked statements · need a password</div>
+          {locked.map(p => <LockedCard key={p.id} p={p} />)}
+        </>
       )}
-      <p className="px-3 text-center text-[11.5px] text-slate-400"><b>Track</b> adds future mails from this sender automatically. <b>Ignore</b> drops them, and the next Gmail filter file you download excludes the sender.</p>
+
+      {[...bySender.entries()].map(([sender, items], gi) => (
+        <div key={sender} className={clsx('rise', `rise-${Math.min(6, gi + 1)}`)}>
+          <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
+            <span className="truncate text-[12.5px] font-bold text-slate-700">{senderName(items[0].source.sender)} <span className="font-normal text-slate-400">· {sender}</span></span>
+            <SourceChip source={items[0].source} />
+          </div>
+          <div className="space-y-3">{items.map(p => <ReviewCard key={p.id} p={p} />)}</div>
+        </div>
+      ))}
+      <p className="px-3 text-center text-[11.5px] text-slate-400"><b>Track</b> adds this and future mails from the sender automatically, in the category you chose. <b>Ignore</b> drops them for good.</p>
     </Screen>
+  );
+}
+
+const LABELS: Record<string, string> = { amount: 'Amount', outstanding: 'Amount due', dueDate: 'Due date', validTill: 'Valid till', start: 'Date', remindAt: 'Date', title: 'Title', payee: 'Paid to', merchant: 'Service', institution: 'Bank / card' };
+
+function fieldsFor(type: string): string[] {
+  switch (type) {
+    case 'bill': return ['payee', 'amount', 'dueDate'];
+    case 'subscription': return ['merchant', 'amount', 'validTill'];
+    case 'card': return ['institution', 'outstanding', 'dueDate'];
+    case 'trip': return ['title', 'start'];
+    case 'note': return ['title', 'remindAt'];
+    default: return [];
+  }
+}
+
+function ReviewCard({ p }: { p: PendingItem }) {
+  const decide = useStore(s => s.decide);
+  const [sec, setSec] = useState<SectionId>(p.section);
+  const [edits, setEdits] = useState<Record<string, any>>({});
+  const view = sec === p.section ? p.entity : convertEntity(p.entity.data, sec);
+  const data = { ...view.data, ...edits };
+  const meta = section(sec);
+  const missing = new Set((p.missing ?? []).map(m => (m === 'outstanding' && view.type === 'bill' ? 'amount' : m)));
+  const fields = fieldsFor(view.type);
+  const hasMoney = fields.includes('amount') || fields.includes('outstanding');
+  const isHolding = view.type === 'holding';
+  const act = (decision: 'track' | 'ignore' | 'once') => decide(p.id, decision, { section: sec !== p.section ? sec : undefined, data: Object.keys(edits).length ? edits : undefined });
+
+  return (
+    <Card className="p-4">
+      <div className="flex items-start gap-3">
+        <IconTile meta={meta} size={36} />
+        <div className="min-w-0 flex-1">
+          <div className="text-[14.5px] font-semibold">{p.summary}</div>
+          <div className="mt-0.5 truncate text-[12px] text-slate-500">“{p.source.subject}” · {relDay(p.source.receivedAt)}</div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <Pill tone={p.confidence > 0.8 ? 'green' : p.confidence > 0.5 ? 'amber' : 'slate'}>{Math.round(p.confidence * 100)}% sure</Pill>
+            {missing.size > 0 && <Pill tone="amber"><AlertCircle size={11} /> Needs {[...missing].map(m => LABELS[m] ?? m).join(', ').toLowerCase()}</Pill>}
+          </div>
+        </div>
+      </div>
+
+      {isHolding ? (
+        <div className="mt-3 grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 p-3 text-[12px]">
+          <div><div className="text-slate-400">Units</div><div className="num font-bold">{Number(data.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })}</div></div>
+          <div><div className="text-slate-400">Cost</div><div className="num font-bold">{data.costUnknown ? '—' : fmtMoney(data.invested)}</div></div>
+          <div><div className="text-slate-400">Price</div><div className="num font-bold">{data.price ? fmtMoney(data.price, 'INR', { decimals: 2 }) : '—'}</div></div>
+        </div>
+      ) : (
+        <>
+          <div className="no-scrollbar -mx-4 mt-3 flex gap-1.5 overflow-x-auto px-4">
+            {CHOICES.map(c => {
+              const m = section(c);
+              const on = c === sec;
+              return <button key={c} onClick={() => setSec(c)} className="pressable shrink-0 rounded-full px-3 py-1.5 text-[12px] font-semibold transition-colors" style={on ? { background: m.color, color: '#fff' } : { background: m.soft, color: m.color }}>{m.label}</button>;
+            })}
+          </div>
+          <div className="mt-3 space-y-2">
+            {fields.map(f => {
+              const isDate = /date|till|start|remindAt/i.test(f);
+              const isMoney = f === 'amount' || f === 'outstanding';
+              const need = missing.has(f) && (data[f] == null || data[f] === '');
+              return (
+                <label key={f} className={clsx('flex items-center gap-2 rounded-xl px-3 py-1.5', need ? 'bg-amber-50 ring-1 ring-amber-300' : 'bg-slate-50')}>
+                  <span className="w-20 shrink-0 text-[11.5px] font-semibold text-slate-500">{LABELS[f] ?? f}</span>
+                  {isMoney && hasMoney && (
+                    <select className="rounded-lg bg-white px-1.5 py-1 text-[12px] font-semibold" value={data.currency ?? 'INR'} onChange={e => setEdits(x => ({ ...x, currency: e.target.value }))}>
+                      {CURRENCIES.map(c => <option key={c}>{c}</option>)}
+                    </select>
+                  )}
+                  <input
+                    className="min-w-0 flex-1 bg-transparent py-1 text-[13.5px] font-semibold outline-none"
+                    type={isDate ? 'date' : isMoney ? 'text' : 'text'}
+                    inputMode={isMoney ? 'decimal' : undefined}
+                    placeholder={need ? 'Add it here' : ''}
+                    value={isDate ? String(data[f] ?? '').slice(0, 10) : data[f] ?? ''}
+                    onChange={e => setEdits(x => ({ ...x, [f]: isMoney ? (e.target.value === '' ? undefined : Number(e.target.value.replace(/,/g, ''))) : e.target.value }))}
+                  />
+                </label>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      <div className="mt-3 grid grid-cols-3 gap-2">
+        <button onClick={() => act('ignore')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl bg-slate-100 text-[13px] font-semibold text-slate-600"><X size={15} /> Ignore</button>
+        <button onClick={() => act('once')} className="pressable h-10 rounded-xl bg-slate-100 text-[13px] font-semibold text-slate-700">Just this</button>
+        <button onClick={() => act('track')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl text-[13px] font-semibold text-white" style={{ background: meta.color }}><Check size={15} /> Track</button>
+      </div>
+    </Card>
+  );
+}
+
+function LockedCard({ p }: { p: PendingItem }) {
+  const unlock = useStore(s => s.unlockPending);
+  const decide = useStore(s => s.decide);
+  const go = useStore(s => s.go);
+  const [pw, setPw] = useState('');
+  const [remember, setRemember] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(false);
+  return (
+    <Card className="p-4">
+      <div className="flex items-start gap-3">
+        <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-slate-900 text-white"><Lock size={17} /></div>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[14.5px] font-semibold">{p.locked!.filename}</div>
+          <div className="truncate text-[12px] text-slate-500">From {senderName(p.source.sender)} · {relDay(p.source.receivedAt)}</div>
+          <SourceChip source={p.source} />
+        </div>
+      </div>
+      <p className="mt-3 text-[12px] leading-relaxed text-slate-500">
+        None of the usual patterns opened this file. The password is usually in the email itself, e.g. “PAN in capitals”, “first 4 letters of your name + DDMM of birth” or “date of birth DDMMYYYY”. Type it once and Navras will use it for every future statement from this sender.
+      </p>
+      <div className={clsx('mt-3 flex items-center gap-2 rounded-2xl bg-slate-50 p-1.5 pl-3', err && 'shake ring-1 ring-red-300')}>
+        <KeyRound size={16} className="shrink-0 text-slate-400" />
+        <input className="min-w-0 flex-1 bg-transparent py-2 text-[14px] outline-none" placeholder="Statement password" value={pw} onChange={e => { setPw(e.target.value); setErr(false); }} autoCapitalize="none" autoCorrect="off" spellCheck={false} />
+        <button disabled={!pw || busy} onClick={async () => { setBusy(true); const ok = await unlock(p.id, pw, remember); setBusy(false); if (!ok) setErr(true); }} className="pressable h-10 shrink-0 rounded-xl bg-indigo-600 px-4 text-[13px] font-semibold text-white disabled:opacity-40">
+          {busy ? <Loader2 size={16} className="spin" /> : 'Open'}
+        </button>
+      </div>
+      {err && <div className="mt-1.5 text-[12px] font-semibold text-red-600">That password didn’t open it. Check capital letters and the date format.</div>}
+      <label className="mt-3 flex items-center gap-2 text-[12.5px] text-slate-600">
+        <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} className="h-4 w-4 accent-indigo-600" />
+        Remember for {p.locked!.sender} (saved encrypted on this phone)
+      </label>
+      <div className="mt-3 flex gap-2">
+        <button onClick={() => go({ name: 'settings' })} className="pressable h-9 flex-1 rounded-xl bg-slate-100 text-[12.5px] font-semibold text-slate-600">Update my PAN / DOB details</button>
+        <button onClick={() => decide(p.id, 'once')} className="pressable h-9 rounded-xl bg-slate-100 px-3 text-[12.5px] font-semibold text-slate-500">Skip</button>
+      </div>
+    </Card>
   );
 }

@@ -1,13 +1,16 @@
 import { create } from 'zustand';
 import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note } from './types';
-import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault } from './vault';
+import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob } from './vault';
 import { demoVault } from './demo';
-import { ingestRawEmail, ingestFile, type IngestResult, type IngestContext } from './ingest/pipeline';
+import { ingestRawEmail, ingestFile, unlockPdf, type IngestResult, type IngestContext } from './ingest/pipeline';
+import { convertEntity } from './convert';
+import type { SectionId, EntityType } from './types';
+import { fxFromRates } from './money';
 import { registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain } from './ingest/extract';
 import { scheduleAll } from './notify';
-import { fetchNavs, revalue } from './market';
+import { fetchNavs, revalue, fetchEquity, revalueEquity } from './market';
 
 type Phase = 'loading' | 'welcome' | 'locked' | 'ready';
 
@@ -38,9 +41,13 @@ interface State {
   update(fn: (d: VaultData) => void): Promise<void>;
   addMailbox(input: { address: string; label: string; provider: Provider; mode: Mailbox['mode'] }): Promise<Mailbox>;
   removeMailbox(id: string): Promise<void>;
-  ingestEmail(raw: Uint8Array | string, mailboxId?: string): Promise<IngestResult>;
-  ingestFiles(files: File[]): Promise<IngestResult[]>;
-  decide(pendingId: string, decision: 'track' | 'ignore' | 'once'): Promise<void>;
+  ingestEmail(raw: Uint8Array | string, mailboxId?: string, sample?: boolean): Promise<IngestResult>;
+  ingestFiles(files: File[], sample?: boolean): Promise<IngestResult[]>;
+  decide(pendingId: string, decision: 'track' | 'ignore' | 'once', edits?: { section?: SectionId; data?: Record<string, any> }): Promise<void>;
+  unlockPending(pendingId: string, password: string, remember: boolean): Promise<boolean>;
+  moveItem(type: EntityType, id: string, to: SectionId): Promise<void>;
+  clearSample(): Promise<number>;
+  refreshFx(force?: boolean): Promise<void>;
   syncAll(): Promise<void>;
   refreshPrices(): Promise<void>;
 }
@@ -66,9 +73,25 @@ function commit(d: VaultData, p: PendingItem) {
       break;
     }
     case 'holding': {
-      const existing = d.holdings.find(h => h.isin && h.isin === e.isin);
-      if (existing) Object.assign(existing, { units: e.units, invested: e.invested || existing.invested, price: e.price ?? existing.price });
-      else d.holdings.push({ ...base, ...e } as Holding);
+      const key = (h: Holding) => h.isin ? h.isin === e.isin : e.name && h.name.toLowerCase() === String(e.name).toLowerCase();
+      const existing = d.holdings.find(key);
+      const { txn, ...fields } = e;
+      if (existing && txn) {
+        // Confirmation email: add units and the transaction.
+        existing.units = +(existing.units + (fields.units ?? 0)).toFixed(4);
+        if (!existing.costUnknown) existing.invested += fields.invested ?? 0;
+        existing.transactions = [...(existing.transactions ?? []), ...(fields.transactions ?? [])];
+        if (fields.price) { existing.price = fields.price; existing.pricedAt = fields.pricedAt ?? existing.pricedAt; }
+      } else if (existing) {
+        // Statement: absolute position as of the statement date.
+        if (!existing.asOf || !fields.asOf || fields.asOf >= existing.asOf) {
+          Object.assign(existing, Object.fromEntries(Object.entries(fields).filter(([k, v]) => v != null && !(k === 'invested' && fields.costUnknown))), { source: p.source });
+          if (!fields.costUnknown) existing.costUnknown = false;
+          if (fields.transactions?.length) existing.transactions = fields.transactions;
+        }
+      } else if ((fields.units ?? 0) > 0) {
+        d.holdings.push({ ...base, ...fields } as Holding);
+      }
       break;
     }
     case 'trip': {
@@ -77,6 +100,7 @@ function commit(d: VaultData, p: PendingItem) {
     }
     case 'person': d.people.push({ ...base, ...e } as Person); break;
     case 'note': d.notes.push({ ...base, body: '', ...e } as Note); break;
+    case 'locked': break;
   }
 }
 
@@ -86,10 +110,9 @@ function applyResult(d: VaultData, r: IngestResult, mailboxId?: string) {
   for (const p of r.items) {
     if (!d.pending.some(x => x.source.messageId && x.source.messageId === p.source.messageId && x.summary === p.summary)) d.pending.unshift(p);
   }
-  if (r.learnedPassword) {
+  if (r.learnedPassword?.pattern) {
     const s = d.senders.find(x => x.sender === r.learnedPassword!.sender);
     if (s) s.pdfPasswordPattern = r.learnedPassword.pattern;
-    else d.senders.push({ sender: r.learnedPassword.sender, decision: 'track', pdfPasswordPattern: r.learnedPassword.pattern });
   }
   const now = new Date().toISOString();
   if (mailboxId) {
@@ -102,7 +125,8 @@ function applyResult(d: VaultData, r: IngestResult, mailboxId?: string) {
   }
   r.blocked.forEach(() => d.log.unshift({ at: now, text: 'Authentication email destroyed unread by the OTP firewall', kind: 'blocked' }));
   if (r.duplicates) d.log.unshift({ at: now, text: `${r.duplicates} duplicate email(s) merged across mailboxes`, kind: 'info' });
-  r.lockedPdf?.forEach(l => d.log.unshift({ at: now, text: `Could not open locked PDF "${l.filename}" — add details in Settings → Statement passwords`, kind: 'error' }));
+  r.lockedPdf?.forEach(l => d.log.unshift({ at: now, text: `Locked PDF "${l.filename}" is waiting for its password in Review`, kind: 'error' }));
+  r.log.filter(x => /no holding details|Nothing recognisable|unreadable/.test(x)).forEach(text => d.log.unshift({ at: now, text, kind: 'info' }));
   d.log = d.log.slice(0, 200);
 }
 
@@ -126,6 +150,8 @@ function healthCheck(d: VaultData) {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+const blobSaver = (dek?: CryptoKey) => dek ? async (bytes: Uint8Array) => { const id = randomId(16); await saveBlob(dek, id, bytes); return id; } : undefined;
 
 export const useStore = create<State>((set, get) => ({
   phase: 'loading',
@@ -154,6 +180,7 @@ export const useStore = create<State>((set, get) => ({
       recordHistory(data);
       set({ dek, data, phase: 'ready' });
       scheduleAll(data).catch(() => {});
+      get().refreshFx().catch(() => {});
       return true;
     } catch {
       return false;
@@ -220,47 +247,129 @@ export const useStore = create<State>((set, get) => ({
     await get().update(d => { d.mailboxes = d.mailboxes.filter(m => m.id !== id); });
   },
 
-  async ingestEmail(raw, mailboxId) {
+  async ingestEmail(raw, mailboxId, sample) {
     const d = get().data;
     const seen = new Set(d.seenMessageIds);
-    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen };
+    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek) };
     const r = await ingestRawEmail(raw, ctx);
     await get().update(v => { applyResult(v, r, mailboxId); v.seenMessageIds = [...seen].slice(-5000); });
     return r;
   },
 
-  async ingestFiles(files) {
+  async ingestFiles(files, sample) {
     const results: IngestResult[] = [];
     for (const f of files) {
       const d = get().data;
       const seen = new Set(d.seenMessageIds);
-      const r = await ingestFile({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }, { channel: 'share', identity: d.identity, senders: d.senders, seen });
+      const r = await ingestFile({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }, { channel: 'share', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek) });
       await get().update(v => { applyResult(v, r); v.seenMessageIds = [...seen].slice(-5000); });
       results.push(r);
     }
     return results;
   },
 
-  async decide(pendingId, decision) {
+  async decide(pendingId, decision, edits) {
+    const blobIds: string[] = [];
     await get().update(d => {
       const p = d.pending.find(x => x.id === pendingId);
       if (!p) return;
       d.pending = d.pending.filter(x => x.id !== pendingId);
+      if (p.locked?.blobId) blobIds.push(p.locked.blobId);
+      // Apply the user's corrections: a different category and/or filled-in fields.
+      if (edits?.section && edits.section !== p.section) {
+        p.entity = convertEntity({ ...p.entity.data, ...(edits.data ?? {}) }, edits.section);
+        p.section = edits.section;
+      } else if (edits?.data) {
+        p.entity = { ...p.entity, data: { ...p.entity.data, ...Object.fromEntries(Object.entries(edits.data).filter(([, v]) => v !== '' && v != null)) } };
+      }
       const dom = senderDomain(p.source.sender);
-      if (decision !== 'ignore') commit(d, p);
+      if (decision !== 'ignore' && p.entity.type !== 'locked') commit(d, p);
       if (decision !== 'once' && p.source.channel === 'email' && dom !== 'unknown') {
         const existing = d.senders.find(s => s.sender === dom);
-        const profile: SenderProfile = { ...(existing ?? { sender: dom }), decision: decision === 'track' ? 'track' : 'ignore', section: p.section };
+        const profile: SenderProfile = { ...(existing ?? { sender: dom }), decision: decision === 'track' ? 'track' : 'ignore', section: edits?.section ?? existing?.section ?? (p.entity.type === 'locked' ? undefined : p.section) };
         d.senders = [...d.senders.filter(s => s.sender !== dom), profile];
-        if (decision === 'track') {
-          // Auto-accept other queued items from the same sender.
-          for (const q of d.pending.filter(x => senderDomain(x.source.sender) === dom)) commit(d, q);
-          d.pending = d.pending.filter(x => senderDomain(x.source.sender) !== dom);
-        } else {
-          d.pending = d.pending.filter(x => senderDomain(x.source.sender) !== dom);
-        }
+        const same = d.pending.filter(x => senderDomain(x.source.sender) === dom && !x.locked && !(x.missing?.length));
+        if (decision === 'track') same.forEach(q => commit(d, profile.section && profile.section !== q.section ? { ...q, section: profile.section, entity: convertEntity(q.entity.data, profile.section) } : q));
+        d.pending = d.pending.filter(x => !same.includes(x));
       }
     });
+    blobIds.forEach(id => deleteBlob(id).catch(() => {}));
+  },
+
+  async unlockPending(pendingId, password, remember) {
+    const { dek, data } = get();
+    const p = data.pending.find(x => x.id === pendingId);
+    if (!dek || !p?.locked) return false;
+    const bytes = await loadBlob(dek, p.locked.blobId);
+    if (!bytes) { get().toast('The locked file is no longer on this phone — forward it again', 'err'); return false; }
+    const profile = data.senders.find(s => s.sender === p.locked!.sender);
+    const r = await unlockPdf(bytes, password.trim(), data.identity, p.source, profile?.section);
+    if (!r.ok) return false;
+    await get().update(d => {
+      d.pending = d.pending.filter(x => x.id !== pendingId);
+      if (remember) {
+        const s = d.senders.find(x => x.sender === p.locked!.sender);
+        if (s) s.pdfPassword = password.trim();
+        else d.senders.push({ sender: p.locked!.sender, decision: 'track', pdfPassword: password.trim() });
+      }
+      if (profile?.decision === 'track') r.drafts.filter(x => !(x.missing?.length)).forEach(x => commit(d, x));
+      d.pending.unshift(...r.drafts.filter(x => profile?.decision !== 'track' || x.missing?.length));
+      d.log.unshift({ at: new Date().toISOString(), text: `Opened "${p.locked!.filename}"${remember ? ' — password remembered for this sender' : ''}`, kind: 'info' });
+    });
+    await deleteBlob(p.locked.blobId).catch(() => {});
+    // Retry other locked files from the same sender with this password.
+    for (const q of get().data.pending.filter(x => x.locked && x.locked.sender === p.locked!.sender && x.id !== pendingId)) {
+      await get().unlockPending(q.id, password, false);
+    }
+    return true;
+  },
+
+  async moveItem(type, id, to) {
+    const coll: Record<string, keyof VaultData> = { card: 'cards', bill: 'bills', subscription: 'subscriptions', trip: 'trips', note: 'notes', person: 'people', holding: 'holdings' };
+    await get().update(d => {
+      const list = d[coll[type]] as any[];
+      const item = list.find(x => x.id === id);
+      if (!item) return;
+      (d as any)[coll[type]] = list.filter(x => x.id !== id);
+      const conv = convertEntity(item, to);
+      commit(d, { id: randomId(), source: item.source, section: to, summary: '', confidence: 1, entity: conv });
+      const dom = senderDomain(item.source?.sender);
+      if (item.source?.channel === 'email' && dom !== 'unknown') {
+        const s = d.senders.find(x => x.sender === dom);
+        if (s) s.section = to; else d.senders.push({ sender: dom, decision: 'track', section: to });
+      }
+    });
+    get().toast('Moved. Future emails from this sender will go there too.');
+  },
+
+  async clearSample() {
+    let n = 0;
+    await get().update(d => {
+      const isSample = (x: { source?: { sample?: boolean } }) => !!x.source?.sample;
+      for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending'] as const) {
+        const before = (d[k] as any[]).length;
+        (d as any)[k] = (d[k] as any[]).filter(x => !isSample(x));
+        n += before - (d[k] as any[]).length;
+      }
+      const sampleMb = d.mailboxes.filter(m => (m as any).sample);
+      n += sampleMb.length;
+      d.mailboxes = d.mailboxes.filter(m => !(m as any).sample);
+      if (d.settings.demo) { d.history = []; d.senders = d.senders.filter(s => !(s as any).sample); d.log = []; }
+      d.settings.demo = false;
+    });
+    return n;
+  },
+
+  async refreshFx(force) {
+    const { data } = get();
+    if (!data.settings.relayUrl) return;
+    if (!force && data.fx?.at && Date.now() - new Date(data.fx.at).getTime() < 12 * 3600e3) return;
+    try {
+      const r = await fetch(`${data.settings.relayUrl.replace(/\/$/, '')}/v1/market/fx`);
+      if (!r.ok) return;
+      const fx = fxFromRates(await r.json());
+      await get().update(d => { d.fx = fx; });
+    } catch { /* offline — keep previous/fallback rates */ }
   },
 
   async syncAll() {
@@ -293,14 +402,15 @@ export const useStore = create<State>((set, get) => ({
 
   async refreshPrices() {
     const { data } = get();
-    if (!data.settings.relayUrl) { get().toast('Prices refresh via the relay’s public NAV cache — add a relay URL in Settings', 'warn'); return; }
-    try {
-      const navs = await fetchNavs(data.settings.relayUrl);
-      const r = revalue(data.holdings, navs);
-      await get().update(d => { d.holdings = r.holdings; recordHistory(d); });
-      get().toast(`${r.updated} holdings revalued with latest NAV`);
-    } catch (e: any) {
-      get().toast(e.message, 'err');
-    }
+    if (!data.settings.relayUrl) { get().toast('Prices come from the relay’s public price files — add a relay URL in Settings', 'warn'); return; }
+    let mf = 0, eq = 0;
+    const errors: string[] = [];
+    let holdings = data.holdings;
+    try { const r = revalue(holdings, await fetchNavs(data.settings.relayUrl)); holdings = r.holdings; mf = r.updated; } catch (e: any) { errors.push(e.message); }
+    try { const r = revalueEquity(holdings, await fetchEquity(data.settings.relayUrl)); holdings = r.holdings; eq = r.updated; } catch (e: any) { errors.push(e.message); }
+    await get().update(d => { d.holdings = holdings; recordHistory(d); });
+    await get().refreshFx(true);
+    if (mf + eq) get().toast(`Updated ${mf} fund${mf === 1 ? '' : 's'} and ${eq} stock/ETF/SGB price${eq === 1 ? '' : 's'}`);
+    else get().toast(errors[0] ?? 'No holdings matched today’s price files (they need an ISIN)', errors.length ? 'err' : 'warn');
   }
 }));

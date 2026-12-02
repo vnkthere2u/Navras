@@ -63,11 +63,11 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
         switch (kind) {
           case 'note': need('title', 'Title'); d.notes.unshift({ ...base(), title: f.title, body: f.body ?? '', expiry: f.expiry || undefined, color: f.color as any }); break;
           case 'reminder': need('title', 'Title'); d.notes.unshift({ ...base(), title: f.title, body: f.body ?? '', remindAt: `${f.date}T${f.time || '09:00'}`, color: 'violet' }); break;
-          case 'medicine': need('name', 'Name'); d.medicines.push({ ...base(), name: f.name, dose: f.dose ?? '', times: f.times.split(/[,\s]+/).filter(t => /^\d{2}:\d{2}$/.test(t)), startDate: f.date, endDate: f.endDate || undefined, withFood: f.withFood as any, stock: num('stock'), taken: {} }); break;
+          case 'medicine': need('name', 'Name'); if (f.days === '') { toast('Pick at least one day', 'warn'); throw 0; } d.medicines.push({ ...base(), name: f.name, times: f.times.split(/[,\s]+/).map(t => t.padStart(5, '0')).filter(t => /^\d{2}:\d{2}$/.test(t)), days: (f.days ?? '0123456').split('').map(Number), startDate: f.date, endDate: f.endDate || undefined, withFood: f.withFood as any, stock: num('stock'), taken: {} }); break;
           case 'person': need('name', 'Name'); d.people.push({ ...base(), name: f.name, relation: f.relation, ...(f.occasion === 'anniversary' ? { anniversary: f.date } : { birthday: f.date }) }); break;
-          case 'bill': need('payee', 'Payee'); d.bills.push({ ...base(), payee: f.payee, amount: num('amount'), dueDate: f.date, category: f.category as any, recurring: (f.recurring as any) || 'monthly' }); break;
-          case 'subscription': need('merchant', 'Name'); d.subscriptions.push({ ...base(), merchant: f.merchant, amount: num('amount'), cycle: f.cycle as any, renewsOn: f.date, store: 'direct', active: true }); break;
-          case 'card': need('institution', 'Bank'); d.cards.push({ ...base(), kind: 'credit_card', institution: f.institution, last4: f.last4, outstanding: num('amount'), minDue: num('minDue'), dueDate: f.date, limit: num('limit') }); break;
+          case 'bill': need('payee', 'Payee'); d.bills.push({ ...base(), payee: f.payee, amount: num('amount'), currency: f.currency ?? 'INR', dueDate: f.date, category: f.category as any, recurring: (f.recurring as any) || 'monthly' }); break;
+          case 'subscription': need('merchant', 'Name'); d.subscriptions.push({ ...base(), merchant: f.merchant, amount: num('amount'), currency: f.currency ?? 'INR', cycle: f.cycle as any, renewsOn: f.date, validTill: f.date, autoRenew: true, store: 'direct', active: true }); break;
+          case 'card': need('institution', 'Bank'); d.cards.push({ ...base(), kind: 'credit_card', institution: f.institution, last4: f.last4, currency: f.currency ?? 'INR', outstanding: num('amount'), minDue: num('minDue'), dueDate: f.date, limit: num('limit') }); break;
           case 'holding': need('name', 'Name'); d.holdings.push({ ...base(), assetClass: f.assetClass as any, name: f.name, isin: f.isin?.toUpperCase() || undefined, platform: f.platform, units: num('units') ?? 0, invested: num('invested') ?? 0, price: num('price'), pricedAt: todayIso(), transactions: num('invested') ? [{ date: f.date, amount: -(num('invested') ?? 0) }] : [] }); break;
           case 'trip': need('title', 'Title'); d.trips.push({ ...base(), mode: f.mode as any, title: f.title, pnr: f.pnr, number: f.number, carrier: f.carrier, start: f.time ? `${f.date}T${f.time}:00` : f.date, from: f.from?.toUpperCase(), to: f.to?.toUpperCase() }); break;
         }
@@ -78,7 +78,7 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
   };
 
   const date = (label = 'Date') => <Field label={label}><input className="field" type="date" value={f.date} onChange={set('date')} /></Field>;
-  const amount = (label = 'Amount (₹)') => <Field label={label}><input className="field" inputMode="decimal" value={f.amount ?? ''} onChange={set('amount')} /></Field>;
+  const amount = (label = 'Amount') => <Field label={label}><div className="flex gap-2"><select className="field !w-[88px] shrink-0" value={f.currency ?? 'INR'} onChange={set('currency')}>{['INR', 'USD', 'AED', 'EUR', 'GBP', 'SGD', 'SAR', 'QAR', 'AUD', 'CAD'].map(c => <option key={c}>{c}</option>)}</select><input className="field" inputMode="decimal" value={f.amount ?? ''} onChange={set('amount')} /></div></Field>;
 
   return (
     <div className="space-y-3.5">
@@ -94,10 +94,22 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
       </>}
       {kind === 'medicine' && <>
         <Field label="Medicine"><input className="field" value={f.name ?? ''} onChange={set('name')} autoFocus /></Field>
-        <div className="grid grid-cols-2 gap-3"><Field label="Dose"><input className="field" placeholder="500 mg" value={f.dose ?? ''} onChange={set('dose')} /></Field><Field label="Tablets in stock"><input className="field" inputMode="numeric" value={f.stock ?? ''} onChange={set('stock')} /></Field></div>
         <Field label="Times (comma separated)" hint="e.g. 08:30, 20:30"><input className="field" value={f.times} onChange={set('times')} /></Field>
+        <Field label="Days">
+          <div className="flex gap-1.5">
+            {['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((d, i) => {
+              const days = (f.days ?? '0123456').split('').map(Number);
+              const on = days.includes(i);
+              return <button key={i} type="button" onClick={() => setF(x => ({ ...x, days: (on ? days.filter(z => z !== i) : [...days, i]).sort().join('') }))} className={`h-10 flex-1 rounded-xl text-[13px] font-bold transition-colors ${on ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-400'}`}>{d}</button>;
+            })}
+          </div>
+          <div className="mt-2 flex gap-2 text-[12px] font-semibold">
+            {[['Every day', '0123456'], ['Weekdays', '12345'], ['Weekends', '06'], ['Once a week', String(new Date().getDay())]].map(([l, v]) => <button key={l} type="button" onClick={() => setF(x => ({ ...x, days: v }))} className="rounded-full bg-slate-100 px-2.5 py-1 text-slate-600">{l}</button>)}
+          </div>
+        </Field>
         <Segmented value={f.withFood as 'before' | 'after' | 'any'} onChange={v => setF(x => ({ ...x, withFood: v }))} options={[{ value: 'before', label: 'Before food' }, { value: 'after', label: 'After food' }, { value: 'any', label: 'Any time' }]} />
         <div className="grid grid-cols-2 gap-3">{date('Start')}<Field label="End (optional)"><input className="field" type="date" value={f.endDate ?? ''} onChange={set('endDate')} /></Field></div>
+        <Field label="Tablets in stock (optional)" hint="We’ll remind you to refill"><input className="field" inputMode="numeric" value={f.stock ?? ''} onChange={set('stock')} /></Field>
       </>}
       {kind === 'person' && <>
         <Field label="Name"><input className="field" value={f.name ?? ''} onChange={set('name')} autoFocus /></Field>
@@ -113,12 +125,12 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
       </>}
       {kind === 'subscription' && <>
         <Field label="Service"><input className="field" value={f.merchant ?? ''} onChange={set('merchant')} autoFocus /></Field>
-        <div className="grid grid-cols-2 gap-3">{amount()}{date('Next renewal')}</div>
+        <div className="grid grid-cols-2 gap-3">{amount()}{date('Valid till / renews on')}</div>
         <Segmented value={f.cycle as 'monthly' | 'quarterly' | 'yearly'} onChange={v => setF(x => ({ ...x, cycle: v }))} options={[{ value: 'monthly', label: 'Monthly' }, { value: 'quarterly', label: 'Quarterly' }, { value: 'yearly', label: 'Yearly' }]} />
       </>}
       {kind === 'card' && <>
         <div className="grid grid-cols-2 gap-3"><Field label="Bank"><input className="field" value={f.institution ?? ''} onChange={set('institution')} autoFocus /></Field><Field label="Last 4 digits"><input className="field" inputMode="numeric" maxLength={4} value={f.last4 ?? ''} onChange={set('last4')} /></Field></div>
-        <div className="grid grid-cols-2 gap-3">{amount('Outstanding (₹)')}<Field label="Minimum due (₹)"><input className="field" inputMode="decimal" value={f.minDue ?? ''} onChange={set('minDue')} /></Field></div>
+        <div className="grid grid-cols-2 gap-3">{amount('Outstanding')}<Field label="Minimum due (₹)"><input className="field" inputMode="decimal" value={f.minDue ?? ''} onChange={set('minDue')} /></Field></div>
         <div className="grid grid-cols-2 gap-3">{date('Due date')}<Field label="Credit limit (₹)"><input className="field" inputMode="decimal" value={f.limit ?? ''} onChange={set('limit')} /></Field></div>
       </>}
       {kind === 'holding' && <>

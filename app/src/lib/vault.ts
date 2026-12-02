@@ -61,3 +61,23 @@ export async function importVaultFile(text: string): Promise<void> {
 export async function wipeVault(): Promise<void> {
   await del(KEY);
 }
+
+// ---------- Encrypted blobs (locked statement PDFs waiting for a password) ----------
+
+const BLOB = (id: string) => `navras.blob.${id}`;
+
+export async function saveBlob(dek: CryptoKey, id: string, bytes: Uint8Array): Promise<void> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, dek, bytes.slice());
+  await set(BLOB(id), { iv, ct: new Uint8Array(ct) });
+}
+
+export async function loadBlob(dek: CryptoKey, id: string): Promise<Uint8Array | undefined> {
+  const rec = (await get(BLOB(id))) as { iv: Uint8Array<ArrayBuffer>; ct: Uint8Array<ArrayBuffer> } | undefined;
+  if (!rec) return undefined;
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, dek, rec.ct));
+}
+
+export async function deleteBlob(id: string): Promise<void> {
+  await del(BLOB(id));
+}

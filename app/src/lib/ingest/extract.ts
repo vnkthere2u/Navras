@@ -1,67 +1,153 @@
-// Sender-agnostic extraction: classify an email into a section and pull structured fields
-// using language-level heuristics that work for any bank, biller, airline or merchant.
+// Sender-agnostic extraction: classify an email/statement into a section and pull structured
+// fields using language-level heuristics that work for any bank, biller, airline or merchant.
 
 import type { SectionId, EntityType } from '../types';
+import { parseMoney, allMoney, dominantCurrency, type Money } from '../money';
 
 const MONTHS: Record<string, number> = {
   jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, sept: 8, oct: 9, nov: 10, dec: 11
 };
+const MONTH_RE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const iso = (y: number, m: number, d: number) => {
   const dt = new Date(Date.UTC(y, m, d));
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m || dt.getUTCDate() !== d) return undefined;
+  if (y < 1900 || y > 2100) return undefined;
   return `${y}-${pad(m + 1)}-${pad(d)}`;
 };
 const fixYear = (y: number) => (y < 100 ? 2000 + y : y);
+const mon = (s: string) => MONTHS[s.slice(0, 4).toLowerCase()] ?? MONTHS[s.slice(0, 3).toLowerCase()];
 
-/** Parse the first date in a string. Indian ordering (DD/MM) is assumed for numeric dates. */
+const DATE_PATTERNS: { re: RegExp; f: (m: RegExpMatchArray) => string | undefined }[] = [
+  { re: /\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/, f: m => iso(+m[1], +m[2] - 1, +m[3]) },
+  { re: new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?(?:\\s+of)?[\\s\\-/.,']*${MONTH_RE}[\\s\\-/.,']*(\\d{4}|\\d{2})\\b`, 'i'), f: m => iso(fixYear(+m[3]), mon(m[2]), +m[1]) },
+  { re: new RegExp(`\\b${MONTH_RE}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'i'), f: m => iso(+m[3], mon(m[1]), +m[2]) },
+  { re: /\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4}|\d{2})\b/, f: m => iso(fixYear(+m[3]), +m[2] - 1, +m[1]) }
+];
+
+/** First date in a string. Indian ordering (DD/MM) is assumed for numeric dates. */
 export function parseDate(s: string): string | undefined {
-  let m: RegExpMatchArray | null;
-  if ((m = s.match(/\b(20\d{2})-(\d{2})-(\d{2})/))) return iso(+m[1], +m[2] - 1, +m[3]);
-  if ((m = s.match(/\b(\d{1,2})[\s\-/.]*([A-Za-z]{3,9})[\s\-/.,']*(\d{2,4})\b/))) {
-    const mo = MONTHS[m[2].slice(0, 4).toLowerCase()] ?? MONTHS[m[2].slice(0, 3).toLowerCase()];
-    if (mo !== undefined) return iso(fixYear(+m[3]), mo, +m[1]);
+  let best: { i: number; v: string } | undefined;
+  for (const p of DATE_PATTERNS) {
+    const m = s.match(p.re);
+    if (!m || m.index === undefined) continue;
+    const v = p.f(m);
+    if (v && (!best || m.index < best.i)) best = { i: m.index, v };
   }
-  if ((m = s.match(/\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/))) {
-    const mo = MONTHS[m[1].slice(0, 3).toLowerCase()];
-    if (mo !== undefined) return iso(+m[3], mo, +m[2]);
-  }
-  if ((m = s.match(/\b(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})\b/))) return iso(fixYear(+m[3]), +m[2] - 1, +m[1]);
-  return undefined;
+  return best?.v;
 }
 
-const AMOUNT = /(?:₹|rs\.?|inr|r\$)\s*([0-9][0-9,]*(?:\.\d{1,2})?)|([0-9][0-9,]*\.\d{2})\s*(?:₹|inr)?/i;
+/** All dates in a string, in order of appearance. */
+export function allDates(s: string): { index: number; date: string }[] {
+  const out: { index: number; date: string }[] = [];
+  for (const p of DATE_PATTERNS) {
+    const g = new RegExp(p.re.source, p.re.flags.includes('g') ? p.re.flags : p.re.flags + 'g');
+    for (const m of s.matchAll(g)) {
+      const v = p.f(m);
+      if (v && !out.some(o => Math.abs(o.index - m.index!) < 4)) out.push({ index: m.index!, date: v });
+    }
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
 
+/** Backwards-compatible amount-only parser. */
 export function parseAmount(s: string): number | undefined {
-  const m = s.match(AMOUNT);
-  const raw = m?.[1] ?? m?.[2];
-  if (!raw) return undefined;
-  const n = Number(raw.replace(/,/g, ''));
-  return Number.isFinite(n) ? n : undefined;
+  return parseMoney(s)?.amount;
 }
 
-/** Find a value that follows one of the labels within a short window (same line or next line). */
-function afterLabel<T>(text: string, labels: RegExp[], parse: (s: string) => T | undefined, window = 90): T | undefined {
+type Kind = 'date' | 'money';
+
+/**
+ * Find a value for any of the labels. Handles three layouts:
+ *  1. "Label: value" on the same line (within a short window)
+ *  2. "Label" on one line, value on the next line
+ *  3. Table header row with several labels, values in the next row in the same order
+ */
+function findLabeled(text: string, labels: RegExp[], kind: Kind, cur: string): any {
+  const parse = (s: string) => (kind === 'date' ? parseDate(s) : parseMoney(s, cur));
+  const lines = text.split('\n');
   for (const label of labels) {
-    const re = new RegExp(label.source, 'gi');
-    let m: RegExpExecArray | null;
-    while ((m = re.exec(text))) {
-      const v = parse(text.slice(m.index + m[0].length, m.index + m[0].length + window));
-      if (v !== undefined) return v;
+    const re = new RegExp(label.source, 'i');
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const m = line.match(re);
+      if (!m || m.index === undefined) continue;
+      const after = line.slice(m.index + m[0].length);
+      // 1. same line, skipping other labels' words, e.g. "Due Date : 15 Dec 2026"
+      const inline = parse(after.slice(0, 70));
+      // Guard: in a header row the "inline" value may belong to the next row, so prefer table logic
+      const headerish = countLabels(line) >= 2 && !/\d/.test(after.slice(0, 12));
+      if (inline !== undefined && !headerish) return inline;
+      // 2/3. next non-empty line(s)
+      for (let j = i + 1; j < Math.min(lines.length, i + 3); j++) {
+        if (!lines[j].trim()) continue;
+        const v = tableValue(line, m.index, lines[j], kind, cur);
+        if (v !== undefined) return v;
+        break;
+      }
+      if (inline !== undefined) return inline;
     }
   }
   return undefined;
 }
 
-export const labeled = {
-  totalDue: (t: string) => afterLabel(t, [/total\s+(amount\s+)?(due|payable|outstanding)/, /amount\s+(due|payable)/, /closing\s+balance/, /bill\s+amount/, /net\s+payable/, /premium\s+(amount|due)/, /total\s+amount/], parseAmount),
-  minDue: (t: string) => afterLabel(t, [/min(imum)?\.?\s+(amount\s+)?due/, /minimum\s+payment/], parseAmount),
-  dueDate: (t: string) => afterLabel(t, [/(payment\s+)?due\s+(date|by|on)/, /pay\s+by/, /last\s+date(\s+of\s+payment)?/, /renew(s|al)?\s+(date|on)/, /next\s+(billing|payment|renewal)\s+date/], parseDate),
-  statementDate: (t: string) => afterLabel(t, [/statement\s+date/, /bill\s+date/, /invoice\s+date/], parseDate),
-  creditLimit: (t: string) => afterLabel(t, [/(total\s+)?credit\s+limit/], parseAmount),
-  amountPaid: (t: string) => afterLabel(t, [/amount\s+(paid|charged|debited)/, /you\s+(paid|were\s+charged)/, /total\s+(paid|charged)/, /order\s+total/, /grand\s+total/, /^total/m], parseAmount)
+const HEADER_WORDS = /(due date|payment due|amount due|total due|minimum|min\.? amount|statement date|credit limit|available|bill date|bill amount|amount payable|previous balance|total amount|payable by|pay by)/gi;
+const countLabels = (s: string) => (s.match(HEADER_WORDS) ?? []).length;
+
+function tableValue(header: string, labelIndex: number, row: string, kind: Kind, cur: string): any {
+  const heads = [...header.matchAll(HEADER_WORDS)].map(m => m.index!);
+  const col = Math.max(0, heads.filter(h => h <= labelIndex + 2).length - 1);
+  // Values in order of appearance in the row
+  const values: { i: number; kind: Kind; v: any }[] = [];
+  for (const d of allDates(row)) values.push({ i: d.index, kind: 'date', v: d.date });
+  const moneyRe = /(?:₹|rs\.?|inr|usd|us\$|aed|eur|€|£|\$)?\s?([0-9]{1,3}(?:,[0-9]{2,3})+(?:\.\d{1,2})?|[0-9]+\.\d{2})(?:\s?(?:dr|cr))?/gi;
+  for (const m of row.matchAll(moneyRe)) {
+    if (values.some(v => v.kind === 'date' && m.index! >= v.i && m.index! < v.i + 11)) continue;
+    const money = parseMoney(m[0], cur) ?? parseMoney(m[1], cur);
+    if (money) values.push({ i: m.index!, kind: 'money', v: money });
+  }
+  values.sort((a, b) => a.i - b.i);
+  if (heads.length >= 2 && values.length >= heads.length - 1) {
+    const v = values[col];
+    if (v && v.kind === kind) return v.v;
+  }
+  const first = values.find(v => v.kind === kind);
+  return heads.length < 2 ? first?.v : undefined;
+}
+
+const L = {
+  totalDue: [/total\s+(?:amount\s+)?(?:due|payable|outstanding)/, /net\s+(?:amount\s+)?payable/, /amount\s+(?:due|payable)/, /payable\s+amount/, /bill\s+amount/, /current\s+(?:bill|dues)/, /closing\s+balance/, /premium\s+(?:amount|due|payable)/, /installment\s+amount|emi\s+amount/, /total\s+amount/, /balance\s+due/],
+  minDue: [/min(?:imum)?\.?\s+(?:amount\s+)?(?:due|payable)/, /minimum\s+payment/],
+  dueDate: [/(?:payment\s+)?due\s+date/, /due\s+(?:on|by)/, /pay(?:able)?\s+(?:by|before|on\s+or\s+before)/, /on\s+or\s+before/, /last\s+date(?:\s+(?:of|for)\s+payment)?/, /payment\s+date/, /premium\s+due/, /due\s+for\s+payment\s+on/],
+  statementDate: [/statement\s+date/, /bill(?:ing)?\s+date/, /invoice\s+date/, /statement\s+period/],
+  creditLimit: [/(?:total\s+)?credit\s+limit/],
+  amountPaid: [/(?:grand\s+)?total\s+(?:paid|charged|amount)/, /amount\s+(?:paid|charged|debited)/, /you\s+(?:paid|were\s+charged)/, /order\s+total/, /grand\s+total/, /total\s*(?:\(incl\.?[^)]*\))?\s*:/, /price/, /charged/],
+  validTill: [/valid\s+(?:till|until|upto|up\s+to|through|thru)/, /expir(?:es|y|ing)\s*(?:on|date)?/, /(?:will\s+)?(?:auto[\s-]?)?renews?\s*(?:on|date)?/, /renewal\s+date/, /next\s+(?:billing|payment|charge|renewal)\s*(?:date|on)?/, /access\s+(?:until|till)/, /subscription\s+(?:ends|end\s+date)/, /plan\s+(?:ends|end\s+date|expiry)/, /membership\s+(?:valid|expires)/, /active\s+(?:until|till)/]
 };
+
+export const labeled = {
+  totalDue: (t: string, c = 'INR'): Money | undefined => findLabeled(t, L.totalDue, 'money', c),
+  minDue: (t: string, c = 'INR'): Money | undefined => findLabeled(t, L.minDue, 'money', c),
+  dueDate: (t: string): string | undefined => findLabeled(t, L.dueDate, 'date', 'INR'),
+  statementDate: (t: string): string | undefined => findLabeled(t, L.statementDate, 'date', 'INR'),
+  creditLimit: (t: string, c = 'INR'): Money | undefined => findLabeled(t, L.creditLimit, 'money', c),
+  amountPaid: (t: string, c = 'INR'): Money | undefined => findLabeled(t, L.amountPaid, 'money', c),
+  validTill: (t: string): string | undefined => {
+    const range = t.match(new RegExp(`(?:billing|subscription|service|membership|plan)\\s+period[^\\n]{0,40}`, 'i'));
+    if (range) {
+      const ds = allDates(t.slice(range.index!, range.index! + 120));
+      if (ds.length >= 2) return ds[1].date;
+    }
+    return findLabeled(t, L.validTill, 'date', 'INR');
+  }
+};
+
+/** The most plausible total when no label matched: the largest amount in the main body. */
+function largestMoney(t: string, cur: string): Money | undefined {
+  const xs = allMoney(t.slice(0, 5000)).filter(m => m.currency === cur || cur === 'INR');
+  return xs.sort((a, b) => b.amount - a.amount)[0];
+}
 
 export function findLast4(t: string): string | undefined {
   return t.match(/(?:(?:[x*•]{2,}[\s-]*)+|ending\s+(?:in|with)?\s*|card\s+no\.?\s*[:\-]?\s*(?:\d{4,6}[\s*x•-]*)?)(\d{4})\b/i)?.[1];
@@ -79,11 +165,11 @@ export function findFlight(t: string): { number: string; from?: string; to?: str
 // ---------- Classification ----------
 
 const SIGNALS: Record<Exclude<SectionId, 'today' | 'people' | 'notes'>, RegExp[]> = {
-  money: [/credit\s+card/i, /card\s+statement/i, /total\s+amount\s+due/i, /minimum\s+amount\s+due/i, /credit\s+limit/i, /account\s+statement/i, /reward\s+points/i],
-  investments: [/consolidated\s+account\s+statement/i, /\bCAS\b/, /folio/i, /\bNAV\b/, /contract\s+note/i, /demat/i, /holding\s+statement/i, /\bSIP\b/, /mutual\s+fund/i, /units\s+allotted/i, /\bISIN\b/i],
-  subscriptions: [/subscription/i, /renew(al|ed|s)?/i, /membership/i, /google\s+play/i, /app\s+store|apple\s+(services|media)/i, /your\s+plan/i, /recurring/i, /auto[\s-]?renew/i, /billing\s+cycle/i],
+  money: [/credit\s+card/i, /card\s+statement/i, /total\s+amount\s+due/i, /minimum\s+amount\s+due/i, /credit\s+limit/i, /reward\s+points/i],
+  investments: [/consolidated\s+account\s+statement/i, /\bCAS\b/, /folio/i, /\bNAV\b/, /contract\s+note/i, /demat/i, /holding\s+statement/i, /\bSIP\b/, /mutual\s+fund/i, /units\s+allotted/i, /\bISIN\b/i, /redemption/i],
+  subscriptions: [/subscription/i, /renew(al|ed|s)?/i, /membership/i, /google\s+play/i, /app\s+store|apple\s+(services|media)/i, /your\s+plan/i, /recurring/i, /auto[\s-]?renew/i, /billing\s+cycle/i, /\/\s?(mo|month|yr|year)\b/i],
   travel: [/e-?ticket/i, /\bPNR\b/, /boarding\s+pass/i, /itinerary/i, /flight/i, /booking\s+confirm/i, /hotel/i, /web\s+check-?in/i, /IRCTC/i, /reservation/i, /departure/i],
-  bills: [/\bbill\b/i, /invoice/i, /premium/i, /\bEMI\b/i, /electricity/i, /broadband|fibre|fiber/i, /postpaid/i, /insurance/i, /\brent\b/i, /property\s+tax/i, /gas\s+connection/i, /water\s+bill/i, /school\s+fee/i],
+  bills: [/\bbill\b/i, /invoice/i, /premium/i, /\bEMI\b/i, /electricity/i, /broadband|fibre|fiber/i, /postpaid/i, /insurance/i, /\brent\b/i, /property\s+tax/i, /gas\s+connection/i, /water\s+bill/i, /school\s+fee/i, /due\s+date/i],
   health: [/appointment/i, /lab\s+report/i, /prescription/i, /pharmacy/i, /diagnostic/i, /consultation/i, /vaccin/i]
 };
 
@@ -93,8 +179,8 @@ export function classify(subject: string, text: string): { section: SectionId; s
   for (const [sec, res] of Object.entries(SIGNALS)) {
     scores[sec] = res.reduce((s, re) => s + (re.test(subject) ? 3 : 0) + (re.test(head) ? 1 : 0), 0);
   }
-  // Disambiguation: a card statement mentions "bill"/"premium" often; an OTT receipt mentions "plan".
   if (scores.money >= 4) scores.bills -= 2;
+  if (scores.subscriptions >= 4 && !/\bbill\b|due\s+date/i.test(subject)) scores.bills -= 1;
   const best = Object.entries(scores).sort((a, b) => b[1] - a[1])[0];
   return { section: (best && best[1] > 0 ? best[0] : 'notes') as SectionId, scores };
 }
@@ -117,34 +203,63 @@ export interface Extracted {
   confidence: number;
   summary: string;
   entity: { type: EntityType; data: any };
+  missing?: string[];
 }
 
-/** Build a draft entity from free text. JSON-LD (handled upstream) takes precedence. */
-export function extractGeneric(from: string | undefined, subject: string, text: string, receivedAt?: string): Extracted {
-  const { section, scores } = classify(subject, text);
-  const best = scores[section] ?? 0;
-  const confidence = Math.min(0.95, 0.25 + best * 0.08);
+const addCycle = (iso: string, cycle: string) => {
+  const d = new Date(iso.slice(0, 10) + 'T00:00:00Z');
+  if (cycle === 'weekly') d.setUTCDate(d.getUTCDate() + 7);
+  else if (cycle === 'monthly') d.setUTCMonth(d.getUTCMonth() + 1);
+  else if (cycle === 'quarterly') d.setUTCMonth(d.getUTCMonth() + 3);
+  else if (cycle === 'yearly') d.setUTCFullYear(d.getUTCFullYear() + 1);
+  else return undefined;
+  return d.toISOString().slice(0, 10);
+};
+
+export function detectCycle(t: string): 'weekly' | 'monthly' | 'quarterly' | 'yearly' | 'unknown' {
+  if (/annual|yearly|per\s+year|\/\s?yr|\/\s?year|12\s+months|1\s+year/i.test(t)) return 'yearly';
+  if (/quarter|3\s+months/i.test(t)) return 'quarterly';
+  if (/weekly|per\s+week|\/\s?wk/i.test(t)) return 'weekly';
+  if (/month|\/\s?mo\b/i.test(t)) return 'monthly';
+  return 'unknown';
+}
+
+/** Build a draft entity for a given section from free text. */
+export function buildEntity(section: SectionId, from: string | undefined, subject: string, text: string, receivedAt?: string): Extracted | undefined {
   const who = senderName(from);
   const all = `${subject}\n${text}`;
+  const cur = dominantCurrency(all);
+  const conf = 0.6;
 
   if (section === 'money') {
+    const total = labeled.totalDue(all, cur);
     const data = {
-      kind: 'credit_card', institution: who, last4: findLast4(all),
-      outstanding: labeled.totalDue(all), minDue: labeled.minDue(all),
-      dueDate: labeled.dueDate(all), statementDate: labeled.statementDate(all), limit: labeled.creditLimit(all)
+      kind: 'credit_card', institution: who, last4: findLast4(all), currency: total?.currency ?? cur,
+      outstanding: total?.amount, minDue: labeled.minDue(all, cur)?.amount,
+      dueDate: labeled.dueDate(all), statementDate: labeled.statementDate(all), limit: labeled.creditLimit(all, cur)?.amount
     };
-    return { section, confidence, entity: { type: 'card', data }, summary: `${who} card${data.last4 ? ' ••' + data.last4 : ''} statement` };
+    const missing = (['outstanding', 'dueDate'] as const).filter(k => data[k] == null);
+    return { section, confidence: missing.length ? 0.55 : 0.85, entity: { type: 'card', data }, summary: `${who} card${data.last4 ? ' ••' + data.last4 : ''} statement`, missing };
   }
   if (section === 'subscriptions') {
     const store = /google\s*play/i.test(all) ? 'google_play' : /app\s*store|apple/i.test(all) ? 'app_store' : 'direct';
-    const merchant = store !== 'direct' ? (all.match(/(?:subscription to|subscribed to|renewal of|for)\s+([A-Z][\w+ .&'-]{2,40}?)(?:\s+(?:has|is|will|on|at|for|\(|-)|[.,\n])/)?.[1] ?? who) : who;
-    const cycle = /annual|yearly|per\s+year|\/yr|12\s+months/i.test(all) ? 'yearly' : /quarter|3\s+months/i.test(all) ? 'quarterly' : /week/i.test(all) ? 'weekly' : /month|\/mo/i.test(all) ? 'monthly' : 'unknown';
-    const data = { merchant: merchant.trim(), amount: labeled.amountPaid(all) ?? parseAmount(all), cycle, lastCharged: receivedAt?.slice(0, 10), renewsOn: labeled.dueDate(all), store, active: !/cancel(l)?ed|expired/i.test(subject) };
-    return { section, confidence, entity: { type: 'subscription', data }, summary: `${data.merchant} subscription` };
+    const named = all.match(/(?:subscription to|subscribed to|renewal of|membership (?:for|of)|your)\s+([A-Z][\w+ .&'-]{2,40}?)(?:\s+(?:subscription|membership|plan|has|is|will|on|at|for|\(|-)|[.,\n:])/)?.[1];
+    const merchant = (store !== 'direct' ? named ?? who : who).trim();
+    const cycle = detectCycle(all);
+    const perPeriod = all.match(/(?:[₹$€£]|AED|USD|INR|Rs\.?)\s?[\d,.]+\s?\/\s?(?:mo|month|yr|year)/i);
+    const money = labeled.amountPaid(all, cur) ?? (perPeriod ? parseMoney(perPeriod[0], cur) : undefined) ?? largestMoney(all, cur);
+    const lastCharged = receivedAt?.slice(0, 10);
+    let validTill = labeled.validTill(all);
+    let validEstimated = false;
+    if (!validTill && lastCharged && cycle !== 'unknown') { validTill = addCycle(lastCharged, cycle); validEstimated = true; }
+    const cancelled = /cancel(?:l)?ed|has\s+expired|subscription\s+ended/i.test(all);
+    const data = { merchant, amount: money?.amount, currency: money?.currency ?? cur, cycle, lastCharged, validTill, renewsOn: cancelled ? undefined : validTill, validEstimated, autoRenew: !cancelled && !/will\s+not\s+renew|auto[\s-]?renew(?:al)?\s+(?:is\s+)?off/i.test(all), store, active: !cancelled };
+    const missing = (['amount', 'validTill'] as const).filter(k => data[k] == null);
+    return { section, confidence: missing.length ? 0.55 : 0.85, entity: { type: 'subscription', data }, summary: `${merchant} subscription`, missing };
   }
   if (section === 'travel') {
     const fl = findFlight(all);
-    const start = afterLabel(all, [/depart(ure|s)?/, /journey\s+date/, /date\s+of\s+(travel|journey)/, /check-?in/, /travel\s+date/], parseDate) ?? parseDate(all);
+    const start = findLabeled(all, [/depart(?:ure|s)?/, /journey\s+date/, /date\s+of\s+(?:travel|journey)/, /check-?in/, /travel\s+date/], 'date', cur) ?? parseDate(all);
     const train = /IRCTC|train\s+no/i.test(all);
     const data = {
       mode: train ? 'train' : /hotel|check-?in date|stay/i.test(all) && !fl ? 'hotel' : 'flight',
@@ -152,20 +267,30 @@ export function extractGeneric(from: string | undefined, subject: string, text: 
       carrier: who, number: train ? all.match(/train\s+no\.?\s*[:\-]?\s*(\d{5})/i)?.[1] : fl?.number,
       pnr: findPnr(all), from: fl?.from, to: fl?.to, start
     };
-    return { section, confidence, entity: { type: 'trip', data }, summary: `${data.title}${data.pnr ? ' · PNR ' + data.pnr : ''}` };
-  }
-  if (section === 'investments') {
-    const data = { assetClass: 'mutual_fund', name: subject.slice(0, 80), platform: who, units: 0, invested: 0 };
-    return { section, confidence: Math.min(confidence, 0.6), entity: { type: 'holding', data }, summary: `${who} investment statement — open PDF to import holdings` };
+    return { section, confidence: start ? 0.8 : 0.5, entity: { type: 'trip', data }, summary: `${data.title}${data.pnr ? ' · PNR ' + data.pnr : ''}`, missing: start ? [] : ['start'] };
   }
   if (section === 'health') {
     const data = { title: subject, body: text.slice(0, 600), remindAt: labeled.dueDate(all) ?? parseDate(all), color: 'rose' };
-    return { section, confidence, entity: { type: 'note', data }, summary: subject };
+    return { section, confidence: conf, entity: { type: 'note', data }, summary: subject };
   }
   if (section === 'bills') {
     const category = /insurance|premium|policy/i.test(all) ? 'insurance' : /\bEMI\b|loan/i.test(all) ? 'loan' : /\brent\b/i.test(all) ? 'rent' : /tax/i.test(all) ? 'tax' : /school|tuition|fee/i.test(all) ? 'education' : /electric|water|gas|broadband|postpaid|mobile|dth|fibre|fiber/i.test(all) ? 'utility' : 'other';
-    const data = { payee: who, category, amount: labeled.totalDue(all) ?? labeled.amountPaid(all), dueDate: labeled.dueDate(all), paid: /payment\s+(received|successful)|thank\s+you\s+for\s+(your\s+)?payment/i.test(all), reference: all.match(/(?:account|consumer|policy|customer|CA)\s*(?:no|number|id)\.?\s*[:\-]?\s*([A-Z0-9\-/]{5,20})/i)?.[1] };
-    return { section, confidence, entity: { type: 'bill', data }, summary: `${who}${data.amount ? ' · ₹' + data.amount.toLocaleString('en-IN') : ''}` };
+    const money = labeled.totalDue(all, cur) ?? labeled.amountPaid(all, cur) ?? largestMoney(all, cur);
+    const data = {
+      payee: who, category, amount: money?.amount, currency: money?.currency ?? cur, dueDate: labeled.dueDate(all),
+      paid: /payment\s+(?:received|successful)|thank\s+you\s+for\s+(?:your\s+)?payment|has\s+been\s+paid/i.test(all),
+      recurring: /month/i.test(all) ? 'monthly' : /annual|yearly/i.test(all) ? 'yearly' : 'none',
+      reference: all.match(/(?:account|consumer|policy|customer|CA|loan)\s*(?:no|number|id)\.?\s*[:\-]?\s*([A-Z0-9\-/]{5,20})/i)?.[1]
+    };
+    const missing = (['amount', 'dueDate'] as const).filter(k => data[k] == null && !(k === 'dueDate' && data.paid));
+    return { section, confidence: missing.length ? 0.55 : 0.85, entity: { type: 'bill', data }, summary: `${who}`, missing };
   }
+  if (section === 'investments') return undefined; // handled by the investments extractor
   return { section: 'notes', confidence: 0.2, entity: { type: 'note', data: { title: subject || 'Email', body: text.slice(0, 800) } }, summary: subject || 'Unclassified email' };
+}
+
+/** Classify, then build. Investment emails without parseable data return undefined. */
+export function extractGeneric(from: string | undefined, subject: string, text: string, receivedAt?: string, forceSection?: SectionId): Extracted | undefined {
+  const section = forceSection ?? classify(subject, text).section;
+  return buildEntity(section, from, subject, text, receivedAt);
 }

@@ -4,14 +4,22 @@
 
 import { Capacitor } from '@capacitor/core';
 import type { VaultData } from './types';
-import { addDays, todayIso, nextAnnual, inr } from './format';
+import { addDays, todayIso, nextAnnual } from './format';
+import { fmtMoney } from './money';
+
+/** Is this medicine scheduled on that day (date range + chosen weekdays)? */
+export function medDueOn(m: { startDate: string; endDate?: string; days?: number[] }, day: string): boolean {
+  if (m.startDate > day || (m.endDate && m.endDate < day)) return false;
+  if (!m.days?.length || m.days.length === 7) return true;
+  return m.days.includes(new Date(`${day}T00:00:00`).getDay());
+}
 
 export interface PlannedNotification { id: number; title: string; body: string; at: Date }
 
 const hash = (s: string) => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) | 0; return Math.abs(h) % 2_000_000_000; };
 const atTime = (iso: string, hhmm: string) => new Date(`${iso}T${hhmm}:00`);
 
-export function planNotifications(v: VaultData, days = 7): PlannedNotification[] {
+export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNotification[] {
   const out: PlannedNotification[] = [];
   const t = todayIso();
   const now = Date.now();
@@ -21,17 +29,17 @@ export function planNotifications(v: VaultData, days = 7): PlannedNotification[]
     const day = addDays(t, i);
     add(`brief-${day}`, 'Your Navras brief is ready', 'Today’s dues, trips, medicines and birthdays in one view.', atTime(day, v.settings.morningBriefTime));
     for (const m of v.medicines) {
-      if (m.startDate > day || (m.endDate && m.endDate < day)) continue;
-      for (const time of m.times) add(`med-${m.id}-${day}-${time}`, `Time for ${m.name}`, `${m.dose}${m.withFood && m.withFood !== 'any' ? ` · ${m.withFood} food` : ''}`, atTime(day, time));
+      if (!medDueOn(m, day)) continue;
+      for (const time of m.times) add(`med-${m.id}-${day}-${time}`, `💊 Time for ${m.name}`, m.withFood && m.withFood !== 'any' ? `Take it ${m.withFood} food` : 'Tap to mark as taken', atTime(day, time));
     }
   }
   const dueSoon = (due: string | undefined, key: string, title: string, body: string) => {
     if (!due) return;
     for (const before of [3, 1, 0]) add(`${key}-${before}`, title, `${body} · ${before === 0 ? 'due today' : `due in ${before} day${before > 1 ? 's' : ''}`}`, atTime(addDays(due, -before), '09:00'));
   };
-  for (const c of v.cards) if (!c.paid && (c.outstanding ?? 0) > 0) dueSoon(c.dueDate, `card-${c.id}`, `${c.institution} ••${c.last4 ?? ''}`, inr(c.outstanding));
-  for (const b of v.bills) if (!b.paid) dueSoon(b.dueDate, `bill-${b.id}`, b.payee, inr(b.amount));
-  for (const s of v.subscriptions) if (s.active && s.renewsOn) add(`sub-${s.id}`, `${s.merchant} renews in 2 days`, `${inr(s.amount)} · cancel in the app if not needed`, atTime(addDays(s.renewsOn, -2), '10:00'));
+  for (const c of v.cards) if (!c.paid && (c.outstanding ?? 0) > 0) dueSoon(c.dueDate, `card-${c.id}`, `${c.institution} ••${c.last4 ?? ''}`, fmtMoney(c.outstanding, c.currency));
+  for (const b of v.bills) if (!b.paid) dueSoon(b.dueDate, `bill-${b.id}`, b.payee, fmtMoney(b.amount, b.currency));
+  for (const s of v.subscriptions) { const until = s.validTill ?? s.renewsOn; if (s.active && until) add(`sub-${s.id}`, `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'} in 2 days`, `${fmtMoney(s.amount, s.currency)} · manage it in the app if not needed`, atTime(addDays(until, -2), '10:00')); }
   for (const tr of v.trips) {
     const start = new Date(tr.start);
     if (tr.mode === 'flight') add(`checkin-${tr.id}`, `Web check-in open: ${tr.title}`, `${tr.carrier ?? ''} ${tr.number ?? ''} · PNR ${tr.pnr ?? ''}`, new Date(+start - 48 * 3600e3));
@@ -49,7 +57,7 @@ export function planNotifications(v: VaultData, days = 7): PlannedNotification[]
     }
   }
   for (const n of v.notes) if (n.remindAt) add(`note-${n.id}`, n.title, n.body.slice(0, 80), atTime(n.remindAt.slice(0, 10), n.remindAt.length > 10 ? n.remindAt.slice(11, 16) : '09:00'));
-  return out.sort((a, b) => +a.at - +b.at).slice(0, 60); // iOS caps pending local notifications at 64
+  return out.sort((a, b) => +a.at - +b.at).slice(0, max); // iOS caps pending local notifications at 64
 }
 
 let webTimers: number[] = [];
@@ -74,6 +82,11 @@ export async function scheduleAll(v: VaultData): Promise<number> {
   }
   webTimers.forEach(clearTimeout);
   webTimers = [];
+  if (v.push?.enabled) {
+    // Server-delivered push covers locked-screen delivery; no duplicate in-page timers.
+    const { syncPushSchedule } = await import('./push');
+    return syncPushSchedule(v).catch(() => 0);
+  }
   if (!('Notification' in globalThis) || Notification.permission !== 'granted') return 0;
   const horizon = Date.now() + 24 * 3600e3;
   for (const p of plan.filter(p => +p.at < horizon)) {

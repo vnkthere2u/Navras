@@ -4,6 +4,7 @@ import { CheckCircle2, Wifi, CreditCard as CardIcon } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { inr, daysUntil, relDay, shortDate } from '../lib/format';
+import { fmtMoney, toINR } from '../lib/money';
 import { Screen, Card, Ring, Pill, SectionTitle, Empty, Button, Bar, SourceChip, dueTone } from '../components/ui';
 import { DetailSheet } from '../components/Detail';
 import type { Card as CardT } from '../lib/types';
@@ -20,13 +21,14 @@ const gradFor = (s: string) => ISSUER_GRADS[[...s].reduce((a, c) => a + c.charCo
 
 export function Money() {
   const cards = useStore(s => s.data.cards);
+  const fx = useStore(s => s.data.fx);
   const update = useStore(s => s.update);
   const [open, setOpen] = useState<CardT | null>(null);
   const meta = section('money');
   const unpaid = cards.filter(c => !c.paid);
-  const outstanding = unpaid.reduce((s, c) => s + (c.outstanding ?? 0), 0);
-  const minDue = unpaid.reduce((s, c) => s + (c.minDue ?? 0), 0);
-  const limit = cards.reduce((s, c) => s + (c.limit ?? 0), 0);
+  const outstanding = unpaid.reduce((s, c) => s + toINR(c.outstanding, c.currency, fx), 0);
+  const minDue = unpaid.reduce((s, c) => s + toINR(c.minDue, c.currency, fx), 0);
+  const limit = cards.reduce((s, c) => s + toINR(c.limit, c.currency, fx), 0);
   const util = limit ? outstanding / limit : 0;
   const sorted = [...cards].sort((a, b) => Number(!!a.paid) - Number(!!b.paid) || (a.dueDate ?? '9').localeCompare(b.dueDate ?? '9'));
 
@@ -77,7 +79,7 @@ export function Money() {
                       </div>
                       <div className="mt-auto">
                         <div className="text-[11px] font-medium text-white/60">{c.paid ? 'Paid' : 'Outstanding'}</div>
-                        <div className="num text-[28px] leading-tight font-bold">{inr(c.outstanding)}</div>
+                        <div className="num text-[28px] leading-tight font-bold">{fmtMoney(c.outstanding, c.currency)}</div>
                         <div className="mt-2 flex items-center justify-between">
                           <span className="num font-mono text-[13px] tracking-[0.2em] text-white/80">•••• {c.last4 ?? '••••'}</span>
                           {c.paid ? (
@@ -93,7 +95,7 @@ export function Money() {
                   </button>
                   <div className="flex items-center justify-between px-2 pt-2">
                     <div className="flex items-center gap-2 text-[12px] text-slate-500">
-                      <span>Min {inr(c.minDue)}</span><span className="text-slate-300">•</span><SourceChip source={c.source} />
+                      <span>Min {fmtMoney(c.minDue, c.currency)}</span><span className="text-slate-300">•</span><SourceChip source={c.source} />
                     </div>
                     <div className="w-24"><Bar value={u} color={u > 0.5 ? '#E11D48' : '#6366F1'} /></div>
                   </div>
@@ -107,12 +109,13 @@ export function Money() {
         <DetailSheet
           open onClose={() => setOpen(null)} title={`${open.institution} ••${open.last4 ?? ''}`}
           rows={[
-            ['Outstanding', inr(open.outstanding)], ['Minimum due', inr(open.minDue)],
+            ['Outstanding', fmtMoney(open.outstanding, open.currency)], ['Minimum due', fmtMoney(open.minDue, open.currency)],
             ['Due date', <span>{shortDate(open.dueDate)} <Pill tone={dueTone(daysUntil(open.dueDate)) as any}>{relDay(open.dueDate)}</Pill></span>],
-            ['Statement date', shortDate(open.statementDate)], ['Credit limit', inr(open.limit)],
-            ['Available', open.limit ? inr(open.limit - (open.outstanding ?? 0)) : '—']
+            ['Statement date', shortDate(open.statementDate)], ['Credit limit', fmtMoney(open.limit, open.currency)],
+            ['Available', open.limit ? fmtMoney(open.limit - (open.outstanding ?? 0), open.currency) : '—']
           ]}
           source={open.source}
+          move={{ type: 'card', id: open.id, current: 'money' }}
           actions={<Button full variant={open.paid ? 'secondary' : 'primary'} onClick={() => { update(d => { const c = d.cards.find(x => x.id === open.id)!; c.paid = !c.paid; }); setOpen(null); }}>
             <CheckCircle2 size={17} /> {open.paid ? 'Mark as unpaid' : 'Mark as paid'}
           </Button>}

@@ -22,6 +22,7 @@ export interface Mailbox {
   lastItemAt?: string;
   itemCount: number;
   verification?: { code?: string; link?: string; at: string };
+  sample?: boolean;
 }
 
 export interface SourceRef {
@@ -31,6 +32,7 @@ export interface SourceRef {
   subject?: string;
   messageId?: string;
   receivedAt?: string;
+  sample?: boolean;           // demo / test-lab data, shown with a SAMPLE tag
 }
 
 export interface Base { id: string; source: SourceRef; createdAt: string }
@@ -38,6 +40,7 @@ export interface Base { id: string; source: SourceRef; createdAt: string }
 export interface Card extends Base {
   kind: 'credit_card' | 'bank' | 'loan' | 'wallet';
   institution: string;
+  currency?: string;
   last4?: string;
   limit?: number;
   outstanding?: number;
@@ -49,6 +52,7 @@ export interface Card extends Base {
 
 export interface Bill extends Base {
   payee: string;
+  currency?: string;
   category: 'utility' | 'insurance' | 'loan' | 'rent' | 'tax' | 'education' | 'other';
   amount?: number;
   dueDate?: string;
@@ -61,6 +65,10 @@ export interface Subscription extends Base {
   merchant: string;
   plan?: string;
   amount?: number;
+  currency?: string;
+  validTill?: string;         // access valid until (from the email, or estimated)
+  validEstimated?: boolean;   // true when computed from last charge + cycle
+  autoRenew?: boolean;
   cycle: 'weekly' | 'monthly' | 'quarterly' | 'yearly' | 'unknown';
   lastCharged?: string;
   renewsOn?: string;
@@ -79,7 +87,10 @@ export interface Holding extends Base {
   invested: number;
   price?: number;
   pricedAt?: string;
-  transactions?: { date: string; amount: number }[]; // negative = outflow, for XIRR
+  transactions?: { date: string; amount: number; units?: number; kind?: string }[]; // negative = outflow, for XIRR
+  folio?: string;
+  costUnknown?: boolean;      // statement gave units but no cost — gain shown as —
+  asOf?: string;              // statement date the units are valid for
 }
 
 export interface Trip extends Base {
@@ -98,8 +109,9 @@ export interface Trip extends Base {
 
 export interface Medicine extends Base {
   name: string;
-  dose: string;
-  times: string[];            // "08:00", "21:00"
+  dose?: string;
+  times: string[];
+  days?: number[];            // 0=Sun … 6=Sat; empty/undefined = every day            // "08:00", "21:00"
   startDate: string;
   endDate?: string;
   withFood?: 'before' | 'after' | 'any';
@@ -130,6 +142,7 @@ export interface SenderProfile {
   decision: 'track' | 'ignore';
   section?: SectionId;
   pdfPasswordPattern?: string;
+  pdfPassword?: string;       // literal password the user gave for this sender's PDFs (vault-encrypted)
 }
 
 export interface PendingItem {
@@ -139,9 +152,11 @@ export interface PendingItem {
   summary: string;
   confidence: number;
   entity: { type: EntityType; data: any };
+  missing?: string[];         // fields we could not find; user fills them in Review
+  locked?: { blobId: string; filename: string; sender: string }; // password-protected PDF waiting for the user
 }
 
-export type EntityType = 'card' | 'bill' | 'subscription' | 'holding' | 'trip' | 'person' | 'note';
+export type EntityType = 'card' | 'bill' | 'subscription' | 'holding' | 'trip' | 'person' | 'note' | 'locked';
 
 export interface IdentityProfile {
   fullName?: string;
@@ -178,4 +193,6 @@ export interface VaultData {
   settings: Settings;
   log: { at: string; text: string; kind: 'info' | 'blocked' | 'error' }[];
   history: { date: string; value: number; invested: number }[]; // daily portfolio snapshots
+  fx?: { inrPer: Record<string, number>; at: string; source: 'live' | 'fallback' };
+  push?: { deviceId: string; token: string; endpoint?: string; enabled: boolean; lastSync?: string };
 }

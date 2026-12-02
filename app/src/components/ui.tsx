@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { ChevronLeft, X, Check, Copy, Mail } from 'lucide-react';
 import { useStore } from '../lib/store';
@@ -16,7 +17,7 @@ export function Screen({ title, subtitle, accent, back = true, actions, children
     return () => window.removeEventListener('scroll', on);
   }, []);
   return (
-    <div className="relative z-10 min-h-dvh pb-36">
+    <div className="relative z-10 min-h-dvh" style={{ paddingBottom: 'calc(150px + var(--safe-bottom))' }}>
       <header className={clsx('sticky top-0 z-30 transition-all', scrolled ? 'glass shadow-[0_1px_0_rgba(15,23,42,.06)]' : '')} style={{ paddingTop: 'var(--safe-top)' }}>
         <div className="flex h-12 items-center gap-2 px-4">
           {back && (
@@ -192,23 +193,30 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
     if (!open) return;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = prev; };
+    document.body.dataset.sheet = 'open';
+    return () => { document.body.style.overflow = prev; delete document.body.dataset.sheet; };
   }, [open]);
   if (!open) return null;
-  return (
-    <div className="fixed inset-0 z-50">
-      <div className="fade absolute inset-0 bg-slate-900/30 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="sheet absolute inset-x-0 bottom-0 mx-auto max-h-[92dvh] max-w-lg overflow-y-auto rounded-t-[28px] bg-white px-5 pt-3" style={{ paddingBottom: 'calc(24px + var(--safe-bottom))' }}>
-        <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-slate-200" />
-        {title && (
-          <div className="mb-4 flex items-center justify-between">
-            <h3 className="text-[19px] font-bold tracking-[-0.02em]">{title}</h3>
-            <button onClick={onClose} className="grid h-8 w-8 place-items-center rounded-full bg-slate-100 text-slate-500" aria-label="Close"><X size={16} /></button>
-          </div>
-        )}
-        {children}
+  // Rendered into <body> so it always sits above the tab bar, whatever the screen's stacking.
+  return createPortal(
+    <div className="fixed inset-0 z-[70]">
+      <div className="fade absolute inset-0 bg-slate-900/35 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="sheet absolute inset-x-0 bottom-0 mx-auto flex max-h-[90dvh] max-w-lg flex-col rounded-t-[28px] bg-white">
+        <div className="shrink-0 px-5 pt-3">
+          <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-slate-200" />
+          {title && (
+            <div className="mb-4 flex items-center justify-between gap-3">
+              <h3 className="min-w-0 truncate text-[19px] font-bold tracking-[-0.02em]">{title}</h3>
+              <button onClick={onClose} className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-slate-100 text-slate-500" aria-label="Close"><X size={17} /></button>
+            </div>
+          )}
+        </div>
+        <div className="min-h-0 overflow-y-auto overscroll-contain px-5" style={{ paddingBottom: 'calc(28px + max(var(--safe-bottom), 16px))' }}>
+          {children}
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 
@@ -259,14 +267,21 @@ export function ProviderBadge({ provider, size = 36 }: { provider: Provider; siz
 }
 
 /** Tiny provenance chip: which mailbox an item came from. */
+export function SampleTag() {
+  return <span className="inline-flex shrink-0 items-center rounded-md border border-dashed border-amber-400 bg-amber-50 px-1.5 py-px text-[9.5px] font-bold tracking-wider text-amber-700 uppercase">Sample</span>;
+}
+
+/** Tiny provenance chip: which mailbox an item came from (and a SAMPLE tag for demo data). */
 export function SourceChip({ source }: { source: SourceRef }) {
   const mb = useStore(s => s.data.mailboxes.find(m => m.id === source.mailboxId));
+  const tag = source.sample ? <SampleTag /> : null;
   if (!mb) {
     const label = { manual: 'Added by you', share: 'Imported file', calendar: 'Calendar', demo: 'Sample', email: 'Email' }[source.channel];
-    return <span className="text-[11px] text-slate-400">{label}</span>;
+    return <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">{tag}{label}</span>;
   }
   return (
-    <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+    <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+      {tag}
       <span className="h-1.5 w-1.5 rounded-full" style={{ background: PROVIDER_COLORS[mb.provider] }} />
       {mb.label}
     </span>

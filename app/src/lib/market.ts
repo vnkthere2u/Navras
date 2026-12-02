@@ -39,6 +39,34 @@ export function revalue(holdings: Holding[], navs: Map<string, NavRow>): { holdi
   return { holdings: out, updated };
 }
 
+/** BSE close prices keyed by ISIN (relay /v1/market/equity). */
+export function parseEquityCsv(csv: string): Map<string, { close: number; date: string; symbol: string }> {
+  const m = new Map<string, { close: number; date: string; symbol: string }>();
+  for (const l of csv.split('\n').slice(1)) {
+    const [isin, symbol, close, date] = l.split(',');
+    if (isin && Number(close) > 0) m.set(isin, { close: Number(close), date, symbol });
+  }
+  return m;
+}
+
+export function revalueEquity(holdings: Holding[], px: Map<string, { close: number; date: string; symbol: string }>): { holdings: Holding[]; updated: number } {
+  let updated = 0;
+  const out = holdings.map(h => {
+    if (h.assetClass === 'mutual_fund' || !h.isin) return h;
+    const p = px.get(h.isin);
+    if (!p) return h;
+    updated++;
+    return { ...h, price: p.close, pricedAt: p.date, symbol: h.symbol ?? p.symbol };
+  });
+  return { holdings: out, updated };
+}
+
+export async function fetchEquity(relayUrl: string) {
+  const r = await fetch(`${relayUrl.replace(/\/$/, '')}/v1/market/equity`);
+  if (!r.ok) throw new Error(`Stock prices unavailable (${r.status})`);
+  return parseEquityCsv(await r.text());
+}
+
 export async function fetchNavs(relayUrl: string): Promise<Map<string, NavRow>> {
   const r = await fetch(`${relayUrl.replace(/\/$/, '')}/v1/market/amfi`);
   if (!r.ok) throw new Error(`NAV fetch failed (${r.status})`);

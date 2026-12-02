@@ -1,0 +1,30 @@
+// Move an item between categories (e.g. a bill that is really a subscription).
+
+import type { EntityType, SectionId } from './types';
+
+export const SECTION_ENTITY: Partial<Record<SectionId, EntityType>> = {
+  money: 'card', bills: 'bill', subscriptions: 'subscription', travel: 'trip', health: 'note', notes: 'note', investments: 'holding', people: 'person'
+};
+
+/** Categories an item can be moved to from the Review tray or a detail sheet. */
+export const MOVABLE: SectionId[] = ['bills', 'subscriptions', 'money', 'travel', 'health', 'notes'];
+
+const cycleFromRecurring = (r?: string) => (r === 'monthly' || r === 'quarterly' || r === 'yearly' ? r : 'monthly');
+const recurringFromCycle = (c?: string) => (c === 'monthly' || c === 'quarterly' || c === 'yearly' ? c : 'none');
+
+export function convertEntity(data: any, to: SectionId): { type: EntityType; data: any } {
+  const name = data.payee ?? data.merchant ?? data.institution ?? data.title ?? data.name ?? 'Item';
+  const amount = data.amount ?? data.outstanding;
+  const date = data.dueDate ?? data.validTill ?? data.renewsOn ?? (data.start ? String(data.start).slice(0, 10) : undefined) ?? data.remindAt;
+  const currency = data.currency;
+  switch (to) {
+    case 'bills': return { type: 'bill', data: { payee: name, amount, currency, dueDate: date, category: data.category ?? 'other', recurring: recurringFromCycle(data.cycle) , paid: data.paid ?? false, reference: data.reference } };
+    case 'subscriptions': return { type: 'subscription', data: { merchant: name, amount, currency, cycle: data.cycle ?? cycleFromRecurring(data.recurring), validTill: date, renewsOn: date, lastCharged: data.lastCharged, store: data.store ?? 'direct', active: true, autoRenew: true } };
+    case 'money': return { type: 'card', data: { kind: 'credit_card', institution: name, last4: data.last4, outstanding: amount, minDue: data.minDue, dueDate: date, currency } };
+    case 'travel': return { type: 'trip', data: { mode: data.mode ?? 'event', title: name, start: data.start ?? date ?? new Date().toISOString().slice(0, 10), pnr: data.pnr ?? data.reference } };
+    case 'health': return { type: 'note', data: { title: name, body: data.body ?? '', remindAt: date, color: 'rose' } };
+    case 'notes': return { type: 'note', data: { title: name, body: data.body ?? (amount ? `Amount: ${currency ?? 'INR'} ${amount}` : ''), remindAt: date } };
+    case 'people': return { type: 'person', data: { name, birthday: data.birthday, anniversary: data.anniversary } };
+    default: return { type: SECTION_ENTITY[to] ?? 'note', data };
+  }
+}

@@ -1,11 +1,14 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { WishSheet } from './People';
 import clsx from 'clsx';
 import { RefreshCw, Inbox, AlertTriangle, ChevronRight, Check, Pill as PillIcon, ShieldCheck, Plane } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { buildTimeline, snapshot } from '../lib/timeline';
 import { inr, greeting, todayIso, relDay, longDate, daysUntil, pct, shortDate } from '../lib/format';
 import { SECTIONS, section } from '../lib/sections';
-import { Card, IconTile, SectionTitle, Pill, SourceChip, Sparkline, dueTone } from '../components/ui';
+import { Card, IconTile, SectionTitle, Pill, SourceChip, Sparkline, dueTone, SampleTag } from '../components/ui';
+import { fmtMoney } from '../lib/money';
+import { medDueOn } from '../lib/notify';
 import { Logo } from './Welcome';
 import type { SectionId } from '../lib/types';
 
@@ -15,6 +18,7 @@ export function Today() {
   const syncAll = useStore(s => s.syncAll);
   const syncing = useStore(s => s.syncing);
   const update = useStore(s => s.update);
+  const [wishId, setWishId] = useState<string | null>(null);
   const t = todayIso();
   const snap = useMemo(() => snapshot(data), [data]);
   const timeline = useMemo(() => buildTimeline(data, 21), [data]);
@@ -22,7 +26,7 @@ export function Today() {
   const pendingMb = data.mailboxes.filter(m => m.status === 'pending');
   const name = data.identity.fullName?.split(' ')[0];
 
-  const meds = data.medicines.flatMap(m => m.startDate <= t && (!m.endDate || m.endDate >= t) ? m.times.map(time => ({ m, time, done: m.taken[t]?.includes(time) })) : [])
+  const meds = data.medicines.flatMap(m => medDueOn(m, t) ? m.times.map(time => ({ m, time, done: m.taken[t]?.includes(time) })) : [])
     .sort((a, b) => a.time.localeCompare(b.time));
 
   const toggleMed = (id: string, time: string) => update(d => {
@@ -47,7 +51,7 @@ export function Today() {
   const gainPct = snap.invested ? snap.gain / snap.invested : 0;
 
   return (
-    <div className="relative z-10 min-h-dvh pb-36" style={{ paddingTop: 'calc(10px + var(--safe-top))' }}>
+    <div className="relative z-10 min-h-dvh" style={{ paddingTop: 'calc(10px + var(--safe-top))', paddingBottom: 'calc(150px + var(--safe-bottom))' }}>
       {/* Header */}
       <div className="flex items-center justify-between px-5 pt-2">
         <div className="flex items-center gap-2.5">
@@ -78,7 +82,7 @@ export function Today() {
           <div className="relative">
             <div className="flex items-start justify-between">
               <div>
-                <div className="text-[12.5px] font-medium text-white/75">Due in the next 7 days</div>
+                <div className="text-[12.5px] font-medium text-white/75">Due in the next 7 days{snap.hasForeign ? ' · in ₹' : ''}</div>
                 <div className="num mt-1 text-[38px] leading-none font-bold">{inr(snap.dueWeek)}</div>
               </div>
               <div className="rounded-2xl bg-white/15 px-3 py-2 text-right backdrop-blur">
@@ -105,6 +109,14 @@ export function Today() {
             </div>
           </div>
         </div>
+
+        {data.settings.demo && (
+          <Card className="rise-2 flex items-center gap-3 border border-dashed border-amber-300 p-4" style={{ background: '#FFFBEB' }}>
+            <SampleTag />
+            <div className="flex-1 text-[12.5px] leading-snug text-amber-900">You’re looking at <b>sample data</b>. Anything tagged SAMPLE is not yours.</div>
+            <button onClick={async () => { const n = await useStore.getState().clearSample(); useStore.getState().toast(`${n} sample items removed`); }} className="pressable shrink-0 rounded-xl bg-amber-500 px-3 py-2 text-[12px] font-bold text-white">Clear</button>
+          </Card>
+        )}
 
         {/* Alerts */}
         {data.pending.length > 0 && (
@@ -158,7 +170,7 @@ export function Today() {
                   </div>
                   <div>
                     <div className={clsx('text-[13.5px] font-semibold', done && 'line-through')}>{m.name}</div>
-                    <div className="num text-[11.5px] text-slate-500">{time} · {m.dose}</div>
+                    <div className="num text-[11.5px] text-slate-500">{time}{m.withFood && m.withFood !== 'any' ? ` · ${m.withFood} food` : ''}</div>
                   </div>
                 </button>
               ))}
@@ -193,10 +205,12 @@ export function Today() {
                     </div>
                     {it.amount != null ? (
                       <div className="text-right">
-                        <div className="num text-[14.5px] font-bold">{inr(it.amount)}</div>
+                        <div className="num text-[14.5px] font-bold">{fmtMoney(it.amount, it.currency)}</div>
                         {(it.section === 'money' || it.section === 'bills') && <Pill tone={dueTone(days) as any}>{days! < 0 ? 'Overdue' : days === 0 ? 'Today' : `${days}d`}</Pill>}
                       </div>
-                    ) : it.section === 'travel' ? <Plane size={16} className="text-sky-500" /> : null}
+                    ) : it.section === 'travel' ? <Plane size={16} className="text-sky-500" /> : it.section === 'people' && (daysUntil(it.date) ?? 99) <= 7 ? (
+                      <button onClick={e => { e.stopPropagation(); setWishId(it.key.slice(1)); }} className="pressable shrink-0 rounded-full bg-[#25D366] px-3 py-1.5 text-[12px] font-bold text-white">Wish</button>
+                    ) : null}
                   </div>
                 );
               })}
@@ -223,7 +237,7 @@ export function Today() {
               <div className="num text-[22px] font-bold">{inr(snap.value)}</div>
               <div className={clsx('num text-[12px] font-semibold', snap.gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>{snap.gain >= 0 ? '+' : ''}{inr(snap.gain)} overall</div>
             </div>
-            <Sparkline points={sparkFrom(snap.invested, snap.value)} color="#059669" width={110} height={44} />
+            {(data.history?.length ?? 0) > 1 && <Sparkline points={data.history.map(x => x.value)} color="#059669" width={110} height={44} />}
           </Card>
         )}
 
@@ -231,12 +245,7 @@ export function Today() {
           <ShieldCheck size={13} /> Processed on this phone · {data.mailboxes.length} inbox{data.mailboxes.length === 1 ? '' : 'es'} linked
         </div>
       </div>
+      {wishId && data.people.find(p => p.id === wishId) && <WishSheet person={data.people.find(p => p.id === wishId)!} onClose={() => setWishId(null)} />}
     </div>
   );
-}
-
-// Deterministic illustrative path from cost to value (real series arrive with stored NAV history).
-function sparkFrom(a: number, b: number) {
-  const n = 14;
-  return Array.from({ length: n }, (_, i) => a + ((b - a) * i) / (n - 1) + Math.sin(i * 1.7) * Math.abs(b - a) * 0.08);
 }

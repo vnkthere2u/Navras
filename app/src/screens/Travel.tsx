@@ -85,6 +85,7 @@ export function Travel() {
         <DetailSheet open onClose={() => setOpen(null)} title={open.title}
           rows={[['Type', <span className="capitalize">{open.mode}</span>], ['Carrier', open.carrier], ['Number', open.number], ['PNR / Booking', <span className="font-mono">{open.pnr}</span>], ['Starts', `${longDate(open.start)} ${timeOf(open.start)}`], ['Ends', open.end ? `${longDate(open.end)} ${timeOf(open.end)}` : undefined], ['Seat', open.seat]]}
           source={open.source}
+          move={{ type: 'trip', id: open.id, current: 'travel' }}
           actions={open.checkInUrl ? <Button full onClick={() => window.open(open.checkInUrl, '_blank')}><ExternalLink size={16} /> Web check-in</Button> : undefined}
           onDelete={() => update(d => { d.trips = d.trips.filter(x => x.id !== open.id); })} />
       )}

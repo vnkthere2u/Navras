@@ -4,7 +4,7 @@ import { Plus, ChevronRight, Download, ExternalLink, ShieldCheck, CheckCircle2, 
 import { useStore } from '../lib/store';
 import { PROVIDERS, providerGuide, guessProvider, gmailFilterXml, gmailQuery, RULE_KEYWORDS, RULE_EXCEPTIONS, yahooSearch } from '../lib/filters';
 import { shortDate, relDay } from '../lib/format';
-import { Screen, Card, Pill, SectionTitle, Button, CopyButton, ProviderBadge, Field, Segmented } from '../components/ui';
+import { Screen, Card, Pill, SectionTitle, Button, CopyButton, ProviderBadge, Field, Segmented, SampleTag } from '../components/ui';
 import type { Mailbox, Provider } from '../lib/types';
 
 const STATUS: Record<Mailbox['status'], { label: string; tone: 'green' | 'amber' | 'indigo' | 'slate' }> = {
@@ -41,7 +41,7 @@ export function Mailboxes() {
           <div key={m.id} onClick={() => go({ name: 'mailbox', id: m.id })} className={clsx('pressable flex cursor-pointer items-center gap-3 px-4 py-3.5 active:bg-slate-50', i && 'border-t border-slate-100')}>
             <ProviderBadge provider={m.provider} />
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2"><span className="truncate text-[14.5px] font-semibold">{m.label}</span><Pill tone={STATUS[m.status].tone}>{STATUS[m.status].label}</Pill></div>
+              <div className="flex items-center gap-2"><span className="truncate text-[14.5px] font-semibold">{m.label}</span><Pill tone={STATUS[m.status].tone}>{STATUS[m.status].label}</Pill>{m.sample && <SampleTag />}</div>
               <div className="truncate text-[12px] text-slate-500">{m.address} · {m.mode === 'manual' ? 'manual forwarding' : 'automatic'}</div>
             </div>
             <div className="text-right text-[11.5px] text-slate-400"><div className="num font-semibold text-slate-600">{m.itemCount}</div>{m.lastItemAt ? relDay(m.lastItemAt) : '—'}</div>

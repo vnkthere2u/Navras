@@ -25,6 +25,23 @@ self.addEventListener('fetch', (event: FetchEvent) => {
   }
 });
 
+// Reminders delivered by the relay (decrypted by the browser; the relay never saw the text).
+self.addEventListener('push', (event: PushEvent) => {
+  let msg: { title?: string; body?: string; tag?: string; urgent?: boolean } = {};
+  try { msg = event.data?.json() ?? {}; } catch { msg = { title: 'Navras', body: event.data?.text() }; }
+  event.waitUntil(self.registration.showNotification(msg.title ?? 'Navras reminder', {
+    body: msg.body ?? '',
+    icon: '/icon-192.png',
+    badge: '/badge-96.png',
+    tag: msg.tag,
+    renotify: true,
+    requireInteraction: !!msg.urgent,
+    vibrate: msg.urgent ? [400, 200, 400, 200, 800] : [200, 100, 200],
+    timestamp: Date.now(),
+    data: { url: '/' }
+  } as NotificationOptions));
+});
+
 self.addEventListener('notificationclick', (event: NotificationEvent) => {
   event.notification.close();
   event.waitUntil((async () => {

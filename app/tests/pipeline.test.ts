@@ -49,8 +49,8 @@ describe('generic extraction', () => {
   });
   it('extracts a card statement from an unknown bank', () => {
     const e = extractGeneric('Foo Bank <cards@foobank.in>', 'Your Credit Card Statement', 'Card XXXX 1234\nTotal Amount Due: Rs. 12,345.00\nMinimum Amount Due: Rs. 620.00\nPayment Due Date: 05/02/2027\nCredit Limit: Rs. 1,00,000');
-    expect(e.section).toBe('money');
-    expect(e.entity.data).toMatchObject({ last4: '1234', outstanding: 12345, minDue: 620, dueDate: '2027-02-05', limit: 100000 });
+    expect(e!.section).toBe('money');
+    expect(e!.entity.data).toMatchObject({ last4: '1234', outstanding: 12345, minDue: 620, dueDate: '2027-02-05', limit: 100000 });
   });
   it('classifies broadly', () => {
     expect(classify('Your e-ticket', 'PNR: ABC123 Flight 6E 211').section).toBe('travel');

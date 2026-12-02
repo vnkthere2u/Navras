@@ -33,7 +33,7 @@ export function TabBar({ onAdd }: { onAdd: () => void }) {
 
   void go;
   return (
-    <nav className="fixed inset-x-0 bottom-0 z-40 px-3" style={{ paddingBottom: 'calc(10px + var(--safe-bottom))' }}>
+    <nav className="fixed inset-x-0 bottom-0 z-40 px-3" style={{ paddingBottom: 'calc(10px + max(var(--safe-bottom), 6px))' }}>
       <div className="glass mx-auto flex max-w-md items-center rounded-[26px] px-1.5 py-1 shadow-[0_10px_40px_-12px_rgba(15,23,42,.35)] ring-1 ring-slate-900/5">
         {TABS.slice(0, 2).map(tab)}
         <div className="flex flex-1 justify-center">

@@ -18,6 +18,6 @@ MAIL_DOMAIN = "navras.org"
 MAX_MAIL_BYTES = "20000000"
 RETENTION_DAYS = "30"
 
-# 18:45 UTC = 00:15 IST, after AMFI publishes the day's NAVs
+# 18:45 UTC = 00:15 IST: refresh NAV / stock / FX files. Every minute: deliver due push reminders.
 [triggers]
-crons = ["45 18 * * *"]
+crons = ["45 18 * * *", "* * * * *"]

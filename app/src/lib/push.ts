@@ -1,0 +1,102 @@
+// Locked-screen reminders via Web Push.
+// Each reminder is encrypted ON THIS PHONE to the browser's own push keys (RFC 8291, aes128gcm),
+// then uploaded with only its delivery time. The relay forwards the opaque bytes at that minute.
+
+import type { VaultData } from './types';
+import { planNotifications } from './notify';
+
+const te = new TextEncoder();
+const subtle = () => globalThis.crypto.subtle;
+const b64u = (b: ArrayBuffer | Uint8Array) => {
+  const bytes = b instanceof Uint8Array ? b : new Uint8Array(b);
+  let s = '';
+  for (const x of bytes) s += String.fromCharCode(x);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const fromB64u = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4)), c => c.charCodeAt(0));
+const concat = (...parts: Uint8Array[]) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out; };
+
+async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, bytes: number): Promise<Uint8Array> {
+  const key = await subtle().importKey('raw', ikm as BufferSource, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await subtle().deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: salt as BufferSource, info: info as BufferSource }, key, bytes * 8));
+}
+
+/** RFC 8291 message encryption for a push subscription (uaPublic = p256dh, 65 bytes; auth = 16 bytes). */
+export async function encryptPush(payload: string, uaPublic: Uint8Array, auth: Uint8Array): Promise<Uint8Array> {
+  const as = (await subtle().generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits'])) as CryptoKeyPair;
+  const asPublic = new Uint8Array(await subtle().exportKey('raw', as.publicKey));
+  const uaKey = await subtle().importKey('raw', uaPublic as BufferSource, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const ecdh = new Uint8Array(await subtle().deriveBits({ name: 'ECDH', public: uaKey }, as.privateKey, 256));
+  const ikm = await hkdf(auth, ecdh, concat(te.encode('WebPush: info\0'), uaPublic, asPublic), 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, te.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, te.encode('Content-Encoding: nonce\0'), 12);
+  const key = await subtle().importKey('raw', cek as BufferSource, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv: nonce as BufferSource }, key, concat(te.encode(payload), new Uint8Array([2])) as BufferSource));
+  const header = new Uint8Array(21);
+  header.set(salt, 0);
+  new DataView(header.buffer).setUint32(16, 4096);
+  header[20] = 65;
+  return concat(header, asPublic, ct);
+}
+
+const base = (url: string) => url.replace(/\/$/, '');
+
+export function pushSupported(): boolean {
+  return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+}
+
+async function subscription(relayUrl: string, create: boolean): Promise<PushSubscription | null> {
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub && create) {
+    const { publicKey } = await (await fetch(`${base(relayUrl)}/v1/push/vapid`)).json();
+    sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: fromB64u(publicKey) as BufferSource });
+  }
+  return sub;
+}
+
+/** Ask permission, subscribe, register this device with the relay. */
+export async function enablePush(relayUrl: string): Promise<{ deviceId: string; token: string; endpoint: string }> {
+  if (!pushSupported()) throw new Error('This browser can’t receive push reminders. On iPhone, add Navras to the Home Screen first.');
+  if ((await Notification.requestPermission()) !== 'granted') throw new Error('Notifications are blocked for Navras. Allow them in your browser’s site settings.');
+  const sub = await subscription(relayUrl, true);
+  if (!sub) throw new Error('Could not subscribe to push');
+  const r = await fetch(`${base(relayUrl)}/v1/devices`, { method: 'POST' });
+  if (!r.ok) throw new Error(`Relay refused device (${r.status})`);
+  const { deviceId, token } = await r.json();
+  return { deviceId, token, endpoint: sub.endpoint };
+}
+
+export async function disablePush(relayUrl: string, deviceId: string, token: string) {
+  const sub = await subscription(relayUrl, false);
+  await sub?.unsubscribe().catch(() => {});
+  await fetch(`${base(relayUrl)}/v1/devices/${deviceId}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } }).catch(() => {});
+}
+
+let lastHash = '';
+
+/** Encrypt the next 14 days of reminders and replace the device's schedule on the relay. */
+export async function syncPushSchedule(v: VaultData, extra: { id: string; at: Date; title: string; body: string }[] = [], force = false): Promise<number> {
+  const push = v.push;
+  if (!push?.enabled || !v.settings.relayUrl) return 0;
+  const sub = await subscription(v.settings.relayUrl, false);
+  if (!sub) return 0;
+  const plan = [...planNotifications(v, 14, 140).map(p => ({ id: String(p.id), at: p.at, title: p.title, body: p.body })), ...extra];
+  const hash = JSON.stringify(plan.map(p => [p.id, +p.at, p.title, p.body])) + sub.endpoint;
+  if (!force && hash === lastHash) return plan.length;
+  const p256dh = new Uint8Array(sub.getKey('p256dh')!);
+  const auth = new Uint8Array(sub.getKey('auth')!);
+  const items = [];
+  for (const p of plan) {
+    const urgent = p.title.startsWith('💊');
+    const body = await encryptPush(JSON.stringify({ title: p.title, body: p.body, tag: p.id, urgent }), p256dh, auth);
+    items.push({ id: p.id, at: +p.at, body: b64u(body), urgent });
+  }
+  const r = await fetch(`${base(v.settings.relayUrl)}/v1/push/${push.deviceId}/schedule`, {
+    method: 'PUT', headers: { authorization: `Bearer ${push.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint, items })
+  });
+  if (!r.ok) throw new Error(`Reminder sync failed (${r.status})`);
+  lastHash = hash;
+  return items.length;
+}

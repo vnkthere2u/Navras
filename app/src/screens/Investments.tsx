@@ -1,6 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+let autoRefreshed = false;
 import clsx from 'clsx';
-import { RefreshCw, TrendingUp, Info } from 'lucide-react';
+import { RefreshCw, TrendingUp, Info, FileUp, Lock, ChevronRight } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { inr, pct, shortDate } from '../lib/format';
@@ -26,13 +28,36 @@ export function Investments() {
   const [view, setView] = useState<'class' | 'platform'>('class');
   const [open, setOpen] = useState<Holding | null>(null);
   const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
   const meta = section('investments');
   const h = data.holdings;
+  useEffect(() => {
+    // Auto-refresh prices once per session when they are older than a day.
+    const newest = h.map(x => x.pricedAt ?? '').sort().pop() ?? '';
+    if (!autoRefreshed && h.length && data.settings.relayUrl && (!newest || Date.now() - new Date(newest).getTime() > 30 * 3600e3)) {
+      autoRefreshed = true;
+      refresh();
+    }
+  }, [h.length]); // eslint-disable-line
+  const lockedCount = data.pending.filter(p => p.locked).length;
+  const reviewCount = data.pending.filter(p => p.entity.type === 'holding').length;
+  const importFiles = async (files: File[]) => {
+    if (!files.length) return;
+    setBusy(true);
+    const rs = await useStore.getState().ingestFiles(files);
+    setBusy(false);
+    const found = rs.reduce((n, r) => n + r.items.filter(i => i.entity.type === 'holding').length, 0);
+    const locked = rs.reduce((n, r) => n + (r.lockedPdf?.length ?? 0), 0);
+    useStore.getState().toast(found ? `${found} holding${found > 1 ? 's' : ''} found — confirm them in Review` : locked ? 'The PDF is locked — enter its password in Review' : 'No holdings found in that file', found ? 'ok' : 'warn');
+    if (found || locked) useStore.getState().go({ name: 'inbox' });
+  };
 
   const totals = useMemo(() => {
     const value = h.reduce((s, x) => s + holdingValue(x), 0);
-    const invested = h.reduce((s, x) => s + x.invested, 0);
-    return { value, invested, gain: value - invested, xirr: portfolioXirr(h) };
+    const known = h.filter(x => !x.costUnknown);
+    const invested = known.reduce((s, x) => s + x.invested, 0);
+    const knownValue = known.reduce((s, x) => s + holdingValue(x), 0);
+    return { value, invested, gain: knownValue - invested, xirr: portfolioXirr(known), partial: known.length < h.length };
   }, [h]);
 
   const groups = useMemo(() => {
@@ -55,8 +80,17 @@ export function Investments() {
   return (
     <Screen title="Investments" subtitle="Mutual funds, stocks and gold in one place" accent={meta} back={false}
       actions={<button onClick={async () => { setBusy(true); await refresh(); setBusy(false); }} className="pressable grid h-9 w-9 place-items-center rounded-full bg-white shadow-sm ring-1 ring-slate-900/5" aria-label="Refresh prices"><RefreshCw size={16} className={clsx(busy && 'spin')} /></button>}>
+      <input ref={fileRef} type="file" multiple accept="application/pdf,.pdf,.eml" className="hidden" onChange={e => importFiles([...(e.target.files ?? [])])} />
+      {(lockedCount > 0 || reviewCount > 0) && (
+        <Card onClick={() => useStore.getState().go({ name: 'inbox' })} className="flex items-center gap-3 p-4">
+          <div className="grid h-10 w-10 place-items-center rounded-2xl bg-slate-900 text-white"><Lock size={17} /></div>
+          <div className="flex-1 text-[13px]"><b>{reviewCount ? `${reviewCount} holding${reviewCount > 1 ? 's' : ''} to confirm` : ''}{reviewCount && lockedCount ? ' · ' : ''}{lockedCount ? `${lockedCount} locked statement${lockedCount > 1 ? 's' : ''}` : ''}</b><div className="text-[12px] text-slate-500">Open Review to finish importing</div></div>
+          <ChevronRight size={18} className="text-slate-300" />
+        </Card>
+      )}
       {h.length === 0 ? (
-        <Empty icon={<TrendingUp size={26} />} title="No investments yet" body="Request a Consolidated Account Statement (CAS) from CAMS, KFintech, NSDL or CDSL. When it reaches your inbox, Navras reads it on this phone." />
+        <Empty icon={<TrendingUp size={26} />} title="No investments yet" body="Import a Consolidated Account Statement (CAS) PDF from CAMS, KFintech, NSDL or CDSL, or a broker holdings statement. Locked PDFs are fine. Everything is read on this phone."
+          action={<Button onClick={() => fileRef.current?.click()} disabled={busy}><FileUp size={16} /> {busy ? 'Reading…' : 'Import statement PDF'}</Button>} />
       ) : (
         <>
           <div className="rise overflow-hidden rounded-[26px] p-5 text-white shadow-[0_24px_48px_-24px_rgba(5,150,105,.7)]" style={{ background: 'radial-gradient(120% 140% at 0% 0%,#34D399 0%,transparent 55%),radial-gradient(120% 140% at 100% 100%,#0EA5E9 0%,transparent 55%),#059669' }}>
@@ -64,7 +98,7 @@ export function Investments() {
             <div className="num text-[36px] leading-tight font-bold">{inr(totals.value)}</div>
             <div className="mt-1 flex items-center gap-2 text-[13px] font-semibold">
               <span className="rounded-full bg-white/20 px-2 py-0.5">{totals.gain >= 0 ? '+' : ''}{inr(totals.gain)}</span>
-              <span className="text-white/85">{pct(totals.invested ? totals.gain / totals.invested : 0)} overall</span>
+              <span className="text-white/85">{pct(totals.invested ? totals.gain / totals.invested : 0)} overall{totals.partial ? ' (where cost is known)' : ''}</span>
             </div>
             {history.length > 1 && (
               <div className="mt-4 -mb-1"><Sparkline points={history.map(x => x.value)} color="#fff" width={300} height={56} /></div>
@@ -114,7 +148,7 @@ export function Investments() {
                       </div>
                       <div className="text-right">
                         <div className="num text-[14px] font-bold">{inr(v)}</div>
-                        <div className={clsx('num text-[11.5px] font-semibold', gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>{pct(x.invested ? gain / x.invested : 0)}</div>
+                        {x.costUnknown ? <div className="text-[11px] text-slate-400">cost n/a</div> : <div className={clsx('num text-[11.5px] font-semibold', gain >= 0 ? 'text-emerald-600' : 'text-rose-600')}>{pct(x.invested ? gain / x.invested : 0)}</div>}
                       </div>
                     </div>
                   );
@@ -131,8 +165,9 @@ export function Investments() {
       {open && (
         <DetailSheet open onClose={() => setOpen(null)} title={open.name}
           rows={[
-            ['Current value', inr(holdingValue(open))], ['Invested', inr(open.invested)],
-            ['Gain', `${inr(holdingValue(open) - open.invested)} (${pct(open.invested ? (holdingValue(open) - open.invested) / open.invested : 0)})`],
+            ['Current value', inr(holdingValue(open))], ['Invested', open.costUnknown ? 'Not in statement' : inr(open.invested)],
+            ['Gain', open.costUnknown ? '—' : `${inr(holdingValue(open) - open.invested)} (${pct(open.invested ? (holdingValue(open) - open.invested) / open.invested : 0)})`],
+            ['Units as of', shortDate(open.asOf)], ['Folio', open.folio], ['Transactions', open.transactions?.length ? String(open.transactions.length) : undefined],
             ['Units', open.units.toLocaleString('en-IN', { maximumFractionDigits: 4 })], ['Latest price', open.price != null ? inr(open.price, { decimals: 2 }) : '—'],
             ['Priced on', shortDate(open.pricedAt)], ['ISIN', open.isin], ['Held with', open.platform]
           ]}
@@ -140,7 +175,8 @@ export function Investments() {
           onDelete={() => update(d => { d.holdings = d.holdings.filter(x => x.id !== open.id); })}
         />
       )}
-      {h.length > 0 && <Button full variant="secondary" onClick={() => useStore.getState().go({ name: 'lab' })}>Import a CAS / statement PDF</Button>}
+      {h.length > 0 && <Button full variant="secondary" disabled={busy} onClick={() => fileRef.current?.click()}><FileUp size={16} /> {busy ? 'Reading…' : 'Import another statement'}</Button>}
+      <p className="px-2 text-center text-[11.5px] text-slate-400">Tip: ask for a CAS at camsonline.com (Mailback) or NSDL/CDSL e-CAS. It arrives by email and comes straight here if that inbox is linked.</p>
     </Screen>
   );
 }
