@@ -4,3 +4,4 @@ dev-dist
 android
 ios
 *.local
+*.tsbuildinfo
