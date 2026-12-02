@@ -8,7 +8,8 @@
 //   2. creates (or reuses) the KV namespace and R2 bucket for the relay
 //   3. deploys the relay Worker (email handler + API + nightly NAV cron)
 //   4. turns on Email Routing for the domain and sends all its mail to the Worker
-//   5. builds the phone app pointed at the relay and publishes it on Cloudflare Pages
+//   5. builds the phone app, publishes it as the navras-web Worker, and maps
+//      <domain>, app.<domain> and relay.<domain> to the two Workers
 //   6. smoke-tests the live relay
 
 import { execSync } from 'node:child_process';
@@ -19,7 +20,6 @@ import { fileURLToPath } from 'node:url';
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TOKEN = process.env.CLOUDFLARE_API_TOKEN;
 const DOMAIN = (process.env.NAVRAS_DOMAIN || '').trim().toLowerCase();
-const PAGES_PROJECT = process.env.NAVRAS_PAGES_PROJECT || 'navras';
 const WORKER = 'navras-relay';
 const BUCKET = 'navras-blobs';
 const KV_TITLE = 'navras-relay-ALIASES';
@@ -108,23 +108,26 @@ const run = (cmd, cwd, env = {}) =>
   ok(`All mail to *@${DOMAIN} → ${WORKER}`);
 
   step('Phone app');
-  run('npm run build', join(ROOT, 'app'), { VITE_RELAY_URL: RELAY, VITE_MAIL_DOMAIN: DOMAIN });
-  const projects = await cf(`/accounts/${account.id}/pages/projects`).catch(() => []);
-  if (!projects.some(p => p.name === PAGES_PROJECT)) {
-    await cf(`/accounts/${account.id}/pages/projects`, { method: 'POST', body: JSON.stringify({ name: PAGES_PROJECT, production_branch: 'main' }) });
+  // Served by its own small Worker (files embedded in the script), on your domain.
+  const RELAY_PUBLIC = `https://relay.${DOMAIN}`;
+  run('npm run build', join(ROOT, 'app'), { VITE_RELAY_URL: RELAY_PUBLIC, VITE_MAIL_DOMAIN: DOMAIN });
+  run('node build.mjs', join(ROOT, 'web'));
+  const webToml = join(ROOT, 'web', 'wrangler.toml');
+  writeFileSync(webToml, readFileSync(webToml, 'utf8').replace(/^account_id = .*$/m, `account_id = "${account.id}"`));
+  run('npx wrangler deploy --config ../web/wrangler.toml', join(ROOT, 'relay'));
+  for (const [hostname, service] of [[DOMAIN, 'navras-web'], [`app.${DOMAIN}`, 'navras-web'], [`relay.${DOMAIN}`, WORKER]]) {
+    await cf(`/accounts/${account.id}/workers/domains`, { method: 'PUT', body: JSON.stringify({ environment: 'production', hostname, service, zone_id: zone.id }) });
+    ok(`https://${hostname} → ${service}`);
   }
-  run(`npx wrangler pages deploy dist --project-name ${PAGES_PROJECT} --branch main --commit-dirty=true`, join(ROOT, 'app'), { CLOUDFLARE_ACCOUNT_ID: account.id });
-  const project = await cf(`/accounts/${account.id}/pages/projects/${PAGES_PROJECT}`);
-  const APP = `https://${project.subdomain}`;
-  ok(`App live at ${APP}`);
+  const APP = `https://${DOMAIN}`;
 
   step('Smoke test');
   try {
-    const health = await (await fetch(RELAY)).json();
+    const health = await (await fetch(RELAY_PUBLIC)).json();
     ok(health.ok ? 'Relay answers' : 'Relay responded unexpectedly');
   } catch (e) {
     console.log(`  ! Could not reach ${RELAY} from this machine (${e.message}). Open it in a browser to confirm.`);
   }
 
-  console.log(`\n✅ Navras is live\n   App:   ${APP}\n   Relay: ${RELAY}\n   Mail:  <random>@${DOMAIN}\n`);
+  console.log(`\n✅ Navras is live\n   App:   ${APP}\n   Relay: ${RELAY_PUBLIC}\n   Mail:  <random>@${DOMAIN}\n`);
 })().catch(e => { console.error(`\n✗ ${e.message}`); process.exit(1); });

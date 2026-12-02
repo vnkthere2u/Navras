@@ -1,11 +1,12 @@
 name = "navras-relay"
 main = "src/index.ts"
+account_id = "ec284a30cdcb9261cc5ce9f62b055793"
 compatibility_date = "2026-11-01"
 
 # alias -> { public key, token hash }
 [[kv_namespaces]]
 binding = "ALIASES"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"   # wrangler kv namespace create ALIASES
+id = "0548b46770a64c20bd8bc976dd50203c"
 
 # encrypted mail blobs + public market files
 [[r2_buckets]]
@@ -13,7 +14,7 @@ binding = "BLOBS"
 bucket_name = "navras-blobs"          # wrangler r2 bucket create navras-blobs
 
 [vars]
-MAIL_DOMAIN = "in.navras.app"
+MAIL_DOMAIN = "navras.org"
 MAX_MAIL_BYTES = "20000000"
 RETENTION_DAYS = "30"
 

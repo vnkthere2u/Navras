@@ -147,6 +147,10 @@ describe('market', () => {
     expect(r.updated).toBe(1);
     expect(r.holdings[0].price).toBe(91.2345);
   });
+  it('parses the 8-column AMFI layout (Plan / Option)', () => {
+    const navs = parseAmfi('Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date\n122639;INF879O01027;-;Parag Parikh Flexi Cap Fund;Direct Plan;Growth;97.4443;01-Dec-2026\n');
+    expect(navs.get('INF879O01027')).toMatchObject({ nav: 97.4443, date: '01-Dec-2026', name: 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth' });
+  });
   it('parses a CAS text block', () => {
     const text = `Consolidated Account Statement\nFolio No: 1234567 / 89  PAN: XXXX\nPPFAS Mutual Fund\nPP001 - Parag Parikh Flexi Cap Fund - Direct Growth\nISIN: INF879O01027\nOpening Unit Balance: 100.000\nClosing Unit Balance: 1,842.512  NAV on 30-Nov-2026: INR 89.4200  Total Cost Value: 1,20,000.00  Market Value on 30-Nov-2026: INR 1,64,757.42`;
     const h = parseCas(text);

@@ -170,6 +170,13 @@ export function MailboxDetail({ id }: { id: string }) {
         </Card>
       )}
 
+      {mb.status === 'pending' && relayUrl && !mb.verification && (
+        <Card className="flex items-center gap-3 p-4">
+          <div className="flex-1 text-[12.5px] leading-relaxed text-slate-600">After you add the address in {g.name}, tap <b>Check now</b>. The confirmation code will appear here.</div>
+          <Button onClick={() => useStore.getState().syncAll()}>Check now</Button>
+        </Card>
+      )}
+
       {mb.verification && (
         <Card className="p-5">
           <div className="flex items-center gap-2 text-[14px] font-bold text-emerald-700"><CheckCircle2 size={18} /> Confirmation received</div>

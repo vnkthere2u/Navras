@@ -5,14 +5,23 @@ import type { Holding } from './types';
 
 export interface NavRow { schemeCode: string; isins: string[]; name: string; nav: number; date: string }
 
+/** Parses AMFI NAVAll.txt. Columns are located from the header row, so both the 6-column
+ *  layout and the newer 8-column one (with Plan / Option) work. */
 export function parseAmfi(text: string): Map<string, NavRow> {
   const byKey = new Map<string, NavRow>();
+  let col = { code: 0, isin1: 1, isin2: 2, name: 3, plan: -1, option: -1, nav: 4, date: 5 };
   for (const line of text.split(/\r?\n/)) {
-    const p = line.split(';');
+    const p = line.split(';').map(s => s.trim());
+    if (/^scheme code/i.test(p[0] ?? '')) {
+      const find = (re: RegExp) => p.findIndex(h => re.test(h));
+      col = { code: 0, isin1: find(/payout|growth/i), isin2: find(/reinvest/i), name: find(/scheme name/i), plan: find(/^plan$/i), option: find(/^option$/i), nav: find(/net asset value/i), date: find(/^date$/i) };
+      continue;
+    }
     if (p.length < 6 || !/^\d+$/.test(p[0])) continue;
-    const nav = Number(p[4]);
+    const nav = Number(p[col.nav]);
     if (!Number.isFinite(nav)) continue;
-    const row: NavRow = { schemeCode: p[0], isins: [p[1], p[2]].filter(x => /^IN/.test(x)), name: p[3], nav, date: p[5] };
+    const name = [p[col.name], col.plan >= 0 ? p[col.plan] : '', col.option >= 0 ? p[col.option] : ''].filter(Boolean).join(' - ');
+    const row: NavRow = { schemeCode: p[col.code], isins: [p[col.isin1], p[col.isin2]].filter(x => /^IN/.test(x ?? '')), name, nav, date: p[col.date] };
     byKey.set(row.schemeCode, row);
     row.isins.forEach(i => byKey.set(i, row));
   }

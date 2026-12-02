@@ -1,5 +1,8 @@
 # Making Navras live: your steps
 
+> **Status: LIVE.** App at https://navras.org (also https://app.navras.org). Relay at https://relay.navras.org. Mail arrives at `<random>@navras.org`.
+> To redeploy after code changes: `CLOUDFLARE_API_TOKEN=… NAVRAS_DOMAIN=navras.org node deploy/deploy.mjs`
+
 Everything else is automated (`deploy/deploy.mjs`). You only need to do the things that need your identity, money or card. Total time is about 20 minutes.
 
 ## 1. Create a free Cloudflare account (3 min)

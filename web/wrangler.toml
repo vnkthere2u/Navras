@@ -1,0 +1,5 @@
+name = "navras-web"
+main = "src/index.js"
+account_id = "ec284a30cdcb9261cc5ce9f62b055793"
+compatibility_date = "2026-11-01"
+workers_dev = true
