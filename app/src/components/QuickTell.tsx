@@ -6,6 +6,27 @@ import { longDate, timeOf } from '../lib/format';
 import { Sheet, Button } from './ui';
 import { MoneyText } from './Amt';
 
+/** Example instructions; a different one shows each hour so the screen feels fresh. */
+export const EXAMPLES = [
+  'Pay rent 25000 on 5th every month',
+  'Pay electricity bill 2400 by 15th',
+  'Remind me to call mom tomorrow 6pm',
+  'Passport renewal by 20 March',
+  'Car insurance renewal by 12 Feb',
+  'Doctor appointment on friday at 11am',
+  'Pay school fees 45000 by 10 April',
+  'Mobile recharge 799 on 28th every month',
+  'Buy medicines tomorrow morning',
+  'Credit card bill 18500 due 9th',
+  'Note: locker key is in the study drawer',
+  'Pay society maintenance 3500 on 1st every month',
+  'Renew driving licence by 30 June',
+  'Gas cylinder booking in 3 days',
+  'Remind me to file taxes by 31 July'
+];
+const hourIndex = () => Math.floor(Date.now() / 3.6e6);
+export const exampleNow = (offset = 0) => EXAMPLES[(hourIndex() + offset) % EXAMPLES.length];
+
 /** "Tell Navras": type (or share from WhatsApp) plain instructions; see what was understood; save. */
 export function QuickTell({ initial = '', shared = false, onClose }: { initial?: string; shared?: boolean; onClose: () => void }) {
   const [text, setText] = useState(initial);
@@ -18,7 +39,7 @@ export function QuickTell({ initial = '', shared = false, onClose }: { initial?:
   };
   return (
     <Sheet open onClose={onClose} title={shared ? 'Shared to Navras' : 'Tell Navras'}>
-      <p className="mb-2 text-[12.5px] text-[#6E675D]">One thing per line. E.g. “Pay electricity bill 2400 by 15th”, “Remind me to call mom tomorrow 6pm”, “Passport renewal by 20 March”.</p>
+      <p className="mb-2 text-[12.5px] text-[#6E675D]">One thing per line. E.g. “{exampleNow(1)}”, “{exampleNow(5)}”, “{exampleNow(9)}”.</p>
       <textarea autoFocus className="field min-h-[110px] text-[15px]" placeholder="Type, or use the mic on your keyboard…" value={text} onChange={e => setText(e.target.value)} />
       {items.length > 0 && (
         <div className="mt-3 space-y-2">
@@ -50,7 +71,7 @@ export function TellBar({ onOpen }: { onOpen: () => void }) {
   return (
     <button onClick={onOpen} className="pressable flex w-full items-center gap-3 rounded-[22px] bg-white px-4 py-3.5 text-left shadow-[0_10px_28px_-20px_rgba(80,50,30,.35)]">
       <MessageSquareText size={19} strokeWidth={1.7} />
-      <span className="flex-1 text-[14px] text-[#6E675D]">Tell Navras… “Pay rent 25000 on 5th every month”</span>
+      <span className="min-w-0 flex-1 truncate text-[14px] text-[#6E675D]">Tell Navras… “{exampleNow()}”</span>
     </button>
   );
 }

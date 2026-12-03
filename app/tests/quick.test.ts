@@ -23,3 +23,15 @@ describe('quick instructions', () => {
     expect(quickDate('day after tomorrow', now)).toBe('2026-12-05');
   });
 });
+
+describe('rotating examples all make sense', () => {
+  it('every example is understood as a bill, reminder or note', async () => {
+    const { EXAMPLES } = await import('../src/components/QuickTell');
+    for (const e of EXAMPLES) {
+      const [it] = parseQuick(e, now);
+      expect(it, e).toBeTruthy();
+      if (/^pay|bill/i.test(e)) expect(it.type, e).toBe('bill');
+      else expect(it.data.title?.length, e).toBeGreaterThan(2);
+    }
+  });
+});

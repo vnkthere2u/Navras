@@ -5,6 +5,7 @@ import { Welcome, Lock } from './screens/Welcome';
 import { Today } from './screens/Today';
 import { Timeline } from './screens/Timeline';
 import { QuickTell } from './components/QuickTell';
+import { Backdrop } from './components/Backdrop';
 import { Money } from './screens/Money';
 import { Investments } from './screens/Investments';
 import { Bills, Subscriptions } from './screens/BillsSubs';
@@ -119,7 +120,8 @@ export default function App() {
 
   return (
     <div className="aurora relative mx-auto min-h-dvh max-w-lg">
-      <div key={route.name + ('id' in route ? route.id : '')} className="fade">{screen}</div>
+      <Backdrop />
+      <div key={route.name + ('id' in route ? route.id : '')} className="fade relative z-10">{screen}</div>
       <TabBar onAdd={() => setAdding(true)} />
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
       {sharedText != null && <QuickTell initial={sharedText} shared={!!sharedText} onClose={() => setSharedText(null)} />}
