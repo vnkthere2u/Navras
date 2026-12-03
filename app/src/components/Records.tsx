@@ -82,15 +82,23 @@ export function RecordView({ title, fields, rec, currency, top, onEdit, onDelete
 }
 
 /** Edit form generated from the field list. `read` (optional) fills fields from a PDF/photo. */
-export function RecordEditor({ title, fields, initial, onSave, onClose, read, note }: {
-  title: string; fields: FieldSpec[]; initial: Record<string, any>; onSave: (rec: Record<string, any>, file?: { bytes: Uint8Array; name: string; mime: string }) => Promise<void> | void; onClose: () => void;
+export function RecordEditor({ title, fields: allFields, initial, onSave, onClose, read, note }: {
+  title: string; fields: FieldSpec[] | ((rec: Record<string, any>) => FieldSpec[]); initial: Record<string, any>; onSave: (rec: Record<string, any>, file?: { bytes: Uint8Array; name: string; mime: string }) => Promise<void> | void; onClose: () => void;
   read?: (file: File, progress: (s: string) => void) => Promise<Record<string, any>>; note?: ReactNode;
 }) {
   const [f, setF] = useState<Record<string, any>>({ extra: [], ...initial });
+  const fields = typeof allFields === 'function' ? allFields(f) : allFields;
   const [busy, setBusy] = useState<string | null>(null);
   const [pending, setPending] = useState<{ bytes: Uint8Array; name: string; mime: string } | undefined>();
   const ref = useRef<HTMLInputElement>(null);
-  const set = (k: string, kind?: FieldSpec['kind']) => (e: { target: { value: string } }) => setF(x => ({ ...x, [k]: ['number', 'money', 'percent'].includes(kind ?? '') ? (e.target.value === '' ? undefined : Number(e.target.value.replace(/,/g, ''))) : e.target.value }));
+  // Numbers stay as typed ("7." while typing 7.25) and are converted on Save.
+  const set = (k: string, kind?: FieldSpec['kind']) => (e: { target: { value: string } }) => setF(x => ({ ...x, [k]: ['number', 'money', 'percent'].includes(kind ?? '') ? e.target.value.replace(/[^\d.,]/g, '') : e.target.value }));
+  const numeric = (rec: Record<string, any>) => Object.fromEntries(Object.entries(rec).map(([k, v]) => {
+    const spec = fields.find(s => s.key === k);
+    if (!['number', 'money', 'percent'].includes(spec?.kind ?? '') || typeof v !== 'string') return [k, v];
+    const n = parseFloat(v.replace(/,/g, ''));
+    return [k, Number.isFinite(n) ? n : undefined];
+  }));
   const pick = async (file: File) => {
     const bytes = new Uint8Array(await file.arrayBuffer());
     setPending({ bytes, name: file.name, mime: file.type || 'application/pdf' });
@@ -119,12 +127,12 @@ export function RecordEditor({ title, fields, initial, onSave, onClose, read, no
             <Field label={s.label}>
               {s.kind === 'select'
                 ? <select className="field" value={f[s.key] ?? ''} onChange={set(s.key)}>{s.options!.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-                : <input className="field" placeholder={s.placeholder} type={s.kind === 'date' ? 'date' : 'text'} inputMode={['number', 'money', 'percent'].includes(s.kind ?? '') ? 'decimal' : undefined} value={f[s.key] ?? ''} onChange={set(s.key, s.kind)} />}
+                : <input className="field" placeholder={s.placeholder} type={s.kind === 'date' ? 'date' : 'text'} inputMode={s.kind === 'number' ? 'numeric' : ['money', 'percent'].includes(s.kind ?? '') ? 'decimal' : undefined} value={f[s.key] ?? ''} onChange={set(s.key, s.kind)} />}
             </Field>
           </div>
         ))}
       </div>
-      <Button full className="mt-5" disabled={!!busy} onClick={async () => { await onSave(f, pending); onClose(); }}><Check size={16} /> Save</Button>
+      <Button full className="mt-5" disabled={!!busy} onClick={async () => { await onSave(numeric(f), pending); onClose(); }}><Check size={16} /> Save</Button>
     </Sheet>
   );
 }

@@ -87,17 +87,23 @@ export function DepositsPanel() {
 }
 
 // ---------------- Loans ----------------
-const L_FIELDS: FieldSpec[] = [
-  { key: 'kind', label: 'Type', kind: 'select', options: [['home', 'Home loan'], ['car', 'Car loan'], ['personal', 'Personal loan'], ['education', 'Education loan'], ['gold', 'Gold loan'], ['other', 'Other']], half: true },
-  { key: 'lender', label: 'Lender', half: true },
-  { key: 'accountNo', label: 'Loan account number' },
-  { key: 'principal', label: 'Loan amount', kind: 'money', half: true },
-  { key: 'rate', label: 'Interest rate (% a year)', kind: 'percent', half: true },
-  { key: 'tenureMonths', label: 'Tenure (months)', kind: 'number', half: true },
-  { key: 'firstEmi', label: 'First EMI date', kind: 'date', half: true },
-  { key: 'emi', label: 'EMI (leave blank to calculate)', kind: 'money', half: true },
-  { key: 'currency', label: 'Currency', kind: 'select', options: CUR, half: true }
-];
+const KIND_OPTS: [string, string][] = [['home', 'Home loan'], ['car', 'Car loan'], ['personal', 'Personal loan'], ['education', 'Education loan'], ['gold', 'Gold loan'], ['other', 'Other']];
+/** Two ways to enter a loan: from the original sanction, or just what's left today. */
+const lFields = (r: Record<string, any>): FieldSpec[] => {
+  const now = r.mode === 'now';
+  return [
+    { key: 'mode', label: 'Entering', kind: 'select', options: [['original', 'Original loan'], ['now', 'What’s left now']] },
+    { key: 'kind', label: 'Type', kind: 'select', options: KIND_OPTS, half: true },
+    { key: 'lender', label: 'Lender', half: true },
+    { key: 'accountNo', label: 'Loan account number' },
+    { key: 'principal', label: now ? 'Outstanding now (or leave blank)' : 'Loan amount', kind: 'money', half: true },
+    { key: 'rate', label: 'Interest rate (% a year)', kind: 'percent', half: true },
+    { key: 'tenureMonths', label: now ? 'EMIs remaining' : 'Tenure (months)', kind: 'number', half: true },
+    { key: 'firstEmi', label: now ? 'Next EMI date' : 'First EMI date', kind: 'date', half: true },
+    { key: 'emi', label: now ? 'EMI amount' : 'EMI (leave blank to calculate)', kind: 'money', half: true },
+    { key: 'currency', label: 'Currency', kind: 'select', options: CUR, half: true }
+  ];
+};
 
 export function LoansPanel() {
   const loans = useStore(s => s.data.loans) ?? [];
@@ -108,8 +114,12 @@ export function LoansPanel() {
   const active = loans.filter(l => !l.closed && loanStatus(l).left > 0);
   const inr = active.filter(l => (l.currency ?? 'INR') === 'INR');
   const save = async (r: Record<string, any>) => {
-    if (!r.lender?.trim() || !r.principal || r.rate == null || !r.tenureMonths || !r.firstEmi) { useStore.getState().toast('Add the lender, amount, rate, tenure and first EMI date', 'warn'); return; }
-    const l: Loan = { id: r.id ?? randomId(), createdAt: r.createdAt ?? new Date().toISOString(), source: r.source ?? { channel: 'manual' }, kind: r.kind ?? 'home', lender: r.lender.trim(), accountNo: r.accountNo || undefined, principal: +r.principal, rate: +r.rate, tenureMonths: Math.round(+r.tenureMonths), firstEmi: r.firstEmi, emi: r.emi ? +r.emi : undefined, currency: r.currency ?? 'INR', closed: r.closed };
+    const now = r.mode === 'now';
+    if (!r.lender?.trim() || r.rate == null || !r.tenureMonths || !r.firstEmi || (!r.principal && !(now && r.emi))) { useStore.getState().toast(now ? 'Add the lender, rate, EMIs remaining, next EMI date, and the outstanding or EMI' : 'Add the lender, amount, rate, tenure and first EMI date', 'warn'); return; }
+    // "What's left now" with only the EMI known: outstanding = present value of the remaining EMIs.
+    const i = +r.rate / 1200, n = Math.round(+r.tenureMonths);
+    const principal = r.principal ? +r.principal : i ? +r.emi * (1 - Math.pow(1 + i, -n)) / i : +r.emi * n;
+    const l: Loan = { id: r.id ?? randomId(), createdAt: r.createdAt ?? new Date().toISOString(), source: r.source ?? { channel: 'manual' }, kind: r.kind ?? 'home', lender: r.lender.trim(), accountNo: r.accountNo || undefined, principal: Math.round(principal * 100) / 100, rate: +r.rate, tenureMonths: n, firstEmi: r.firstEmi, emi: r.emi ? +r.emi : undefined, currency: r.currency ?? 'INR', closed: r.closed, fromNow: now || undefined };
     await update(x => { x.loans = [...(x.loans ?? []).filter(y => y.id !== l.id), l]; });
     useStore.getState().toast(`Loan saved — EMI ${Math.round(l.emi ?? emiOf(l.principal, l.rate, l.tenureMonths)).toLocaleString('en-IN')}, reminders on before each due date`);
   };
@@ -121,7 +131,7 @@ export function LoansPanel() {
           <StatTile label="EMIs a month" value={<MoneyText amount={Math.round(inr.reduce((s, l) => s + loanStatus(l).emi, 0))} />} sub={(() => { const n = active.map(l => loanStatus(l).nextDue).filter(Boolean).sort()[0]; return n ? `next ${dmy(n)}` : ''; })()} bg="#F3D9A4" />
         </div>
       )}
-      <Button full onClick={() => setEdit({ kind: 'home', currency: 'INR', firstEmi: addMonths(todayIso(), 1) })}><Plus size={16} /> Add a loan</Button>
+      <Button full onClick={() => setEdit({ mode: 'original', kind: 'home', currency: 'INR', firstEmi: addMonths(todayIso(), 1) } as any)}><Plus size={16} /> Add a loan</Button>
       {loans.length === 0 ? <Empty icon={<HandCoins size={26} />} title="No loans yet" body="Add a loan once (amount, rate, tenure, first EMI date). Navras works out the EMI and what’s left, and reminds you 3 days and 1 day before every EMI." /> : (
         <div className="space-y-2.5">
           {loans.map(l => {
@@ -130,7 +140,7 @@ export function LoansPanel() {
             return (
               <button key={l.id} onClick={() => setView(l.id)} className={`pressable block w-full rounded-[22px] bg-white p-4 text-left shadow-[0_0_0_1px_rgba(25,23,20,.04)] ${done ? 'opacity-60' : ''}`}>
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0"><div className="text-[15px] font-bold">{l.lender} <span className="font-medium text-[#6E675D]">· {L_FIELDS[0].options!.find(o => o[0] === l.kind)?.[1]}</span></div><div className="num truncate text-[12.5px] text-[#6E675D]">{l.accountNo ?? ''}{`${l.accountNo ? ' · ' : ''}${l.rate}% · ${s.paid}/${l.tenureMonths} EMIs paid`}</div></div>
+                  <div className="min-w-0"><div className="text-[15px] font-bold">{l.lender} <span className="font-medium text-[#6E675D]">· {KIND_OPTS.find(o => o[0] === l.kind)?.[1]}</span></div><div className="num truncate text-[12.5px] text-[#6E675D]">{l.accountNo ?? ''}{`${l.accountNo ? ' · ' : ''}${l.rate}% · ${l.fromNow ? `${s.left} EMIs left` : `${s.paid}/${l.tenureMonths} EMIs paid`}`}</div></div>
                   <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${toneCls((daysUntil(s.nextDue) ?? 99) <= 3 ? 1 : 99)}`}>{done ? 'Closed' : `EMI ${dmy(s.nextDue)}`}</span>
                 </div>
                 <div className="mt-2 grid grid-cols-3 gap-2 text-[12px]">
@@ -144,9 +154,9 @@ export function LoansPanel() {
           })}
         </div>
       )}
-      {edit && <RecordEditor title={edit.id ? 'Edit loan' : 'Add a loan'} fields={L_FIELDS} initial={edit} onSave={save} onClose={() => setEdit(null)} />}
+      {edit && <RecordEditor title={edit.id ? 'Edit loan' : 'Add a loan'} fields={lFields} initial={{ mode: (edit as any).fromNow ? 'now' : 'original', ...edit }} onSave={save} onClose={() => setEdit(null)} />}
       {open && (() => { const s = loanStatus(open); return (
-        <RecordView title={`${open.lender}`} fields={L_FIELDS} rec={{ ...open, emi: open.emi ?? Math.round(s.emi) }}
+        <RecordView title={`${open.lender}`} fields={lFields({ mode: open.fromNow ? 'now' : 'original' }).filter(f => f.key !== 'mode')} rec={{ ...open, emi: open.emi ?? Math.round(s.emi) }}
           top={<div className="mb-3 grid grid-cols-2 gap-2">
             <div className="rounded-2xl bg-[#F2DED5] p-3"><div className="text-[11.5px] font-semibold text-[#6E675D]">Outstanding</div><div className="text-[17px] font-bold"><MoneyText amount={Math.round(s.outstanding)} currency={open.currency} /></div></div>
             <div className="rounded-2xl bg-[#F3D9A4] p-3"><div className="text-[11.5px] font-semibold text-[#6E675D]">Next EMI</div><div className="text-[17px] font-bold">{s.nextDue ? dmy(s.nextDue) : '—'}</div></div>

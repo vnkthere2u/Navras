@@ -210,6 +210,7 @@ export interface Loan extends Base {
   emi?: number;               // as per the lender (else calculated)
   currency?: string;
   closed?: boolean;
+  fromNow?: boolean;          // entered as "what's left now": principal = outstanding, tenure = EMIs left, firstEmi = next EMI
 }
 
 /** An identity document kept in the vault (passport, Aadhaar, Emirates ID, licence, …). */
