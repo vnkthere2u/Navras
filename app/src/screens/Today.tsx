@@ -13,6 +13,8 @@ import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
+import { setupState } from '../lib/setup';
+import { DidYouKnow } from '../components/DidYouKnow';
 import { QuickTell, TellBar } from '../components/QuickTell';
 import { Amt, TotalAmt, MoneyText, useApproxInr } from '../components/Amt';
 import { portfolioReturns, isoDay } from '../lib/market';
@@ -32,6 +34,7 @@ export function Today() {
   const sos = useSos();
   const t = todayIso();
   const snap = useMemo(() => snapshot(data), [data]);
+  const setup = setupState(data);
   const ret = useMemo(() => portfolioReturns(data.holdings), [data.holdings]);
   const asOf = ret.pricesOn ? new Date(`${isoDay(ret.pricesOn)}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : undefined;
   const timeline = useMemo(() => buildTimeline(data, 14), [data]);
@@ -159,14 +162,22 @@ export function Today() {
           <button onClick={() => go({ name: 'subscriptions' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
         </div>
 
-        {empty && (
-          <Card className="relative flex items-end gap-3 overflow-hidden p-5">
-            <div className="min-w-0 flex-1">
-            <div className="display text-[18px] font-extrabold">Let’s fill your day</div>
-            <p className="mt-1 text-[13px] text-[#6E675D]">Link your first inbox. About 3 minutes, no passwords needed.</p>
-            <button onClick={() => go({ name: 'addMailbox' })} className="pressable mt-4 inline-flex h-11 items-center gap-2 rounded-2xl bg-[#191714] px-5 text-[14px] font-semibold text-white">Link an inbox</button>
+        {!setup.done && !data.settings.demo && (
+          <Card className="p-5">
+            <div className="display text-[18px] font-extrabold">Finish setting up</div>
+            <p className="mt-0.5 text-[13px] text-[#6E675D]">Two steps, then a 1-minute tour. Pick up where you left off.</p>
+            <div className="mt-3 space-y-2">
+              {[
+                { ok: setup.profile, label: 'Your profile', sub: 'Name, date of birth: used to open locked statements', go: () => go({ name: 'profile' }) },
+                { ok: setup.inbox, label: setup.pendingInbox ? 'Finish linking your inbox' : 'Link your email', sub: setup.pendingInbox ? setup.pendingInbox.address : 'About 3 minutes, no passwords', go: () => (setup.pendingInbox ? go({ name: 'mailbox', id: setup.pendingInbox.id }) : go({ name: 'addMailbox' })) }
+              ].map((s, k) => (
+                <button key={k} onClick={s.go} disabled={s.ok} className="pressable flex w-full items-center gap-3 rounded-2xl bg-[#191714]/[.04] p-3 text-left disabled:opacity-60">
+                  <span className={clsx('grid h-7 w-7 shrink-0 place-items-center rounded-full border-[1.6px] border-[#191714]', s.ok && 'bg-[#191714] text-white')}>{s.ok ? <Check size={15} strokeWidth={3} /> : <span className="text-[12px] font-bold">{k + 1}</span>}</span>
+                  <span className="min-w-0 flex-1"><span className={clsx('block text-[14.5px] font-bold', s.ok && 'line-through')}>{s.label}</span><span className="block truncate text-[12px] text-[#6E675D]">{s.ok ? 'Done' : s.sub}</span></span>
+                  {!s.ok && <ArrowUpRight size={17} />}
+                </button>
+              ))}
             </div>
-            <Art name="inbox" size={56} className="shrink-0" />
           </Card>
         )}
 
@@ -223,6 +234,8 @@ export function Today() {
             <Sparkline points={data.history.map(x => x.value)} color="#191714" width={110} height={44} />
           </Card>
         )}
+
+        <DidYouKnow />
 
         <div className="flex items-center justify-center gap-1.5 pt-2 text-[11.5px] text-[#6E675D]">
           <ShieldCheck size={13} /> Read on this phone · {data.mailboxes.length} inbox{data.mailboxes.length === 1 ? '' : 'es'} linked

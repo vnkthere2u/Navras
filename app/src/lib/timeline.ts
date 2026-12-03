@@ -4,6 +4,7 @@ import { holdingValue } from './market';
 import { toINR, addTotal, type Totals } from './money';
 import { legsOf } from './ingest/flights';
 import { upcomingEmis, loanStatus, maturityOf } from './finance';
+import { nextOccurrence } from './repeat';
 import { cityOf } from './ingest/airports';
 
 export interface TimelineItem {
@@ -28,8 +29,12 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso())
     out.push({ key: `c${c.id}`, date: c.dueDate!, section: 'money', title: `${c.institution} ••${c.last4 ?? ''}`, detail: 'Card bill', amount: c.outstanding, currency: c.currency, source: c.source, urgent: (daysUntil(c.dueDate) ?? 99) <= 3 });
   }
   for (const b of v.bills) {
-    if (b.paid || !inRange(b.dueDate)) continue;
-    out.push({ key: `b${b.id}`, date: b.dueDate!, section: 'bills', title: b.payee, detail: b.category === 'loan' ? 'EMI' : b.category === 'insurance' ? 'Premium' : 'Bill', amount: b.amount, currency: b.currency, source: b.source, urgent: (daysUntil(b.dueDate) ?? 99) <= 2 });
+    if (!b.dueDate) continue;
+    // Repeating bills show their next due date; one-off bills only until paid.
+    const rep = b.recurring && b.recurring !== 'none' ? b.recurring : undefined;
+    const due = rep ? (b.paid ? nextOccurrence(b.dueDate, rep, addDays(b.dueDate, 1) > from ? addDays(b.dueDate, 1) : from) : b.dueDate) : b.paid ? undefined : b.dueDate;
+    if (!due || !inRange(due)) continue;
+    out.push({ key: `b${b.id}${due}`, date: due, section: 'bills', title: b.payee, detail: b.category === 'loan' ? 'EMI' : b.category === 'insurance' ? 'Premium' : 'Bill', amount: b.amount, currency: b.currency, source: b.source, urgent: (daysUntil(b.dueDate) ?? 99) <= 2 });
   }
   for (const s of v.subscriptions) {
     const until = s.validTill ?? s.renewsOn;
@@ -66,7 +71,8 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso())
   }
   for (const n of v.notes) {
     if (n.done) continue;
-    if (inRange(n.remindAt)) out.push({ key: `n${n.id}`, date: n.remindAt!.slice(0, 10), section: n.color === 'rose' ? 'health' : 'notes', title: n.title, detail: 'Reminder', source: n.source });
+    const next = n.remindAt ? nextOccurrence(n.remindAt.slice(0, 10), n.repeat, addDays(from, -3)) : undefined;
+    if (inRange(next)) out.push({ key: `n${n.id}`, date: next!, time: n.remindAt!.length > 10 ? n.remindAt!.slice(11, 16) : undefined, section: n.color === 'rose' ? 'health' : 'notes', title: n.title, detail: 'Reminder', source: n.source });
     if (n.expiry && (daysUntil(n.expiry) ?? 999) <= 90 && (daysUntil(n.expiry) ?? -1) >= 0) out.push({ key: `e${n.id}`, date: n.expiry, section: 'notes', title: n.title, detail: 'Expires', source: n.source, urgent: (daysUntil(n.expiry) ?? 99) <= 30 });
   }
   return out.sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? '')));

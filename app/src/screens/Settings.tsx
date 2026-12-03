@@ -9,6 +9,7 @@ import { sampleEmails } from '../lib/demo';
 import { passwordCandidates } from '../lib/ingest/passwords';
 import { shortDate, timeOf } from '../lib/format';
 import { Screen, Card, SectionTitle, Button, Field, Pill } from '../components/ui';
+import { PlatformGuide, Steps } from '../components/PlatformGuide';
 import type { IngestResult } from '../lib/ingest/pipeline';
 
 export function Settings() {
@@ -201,15 +202,16 @@ function PushCard() {
             <button className="mt-1.5 block font-semibold text-slate-900 underline" disabled={busy} onClick={async () => { setBusy(true); const r = await useStore.getState().repairPush(true); toast(r ?? 'Reminders are scheduled and healthy'); setBusy(false); }}>Check & repair now</button>
           </div>
           <Button full variant="secondary" className="mt-3" disabled={busy} onClick={test}>{busy ? <Loader2 size={16} className="spin" /> : <Bell size={16} />} Send a test in 1 minute</Button>
-          <details className="mt-3 text-[12px] leading-relaxed text-slate-500">
-            <summary className="cursor-pointer font-semibold text-slate-600">Samsung / Android: make sure it rings</summary>
-            <ol className="mt-2 list-decimal space-y-1 pl-4">
-              <li>Settings → Apps → Chrome (or Navras, if installed) → Notifications → allow, and set <b>Sound</b> on with “Alert” style.</li>
-              <li>Settings → Apps → Chrome → Battery → <b>Unrestricted</b> (Samsung may otherwise delay notifications).</li>
-              <li>Settings → Battery → Background usage limits → remove Chrome from “Sleeping apps”.</li>
-              <li>Open Navras about once a week so the next 2 weeks of reminders stay scheduled.</li>
-            </ol>
-          </details>
+          <Button full variant="ghost" className="mt-2" onClick={async () => {
+            // Shows a notification straight from this phone: if this doesn't appear, the phone's settings are blocking Navras.
+            const reg = await navigator.serviceWorker?.getRegistration();
+            if (!reg || Notification.permission !== 'granted') { toast('Notifications are blocked for Navras on this phone — see the steps below', 'err'); return; }
+            await reg.showNotification('🔔 Navras test (this phone)', { body: 'If you can see this, this phone shows Navras notifications.', icon: '/icon-192.png', badge: '/badge-96.png', tag: 'local-test' } as NotificationOptions);
+          }}>Test on this phone now</Button>
+          <div className="mt-3"><PlatformGuide title="Make sure it rings"
+            android={<Steps items={[<>Settings → Apps → <b>Chrome</b> (or Navras if installed) → Notifications → allow, sound on, “Alert” style.</>, <>Chrome → ⋮ → Settings → Site settings → Notifications → <b>navras.org: Allowed</b>.</>, <>Settings → Apps → Chrome → Battery → <b>Unrestricted</b>; remove Chrome from “Sleeping apps” (Samsung).</>, <>Do Not Disturb / Modes: allow Chrome or Navras.</>, <>Open Navras about once a week so the next 2 weeks stay scheduled.</>]} />}
+            ios={<Steps items={[<>Needs iOS 16.4 or later, and Navras added to the Home Screen (Safari → Share → <b>Add to Home Screen</b>).</>, <>Open Navras <b>from that icon</b>, then turn this switch on and allow notifications.</>, <>iPhone Settings → Notifications → <b>Navras</b> → Allow, Lock Screen, Sounds.</>, <>Focus modes: add Navras to allowed apps.</>, <>Open Navras about once a week so the next 2 weeks stay scheduled.</>]} />}
+          /></div>
         </>
       )}
     </Card>

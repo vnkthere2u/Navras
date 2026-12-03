@@ -167,6 +167,16 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     if (flight) {
       const ld = drafts.find(d => d.entity.type === 'trip')?.entity.data;
       if (ld?.checkInUrl) flight.checkInUrl = ld.checkInUrl;
+      // Keep every ticket / itinerary / invoice attached to the mail with the trip (encrypted).
+      if (ctx.saveBlob) {
+        const files: NonNullable<typeof flight.files> = [];
+        for (const a of m.attachments) {
+          if (!/pdf|image\//i.test(a.mimeType) && !/\.(pdf|jpe?g|png)$/i.test(a.filename)) continue;
+          if (a.content.length > 15e6) continue;
+          files.push({ blobId: await ctx.saveBlob(a.content), name: a.filename || 'ticket.pdf', mime: /pdf/i.test(a.mimeType) || /\.pdf$/i.test(a.filename) ? 'application/pdf' : a.mimeType });
+        }
+        if (files.length) flight.files = files;
+      }
       drafts.length = 0;
       pdfNotes.length = 0;
       push('travel', flightSummary(flight), 0.95, 'trip', flight);

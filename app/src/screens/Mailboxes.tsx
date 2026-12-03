@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { PlatformGuide, Steps } from '../components/PlatformGuide';
 import { gmailClientId, preloadGoogle, requestGmailAccess, revokeGmailAccess, addForwardingAddress, forwardingStatus, ensureForwardFilter, relayConfirm } from '../lib/gmail';
 import clsx from 'clsx';
 import { Plus, ChevronRight, Download, ExternalLink, ShieldCheck, CheckCircle2, AlertTriangle, Hand, Loader2, Info, Trash2, KeyRound, ArrowRight } from 'lucide-react';
@@ -194,7 +195,10 @@ export function MailboxDetail({ id }: { id: string }) {
           ))}
         </ol>
         {g.note && <div className="mt-4 flex gap-2 rounded-2xl bg-amber-50 p-3 text-[12px] leading-relaxed text-amber-900"><AlertTriangle size={15} className="mt-0.5 shrink-0" />{g.note}</div>}
-        {g.iosNote && /iPhone|iPad|iPod|Macintosh.*Mobile/.test(navigator.userAgent) && <div className="mt-2 flex gap-2 rounded-2xl bg-[#F3D9A4]/60 p-3 text-[12px] leading-relaxed text-[#5A3A00]"><AlertTriangle size={15} className="mt-0.5 shrink-0" />{g.iosNote}</div>}
+        {mb.provider === 'gmail' && <div className="mt-3"><PlatformGuide title="On a phone"
+          android={<Steps items={[<>Open gmail.com in <b>Chrome → ⋮ → Desktop site</b> (the Gmail app has no forwarding settings).</>, <>After “Add a forwarding address”, Gmail may ask you to sign in again, then shows <b>Proceed</b>.</>, <>The confirmation then appears here automatically.</>]} />}
+          ios={<Steps items={[<>Open gmail.com in <b>Safari → aA → Request Desktop Website</b> (Chrome on iPhone: ⋯ → Request Desktop Site).</>, <>Turn pop-ups on: Settings → Apps → Safari → <b>Block Pop-ups off</b> (Chrome: ⋯ → Settings → Content Settings).</>, <>A <b>blank screen</b> after Proceed usually means it worked: close it and wait here for “Confirmation received”.</>, <>Still stuck? Do just this step on any computer or Android phone.</>]} />}
+        /></div>}
         <div className="mt-5 space-y-2.5">
           {g.settingsUrl && <Button full variant="secondary" onClick={() => window.open(g.settingsUrl, '_blank')}><ExternalLink size={16} /> Open {g.name} settings</Button>}
           {mb.provider === 'gmail' && <Button full onClick={() => downloadText(`navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-')}.xml`, gmailFilterXml(mb.alias, ignored))}><Download size={16} /> Download Gmail filter file</Button>}

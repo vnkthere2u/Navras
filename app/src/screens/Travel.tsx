@@ -9,6 +9,7 @@ import { fmtMinutes, legsOf } from '../lib/ingest/flights';
 import { Screen, SectionTitle, Empty, Button, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { DetailSheet } from '../components/Detail';
 import { Amt } from '../components/Amt';
+import { DocFiles } from '../components/Records';
 import type { FlightLeg, Trip } from '../lib/types';
 
 
@@ -195,6 +196,7 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
             ))}
           </div>
         )}
+        {t.files?.length ? <DocFiles files={t.files} title="Tickets & documents" /> : null}
         {b && (b.cabin || b.checked || b.personal) && (
           <div className="mb-4 grid grid-cols-3 gap-2">
             {([['Cabin', b.cabin], ['Checked', b.checked], ['Personal item', b.personal]] as const).map(([k, v]) => (

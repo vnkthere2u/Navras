@@ -6,6 +6,8 @@ import { Today } from './screens/Today';
 import { Timeline } from './screens/Timeline';
 import { QuickTell } from './components/QuickTell';
 import { Backdrop } from './components/Backdrop';
+import { Tour } from './components/Tour';
+import { setupState } from './lib/setup';
 import { Money } from './screens/Money';
 import { Investments } from './screens/Investments';
 import { Bills, Subscriptions } from './screens/BillsSubs';
@@ -29,6 +31,7 @@ const AUTO_LOCK_MS = 5 * 60 * 1000; // never less than the 3-minute grace
 export default function App() {
   const phase = useStore(s => s.phase);
   const route = useStore(s => s.route);
+  const data = useStore(s => s.data);
   const boot = useStore(s => s.boot);
   const [adding, setAdding] = useState(false);
   const [sharedText, setSharedText] = useState<string | null>(null);
@@ -123,6 +126,7 @@ export default function App() {
       <Backdrop />
       <div key={route.name + ('id' in route ? route.id : '')} className="fade relative z-10">{screen}</div>
       <TabBar onAdd={() => setAdding(true)} />
+      {!data.settings.tourDone && (data.settings.tourReplay || (setupState(data).done && !data.settings.demo)) && <Tour />}
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
       {sharedText != null && <QuickTell initial={sharedText} shared={!!sharedText} onClose={() => setSharedText(null)} />}
       <Toasts />

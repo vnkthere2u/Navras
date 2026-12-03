@@ -30,7 +30,8 @@ const D_FIELDS: FieldSpec[] = [
   { key: 'maturityAmount', label: 'Maturity amount (if on receipt)', kind: 'money', half: true },
   { key: 'payout', label: 'Interest', kind: 'select', options: [['cumulative', 'Added at maturity'], ['monthly', 'Paid monthly'], ['quarterly', 'Paid quarterly']], half: true },
   { key: 'currency', label: 'Currency', kind: 'select', options: CUR, half: true },
-  { key: 'nominee', label: 'Nominee', half: true }
+  { key: 'nominee', label: 'Nominee', half: true },
+  { key: 'remindTime', label: 'Remind at (blank = morning brief)', kind: 'time' }
 ];
 
 export function DepositsPanel() {
@@ -44,7 +45,7 @@ export function DepositsPanel() {
   const inr = live.filter(d => (d.currency ?? 'INR') === 'INR');
   const save = async (r: Record<string, any>) => {
     if (!r.bank?.trim() || !r.principal || !r.start || !r.maturity) { useStore.getState().toast('Add the bank, amount, start and maturity dates', 'warn'); return; }
-    const d: Deposit = { id: r.id ?? randomId(), createdAt: r.createdAt ?? new Date().toISOString(), source: r.source ?? { channel: 'manual' }, kind: r.kind ?? 'fd', bank: r.bank.trim(), accountNo: r.accountNo || undefined, principal: +r.principal, rate: r.rate != null ? +r.rate : undefined, start: r.start, maturity: r.maturity, maturityAmount: r.maturityAmount ? +r.maturityAmount : undefined, payout: r.payout ?? 'cumulative', currency: r.currency ?? 'INR', nominee: r.nominee || undefined, closed: r.closed };
+    const d: Deposit = { id: r.id ?? randomId(), createdAt: r.createdAt ?? new Date().toISOString(), source: r.source ?? { channel: 'manual' }, kind: r.kind ?? 'fd', bank: r.bank.trim(), accountNo: r.accountNo || undefined, principal: +r.principal, rate: r.rate != null ? +r.rate : undefined, start: r.start, maturity: r.maturity, maturityAmount: r.maturityAmount ? +r.maturityAmount : undefined, payout: r.payout ?? 'cumulative', currency: r.currency ?? 'INR', nominee: r.nominee || undefined, closed: r.closed, remindTime: r.remindTime || undefined };
     await update(x => { x.deposits = [...(x.deposits ?? []).filter(y => y.id !== d.id), d]; });
     useStore.getState().toast('Deposit saved — you’ll be reminded before it matures');
   };
@@ -101,7 +102,8 @@ const lFields = (r: Record<string, any>): FieldSpec[] => {
     { key: 'tenureMonths', label: now ? 'EMIs remaining' : 'Tenure (months)', kind: 'number', half: true },
     { key: 'firstEmi', label: now ? 'Next EMI date' : 'First EMI date', kind: 'date', half: true },
     { key: 'emi', label: now ? 'EMI amount' : 'EMI (leave blank to calculate)', kind: 'money', half: true },
-    { key: 'currency', label: 'Currency', kind: 'select', options: CUR, half: true }
+    { key: 'currency', label: 'Currency', kind: 'select', options: CUR, half: true },
+    { key: 'remindTime', label: 'Remind at (blank = morning brief)', kind: 'time' }
   ];
 };
 
@@ -119,7 +121,7 @@ export function LoansPanel() {
     // "What's left now" with only the EMI known: outstanding = present value of the remaining EMIs.
     const i = +r.rate / 1200, n = Math.round(+r.tenureMonths);
     const principal = r.principal ? +r.principal : i ? +r.emi * (1 - Math.pow(1 + i, -n)) / i : +r.emi * n;
-    const l: Loan = { id: r.id ?? randomId(), createdAt: r.createdAt ?? new Date().toISOString(), source: r.source ?? { channel: 'manual' }, kind: r.kind ?? 'home', lender: r.lender.trim(), accountNo: r.accountNo || undefined, principal: Math.round(principal * 100) / 100, rate: +r.rate, tenureMonths: n, firstEmi: r.firstEmi, emi: r.emi ? +r.emi : undefined, currency: r.currency ?? 'INR', closed: r.closed, fromNow: now || undefined };
+    const l: Loan = { id: r.id ?? randomId(), createdAt: r.createdAt ?? new Date().toISOString(), source: r.source ?? { channel: 'manual' }, kind: r.kind ?? 'home', lender: r.lender.trim(), accountNo: r.accountNo || undefined, principal: Math.round(principal * 100) / 100, rate: +r.rate, tenureMonths: n, firstEmi: r.firstEmi, emi: r.emi ? +r.emi : undefined, currency: r.currency ?? 'INR', closed: r.closed, fromNow: now || undefined, remindTime: r.remindTime || undefined };
     await update(x => { x.loans = [...(x.loans ?? []).filter(y => y.id !== l.id), l]; });
     useStore.getState().toast(`Loan saved — EMI ${Math.round(l.emi ?? emiOf(l.principal, l.rate, l.tenureMonths)).toLocaleString('en-IN')}, reminders on before each due date`);
   };

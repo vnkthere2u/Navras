@@ -22,7 +22,8 @@ const FIELDS: FieldSpec[] = [
   { key: 'start', label: 'Start date', kind: 'date', half: true },
   { key: 'renewal', label: 'Renewal / expiry', kind: 'date', half: true },
   { key: 'nominee', label: 'Nominee' },
-  { key: 'agent', label: 'Agent / claims helpline' }
+  { key: 'agent', label: 'Agent / claims helpline' },
+  { key: 'remindTime', label: 'Remind at (blank = morning brief)', kind: 'time' }
 ];
 
 async function readFromFile(file: File, progress: (s: string) => void): Promise<Partial<Policy>> {

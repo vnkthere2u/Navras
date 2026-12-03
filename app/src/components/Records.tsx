@@ -7,8 +7,9 @@ import { useStore } from '../lib/store';
 import { Sheet, Field, Button } from './ui';
 import { MoneyText } from './Amt';
 import { loadBlob } from '../lib/vault';
+import { ampm } from '../lib/format';
 
-export interface FieldSpec { key: string; label: string; kind?: 'text' | 'number' | 'date' | 'select' | 'money' | 'percent'; options?: [string, string][]; placeholder?: string; half?: boolean }
+export interface FieldSpec { key: string; label: string; kind?: 'text' | 'number' | 'date' | 'time' | 'select' | 'money' | 'percent'; options?: [string, string][]; placeholder?: string; half?: boolean }
 
 export const dmy = (iso?: string) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 
@@ -60,6 +61,7 @@ export function RecordView({ title, fields, rec, currency, top, onEdit, onDelete
     if (f.kind === 'date') return { value: dmy(v), display: dmy(v) };
     if (f.kind === 'money') return { value: v, display: <MoneyText amount={+v} currency={rec.currency ?? currency} decimals={Number.isInteger(+v) ? 0 : 2} /> };
     if (f.kind === 'percent') return { value: `${v}%`, display: `${v}% a year` };
+    if (f.kind === 'time') return { value: ampm(v) };
     if (f.kind === 'select') return { value: f.options?.find(o => o[0] === v)?.[1] ?? v };
     return { value: v };
   };
@@ -127,12 +129,58 @@ export function RecordEditor({ title, fields: allFields, initial, onSave, onClos
             <Field label={s.label}>
               {s.kind === 'select'
                 ? <select className="field" value={f[s.key] ?? ''} onChange={set(s.key)}>{s.options!.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-                : <input className="field" placeholder={s.placeholder} type={s.kind === 'date' ? 'date' : 'text'} inputMode={s.kind === 'number' ? 'numeric' : ['money', 'percent'].includes(s.kind ?? '') ? 'decimal' : undefined} value={f[s.key] ?? ''} onChange={set(s.key, s.kind)} />}
+                : <input className="field" placeholder={s.placeholder} type={s.kind === 'date' ? 'date' : s.kind === 'time' ? 'time' : 'text'} inputMode={s.kind === 'number' ? 'numeric' : ['money', 'percent'].includes(s.kind ?? '') ? 'decimal' : undefined} value={f[s.key] ?? ''} onChange={set(s.key, s.kind)} />}
             </Field>
           </div>
         ))}
       </div>
       <Button full className="mt-5" disabled={!!busy} onClick={async () => { await onSave(numeric(f), pending); onClose(); }}><Check size={16} /> Save</Button>
     </Sheet>
+  );
+}
+
+/** A list of stored documents (tickets, invoices…): view each inline, or save/share it. */
+export function DocFiles({ files, title = 'Documents' }: { files: { blobId: string; name: string; mime: string }[]; title?: string }) {
+  const [shown, setShown] = useState<Record<string, string[]>>({});
+  const [busy, setBusy] = useState<string | null>(null);
+  const bytes = async (id: string) => { const dek = useStore.getState().dek; return dek ? loadBlob(dek, id) : undefined; };
+  const view = async (f: { blobId: string; name: string; mime: string }) => {
+    if (shown[f.blobId]) { setShown(s => { const n = { ...s }; n[f.blobId].forEach(u => URL.revokeObjectURL(u)); delete n[f.blobId]; return n; }); return; }
+    setBusy(f.blobId);
+    try {
+      const b = await bytes(f.blobId);
+      if (!b) return;
+      let urls: string[];
+      if (f.mime === 'application/pdf') {
+        const { renderPdfPages, extractPdfText } = await import('../lib/ingest/pdf');
+        const pw = (await extractPdfText(b.slice(), useStore.getState().data.identity).catch(() => undefined))?.usedPassword;
+        urls = (await renderPdfPages(b, pw, 6, 1.6)).map(x => URL.createObjectURL(x));
+      } else urls = [URL.createObjectURL(new Blob([b as BlobPart], { type: f.mime }))];
+      setShown(s => ({ ...s, [f.blobId]: urls }));
+    } catch (e: any) { useStore.getState().toast(`Couldn’t open it: ${e?.message ?? e}`, 'err'); }
+    finally { setBusy(null); }
+  };
+  const share = async (f: { blobId: string; name: string; mime: string }) => {
+    const b = await bytes(f.blobId);
+    if (!b) return;
+    const file = new File([b as BlobPart], f.name, { type: f.mime });
+    if ((navigator as any).canShare?.({ files: [file] })) { await (navigator as any).share({ files: [file], title: f.name }).catch(() => {}); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = f.name; a.click();
+  };
+  if (!files.length) return null;
+  return (
+    <div className="mb-4 rounded-2xl bg-white p-4 ring-1 ring-[#191714]/[.06]">
+      <div className="kicker mb-2">{title} · {files.length}</div>
+      {files.map(f => (
+        <div key={f.blobId} className="border-b border-[#EAE2D7] py-2 last:border-0">
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1 truncate text-[13.5px] font-semibold">{f.name}</div>
+            <button onClick={() => view(f)} className="pressable rounded-xl bg-[#191714]/[.06] px-3 py-1.5 text-[12.5px] font-semibold">{busy === f.blobId ? <Loader2 size={14} className="spin" /> : shown[f.blobId] ? 'Hide' : 'View'}</button>
+            <button onClick={() => share(f)} aria-label={`Save or share ${f.name}`} className="pressable grid h-8 w-8 place-items-center rounded-xl bg-[#191714]/[.06]"><Share2 size={14} /></button>
+          </div>
+          {shown[f.blobId] && <div className="mt-2 space-y-2">{shown[f.blobId].map((u, i) => <img key={i} src={u} alt={`${f.name} page ${i + 1}`} className="w-full rounded-xl ring-1 ring-[#191714]/10" />)}</div>}
+        </div>
+      ))}
+    </div>
   );
 }

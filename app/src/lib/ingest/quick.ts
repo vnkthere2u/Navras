@@ -6,7 +6,7 @@
 //   "Note: wifi password is on the router" → note
 // Everything runs on the phone.
 
-import type { SectionId } from '../types';
+import type { SectionId, Repeat } from '../types';
 import { parseDate } from './extract';
 import { parseMoney } from '../money';
 
@@ -62,10 +62,12 @@ export function quickTime(t: string): string | undefined {
   return undefined;
 }
 
-const recurrence = (s: string): 'monthly' | 'yearly' | 'none' =>
-  /every\s+month|monthly|each\s+month|har\s+mahine/i.test(s) ? 'monthly' : /every\s+year|yearly|annual/i.test(s) ? 'yearly' : 'none';
+const recurrence = (s: string): Repeat =>
+  /every\s+(?:3\s+months|quarter)|quarterly/i.test(s) ? 'quarterly' : /every\s+6\s+months|half[\s-]?yearly/i.test(s) ? 'half-yearly'
+  : /every\s+month|monthly|each\s+month|har\s+mahine/i.test(s) ? 'monthly' : /every\s+year|yearly|annual/i.test(s) ? 'yearly'
+  : /every\s+week|weekly/i.test(s) ? 'weekly' : /every\s*day|daily/i.test(s) ? 'daily' : 'none';
 
-const STRIP = /\b(?:remind(?:\s+me)?(?:\s+to)?|please|pls|navras|(?:on|by|before|due|at)(?=\s+(?:the\s+)?(?:\d|tomorrow|today|tonight|next|this|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))|every\s+(?:month|year|week)|monthly|yearly|today|tomorrow|tonight|day after tomorrow|next|this|in \d+ (?:days?|weeks?|months?)|(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*day|\d{1,2}(?::|\.)\d{2}|\d{1,2}\s*(?:am|pm)|\d{1,2}(?:st|nd|rd|th)|(?:rs\.?|inr|₹|aed|usd|\$)\s?[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?\s?(?:rs|inr|aed|usd|rupees)|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:,?\s+\d{4})?|\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\b/gi;
+const STRIP = /\b(?:remind(?:\s+me)?(?:\s+to)?|please|pls|navras|(?:on|by|before|due|at)(?=\s+(?:the\s+)?(?:\d|tomorrow|today|tonight|next|this|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))|every\s+(?:month|year|week|quarter|day|\d+\s+months)|monthly|yearly|quarterly|weekly|daily|half[\s-]?yearly|today|tomorrow|tonight|day after tomorrow|next|this|in \d+ (?:days?|weeks?|months?)|(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*day|\d{1,2}(?::|\.)\d{2}|\d{1,2}\s*(?:am|pm)|\d{1,2}(?:st|nd|rd|th)|(?:rs\.?|inr|₹|aed|usd|\$)\s?[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?\s?(?:rs|inr|aed|usd|rupees)|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:,?\s+\d{4})?|\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\b/gi;
 const tidy = (s: string) => s.replace(STRIP, ' ').replace(/^\s*(?:note|todo|track|add)\s*[:\-]?\s*/i, '').replace(/\s+/g, ' ').replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '').trim();
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -86,7 +88,8 @@ export function parseQuick(input: string, now = new Date()): QuickItem[] {
     const deadline = /\b(by|before|deadline|expires?|renew)\b/i.test(line) && !time;
     const data: Record<string, any> = { title, body: line, color: 'plain' };
     if (date && deadline) data.expiry = date;
-    if (date || time) data.remindAt = `${date ?? isoOf(now)}T${time ?? '09:00'}`;
+    if (date || time) data.remindAt = time ? `${date ?? isoOf(now)}T${time}` : date;
+    if (rec !== 'none') { data.repeat = rec; data.remindAt ??= isoOf(now); }
     return { section: 'notes', type: 'note', summary: data.remindAt ? `Reminder: ${title}` : `Note: ${title}`, data };
   });
 }

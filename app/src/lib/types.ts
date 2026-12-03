@@ -38,7 +38,8 @@ export interface SourceRef {
   sample?: boolean;           // demo / test-lab data, shown with a SAMPLE tag
 }
 
-export interface Base { id: string; source: SourceRef; createdAt: string }
+export interface Base { id: string; source: SourceRef; createdAt: string; remindTime?: string /* HH:MM; blank = morning brief time */ }
+export type Repeat = 'none' | 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'half-yearly' | 'yearly';
 
 export interface Card extends Base {
   kind: 'credit_card' | 'bank' | 'loan' | 'wallet';
@@ -60,7 +61,7 @@ export interface Bill extends Base {
   amount?: number;
   dueDate?: string;
   paid?: boolean;
-  recurring?: 'monthly' | 'quarterly' | 'yearly' | 'none';
+  recurring?: Repeat;
   reference?: string;
 }
 
@@ -120,6 +121,7 @@ export interface Trip extends Base {
   currency?: string;
   status?: 'confirmed' | 'changed' | 'cancelled';
   updates?: { at: string; note: string }[];   // what later emails changed
+  files?: { blobId: string; name: string; mime: string }[];   // e-tickets, itinerary, invoice from the emails (encrypted)
 }
 
 export interface FlightLeg {
@@ -232,6 +234,8 @@ export interface Note extends Base {
   done?: boolean;
   color?: 'plain' | 'amber' | 'sky' | 'rose' | 'emerald' | 'violet';
   expiry?: string;            // for documents: passport, licence, policy
+  repeat?: Repeat;            // reminder repeats (rent, SIP, quarterly tax…)
+  before?: number[];          // also remind this many days before (e.g. [3, 1])
 }
 
 export interface SenderProfile {
@@ -307,6 +311,8 @@ export interface Settings {
   googleClientId?: string;    // OAuth client for one-tap Gmail setup (public value)
   mealTimes?: MealTimes;
   sosEnabled?: boolean;
+  tourDone?: boolean;
+  tourReplay?: boolean;       // user asked to see the tour again         // the one-time guided tour was finished or skipped
   theme?: string;
   relayDomain: string;
   morningBriefTime: string;

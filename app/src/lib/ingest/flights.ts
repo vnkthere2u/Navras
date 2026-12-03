@@ -400,6 +400,7 @@ export function mergeTrip(old: Trip, inc: Partial<Trip>, at: string): string[] {
     }
     old.passengers = ps;
   }
+  if (inc.files?.length) old.files = [...(old.files ?? []), ...inc.files.filter(f => !(old.files ?? []).some(o => o.name === f.name))];
   if (notes.length) old.updates = [...(old.updates ?? []), ...notes.map(note => ({ at, note }))];
   return notes;
 }

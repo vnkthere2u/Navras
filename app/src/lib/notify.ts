@@ -10,7 +10,9 @@ import { dosesOf } from './meds';
 import { status as cycleStatus } from './cycle';
 import { legsOf } from './ingest/flights';
 import { upcomingEmis, loanStatus } from './finance';
-import { cityOf } from './ingest/airports';
+import { occurrences, REPEAT_LABEL } from './repeat';
+
+import { cityOf, tzOf } from './ingest/airports';
 
 /** Is this medicine scheduled on that day (date range + chosen weekdays)? */
 export function medDueOn(m: { startDate: string; endDate?: string; days?: number[] }, day: string): boolean {
@@ -29,6 +31,10 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
   const t = todayIso();
   const now = Date.now();
   const add = (key: string, title: string, body: string, at: Date) => { if (+at > now) out.push({ id: hash(key), title, body, at }); };
+  // Each item can carry its own reminder time; without one, it comes at the morning brief time.
+  const brief = v.settings.morningBriefTime || '08:00';
+  const tm = (x?: { remindTime?: string }) => x?.remindTime || brief;
+  const horizon = addDays(t, days);
 
   for (let i = 0; i < days; i++) {
     const day = addDays(t, i);
@@ -38,13 +44,19 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
       for (const d of dosesOf(m, v.settings.mealTimes)) add(`med-${m.id}-${day}-${d.time}`, `💊 Time for ${m.name}`, d.slot ? d.label : 'Tap to mark as taken', atTime(day, d.time));
     }
   }
-  const dueSoon = (due: string | undefined, key: string, title: string, body: string) => {
+  const dueSoon = (due: string | undefined, key: string, title: string, body: string, time: string) => {
     if (!due) return;
-    for (const before of [3, 1, 0]) add(`${key}-${before}`, title, `${body} · ${before === 0 ? 'due today' : `due in ${before} day${before > 1 ? 's' : ''}`}`, atTime(addDays(due, -before), '09:00'));
+    for (const before of [3, 1, 0]) add(`${key}-${due}-${before}`, title, `${body} · ${before === 0 ? 'due today' : `due in ${before} day${before > 1 ? 's' : ''}`}`, atTime(addDays(due, -before), time));
   };
-  for (const c of v.cards) if (!c.paid && (c.outstanding ?? 0) > 0) dueSoon(c.dueDate, `card-${c.id}`, `${c.institution} ••${c.last4 ?? ''}`, fmtMoney(c.outstanding, c.currency));
-  for (const b of v.bills) if (!b.paid) dueSoon(b.dueDate, `bill-${b.id}`, b.payee, fmtMoney(b.amount, b.currency));
-  for (const s of v.subscriptions) { const until = s.validTill ?? s.renewsOn; if (s.active && until) add(`sub-${s.id}`, `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'} in 2 days`, `${fmtMoney(s.amount, s.currency)} · manage it in the app if not needed`, atTime(addDays(until, -2), '10:00')); }
+  for (const c of v.cards) if (!c.paid && (c.outstanding ?? 0) > 0) dueSoon(c.dueDate, `card-${c.id}`, `${c.institution} ••${c.last4 ?? ''}`, fmtMoney(c.outstanding, c.currency), tm(c));
+  // Repeating bills (rent, school fees…) keep reminding for each coming due date, paid or not.
+  for (const b of v.bills) {
+    if (!b.dueDate) continue;
+    const rep = b.recurring && b.recurring !== 'none' ? b.recurring : undefined;
+    const dates = rep ? occurrences(b.dueDate, rep, b.paid ? addDays(b.dueDate, 1) : t, addDays(horizon, 3), 4) : b.paid ? [] : [b.dueDate];
+    for (const due of dates) dueSoon(due, `bill-${b.id}`, b.payee, fmtMoney(b.amount, b.currency), tm(b));
+  }
+  for (const s of v.subscriptions) { const until = s.validTill ?? s.renewsOn; if (s.active && until) add(`sub-${s.id}`, `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'} in 2 days`, `${fmtMoney(s.amount, s.currency)} · manage it in the app if not needed`, atTime(addDays(until, -2), tm(s))); }
   for (const tr of v.trips) {
     if (tr.status === 'cancelled') continue;
     const legs = legsOf(tr).filter(l => !l.cancelled);
@@ -55,16 +67,19 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
     }
     // Per flight: web check-in (48 h before) and a day-before reminder with terminal and baggage.
     legs.forEach((l, i) => {
-      const dep = new Date(l.depart);
+      // Departure is printed in the airport's local time: turn it into a real moment.
+      const tz = tzOf(l.from);
+      const dep = tz != null && l.depart.length > 10 ? new Date(Date.parse(`${l.depart}:00Z`) - tz * 3600e3) : new Date(l.depart);
       const route = `${cityOf(l.from)} → ${cityOf(l.to)}`;
       const bag = tr.baggage?.checked ? ` · bag ${tr.baggage.checked}` : '';
       if (tr.mode === 'flight') add(`checkin-${tr.id}-${i}-${l.depart}`, `Web check-in open: ${l.number ?? route}`, `${route} · PNR ${tr.pnr ?? '—'}`, new Date(+dep - 48 * 3600e3));
       add(`trip-${tr.id}-${i}-${l.depart}`, `Tomorrow ${l.depart.slice(11, 16)}: ${route}`, `${[l.number, l.fromTerminal && `Terminal ${l.fromTerminal}`].filter(Boolean).join(' · ')}${bag}`, new Date(+dep - 24 * 3600e3));
+      if (l.depart.length > 10) add(`dep3h-${tr.id}-${i}-${l.depart}`, `✈ ${l.number ?? route} departs at ${l.depart.slice(11, 16)}`, `${route}${l.fromTerminal ? ` · Terminal ${l.fromTerminal}` : ''} · PNR ${l.pnr ?? tr.pnr ?? '—'} · time to leave for the airport`, new Date(+dep - 3 * 3600e3));
     });
   }
   for (const p of v.people) {
     const nb = nextAnnual(p.birthday ?? p.anniversary);
-    if (nb) add(`bday-${p.id}-${nb}`, `${p.name}'s ${p.birthday ? 'birthday' : 'anniversary'} is today`, 'Send your wishes 🎉', atTime(nb, '08:00'));
+    if (nb) add(`bday-${p.id}-${nb}`, `${p.name}'s ${p.birthday ? 'birthday' : 'anniversary'} is today`, 'Send your wishes 🎉', atTime(nb, tm(p)));
   }
   // Weekly sweep reminder for inboxes that cannot auto-forward (e.g. free Yahoo).
   for (const mb of v.mailboxes.filter(m => m.mode === 'manual' && m.status !== 'revoked')) {
@@ -75,7 +90,7 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
   }
   for (const o of v.orders ?? []) {
     if (!o.expected || ['delivered', 'cancelled', 'returned', 'refunded'].includes(o.status)) continue;
-    add(`order-${o.id}-${o.expected}`, `📦 Arriving today: ${o.items.slice(0, 40)}`, `${o.merchant}${o.courier ? ' via ' + o.courier : ''}`, atTime(o.expected, '08:00'));
+    add(`order-${o.id}-${o.expected}`, `📦 Arriving today: ${o.items.slice(0, 40)}`, `${o.merchant}${o.courier ? ' via ' + o.courier : ''}`, atTime(o.expected, tm(o)));
   }
   // P-Track: discreet wording on purpose (lock screens are visible to others).
   if (v.cycle?.remind && v.identity.gender === 'female') {
@@ -83,13 +98,22 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
     if (st.nextStart && !st.lateBy) add(`cycle-${st.nextStart}`, 'Cycle reminder', 'Open Navras → Health → P-Track', atTime(addDays(st.nextStart, -2), '09:00'));
   }
   // Deposits: 30, 7 and 1 day before maturity.
-  for (const d of v.deposits ?? []) if (!d.closed) for (const before of [30, 7, 1]) add(`dep-${d.id}-${before}`, `${d.bank} ${d.kind.toUpperCase()} matures in ${before} day${before > 1 ? 's' : ''}`, `${d.accountNo ? `No. ${d.accountNo} · ` : ''}decide: renew or withdraw`, atTime(addDays(d.maturity, -before), '10:00'));
+  for (const d of v.deposits ?? []) if (!d.closed) for (const before of [30, 7, 1]) add(`dep-${d.id}-${before}`, `${d.bank} ${d.kind.toUpperCase()} matures in ${before} day${before > 1 ? 's' : ''}`, `${d.accountNo ? `No. ${d.accountNo} · ` : ''}decide: renew or withdraw`, atTime(addDays(d.maturity, -before), tm(d)));
   // Loans: 3 days and 1 day before each of the next EMIs, and on the day.
-  for (const l of v.loans ?? []) if (!l.closed) for (const due of upcomingEmis(l, 3)) for (const before of [3, 1, 0]) add(`emi-${l.id}-${due}-${before}`, before ? `${l.lender} EMI in ${before} day${before > 1 ? 's' : ''}` : `${l.lender} EMI due today`, `${fmtMoney(Math.round(loanStatus(l).emi), l.currency ?? 'INR')} · keep the balance in your account`, atTime(addDays(due, -before), '09:30'));
+  for (const l of v.loans ?? []) if (!l.closed) for (const due of upcomingEmis(l, 3)) for (const before of [3, 1, 0]) add(`emi-${l.id}-${due}-${before}`, before ? `${l.lender} EMI in ${before} day${before > 1 ? 's' : ''}` : `${l.lender} EMI due today`, `${fmtMoney(Math.round(loanStatus(l).emi), l.currency ?? 'INR')} · keep the balance in your account`, atTime(addDays(due, -before), tm(l)));
   // Insurance: 30, 7 and 1 day before renewal.
-  for (const p of v.policies ?? []) if (p.renewal) for (const before of [30, 7, 1]) add(`pol-${p.id}-${before}`, `${p.insurer} ${p.kind} policy renews in ${before} day${before > 1 ? 's' : ''}`, `${p.policyNo ? `Policy ${p.policyNo} · ` : ''}${p.premium ? `premium ${fmtMoney(p.premium, p.currency ?? 'INR')}` : 'check the renewal'}`, atTime(addDays(p.renewal, -before), '10:00'));
-  for (const x of v.ids ?? []) if (x.validTo) for (const before of [60, 30, 7]) add(`idexp-${x.id}-${before}`, `${x.type} expires in ${before} days`, `${x.number ? `No. ${x.number} · ` : ''}valid till ${x.validTo}`, atTime(addDays(x.validTo, -before), '10:00'));
-  for (const n of v.notes) if (n.remindAt) add(`note-${n.id}`, n.title, n.body.slice(0, 80), atTime(n.remindAt.slice(0, 10), n.remindAt.length > 10 ? n.remindAt.slice(11, 16) : '09:00'));
+  for (const p of v.policies ?? []) if (p.renewal) for (const before of [30, 7, 1]) add(`pol-${p.id}-${before}`, `${p.insurer} ${p.kind} policy renews in ${before} day${before > 1 ? 's' : ''}`, `${p.policyNo ? `Policy ${p.policyNo} · ` : ''}${p.premium ? `premium ${fmtMoney(p.premium, p.currency ?? 'INR')}` : 'check the renewal'}`, atTime(addDays(p.renewal, -before), tm(p)));
+  for (const x of v.ids ?? []) if (x.validTo) for (const before of [60, 30, 7]) add(`idexp-${x.id}-${before}`, `${x.type} expires in ${before} days`, `${x.number ? `No. ${x.number} · ` : ''}valid till ${x.validTo}`, atTime(addDays(x.validTo, -before), tm(x)));
+  // Reminders: their own time (or the brief time), repeating if set, plus any "days before".
+  for (const n of v.notes) {
+    if (!n.remindAt || n.done) continue;
+    const time = n.remindAt.length > 10 ? n.remindAt.slice(11, 16) : tm(n);
+    for (const day of occurrences(n.remindAt.slice(0, 10), n.repeat, t, addDays(horizon, 31), 6)) {
+      add(`note-${n.id}-${day}`, n.title, n.body.slice(0, 80) || (n.repeat && n.repeat !== 'none' ? REPEAT_LABEL[n.repeat] : 'Reminder'), atTime(day, time));
+      for (const b of n.before ?? []) if (b > 0) add(`note-${n.id}-${day}-b${b}`, `${n.title} in ${b} day${b > 1 ? 's' : ''}`, `On ${day}`, atTime(addDays(day, -b), tm(n)));
+    }
+  }
+  for (const n of v.notes) if (n.expiry && !n.remindAt) for (const b of [30, 7, 1]) add(`noteexp-${n.id}-${b}`, `${n.title}: deadline in ${b} day${b > 1 ? 's' : ''}`, `Due ${n.expiry}`, atTime(addDays(n.expiry, -b), tm(n)));
   return out.sort((a, b) => +a.at - +b.at).slice(0, max); // iOS caps pending local notifications at 64
 }
 

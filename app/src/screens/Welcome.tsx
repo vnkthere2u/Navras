@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { readSosCard, passcodeLength, lockoutLeft, recordFail, clearFails, type SosCard } from '../lib/vault';
 import { SosButton } from '../components/Sos';
-import { ShieldCheck, KeyRound, Smartphone, Sparkles, ArrowRight, Fingerprint } from 'lucide-react';
+import { ShieldCheck, KeyRound, Smartphone, Sparkles, ArrowRight, Fingerprint, Clock } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { NavrasMark } from '../components/Art';
 import { Keypad } from '../components/Keypad';
@@ -65,7 +65,7 @@ export function Welcome() {
         </div>
 
         <div className="rise rise-2 mt-7 grid grid-cols-9 gap-1.5">
-          {SECTIONS.map(s => {
+          {SECTIONS.filter(s => s.id !== 'today').map(s => {
             const Icon = s.icon;
             return (
               <div key={s.id} className="grid aspect-square place-items-center rounded-xl text-[#191714]" style={{ background: s.pastel }} title={s.label}>
@@ -79,7 +79,8 @@ export function Welcome() {
           {[
             { icon: ShieldCheck, t: 'Lives only on your phone', d: 'Encrypted with your passcode. Our server stores only data it cannot read.' },
             { icon: KeyRound, t: 'No passwords. No OTPs. No SMS.', d: 'Your email forwards only bills, statements and tickets. Login and OTP emails are deleted unread.' },
-            { icon: Smartphone, t: 'All your inboxes, one view', d: 'Link any mix of Gmail, Outlook, Yahoo and iCloud accounts. You can see which inbox each item came from.' }
+            { icon: Smartphone, t: 'All your inboxes, one view', d: 'Link any mix of Gmail, Outlook, Yahoo and iCloud accounts. You can see which inbox each item came from.' },
+            { icon: Clock, t: 'About 100 hours a year back', d: 'The work people pay a personal assistant for (dues, renewals, trips, papers), done for you, free.' }
           ].map(({ icon: Icon, t, d }) => (
             <div key={t} className="flex gap-3">
               <div className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white shadow-sm"><Icon size={18} strokeWidth={1.7} /></div>

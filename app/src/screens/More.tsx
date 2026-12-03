@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { PlatformGuide, Steps } from '../components/PlatformGuide';
 import { ChevronRight, Mail, Inbox, Settings as SettingsIcon, ShieldCheck, UserRound } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { SECTIONS, SUBTEXT } from '../lib/sections';
@@ -57,6 +58,14 @@ export function More() {
             </button>
           );
         })}
+      </div>
+      <SectionTitle>Get the most out of Navras</SectionTitle>
+      <div className="card space-y-3 p-4">
+        <PlatformGuide
+          android={<Steps items={[<>Install: in Chrome tap <b>⋮ → Install app</b> (or Add to Home screen).</>, <>From WhatsApp: long-press a message, photo or PDF → <b>Share → Navras</b>.</>, <>Long-press the Navras icon for shortcuts: Tell Navras, Next 5 days, Cards, Notes.</>]} />}
+          ios={<Steps items={[<>Install: open navras.org in <b>Safari → Share → Add to Home Screen</b>, then always open it from that icon.</>, <>From WhatsApp: iPhone doesn’t let web apps appear in the share menu. Long-press the message → <b>Copy</b>, open Navras → <b>Tell Navras</b> → paste.</>, <>Bills or tickets as photos/PDFs: save to Files, then <b>+ → Import file</b> in Navras.</>]} />}
+        />
+        <button onClick={() => { useStore.getState().update(d => { d.settings.tourDone = false; d.settings.tourReplay = true; }); go({ name: 'today' } as any); }} className="pressable w-full rounded-2xl bg-[#191714]/[.05] py-3 text-[13.5px] font-semibold">Take the 1-minute tour again</button>
       </div>
     </Screen>
   );
