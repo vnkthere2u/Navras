@@ -18,7 +18,7 @@ export function QuickTell({ initial = '', shared = false, onClose }: { initial?:
   };
   return (
     <Sheet open onClose={onClose} title={shared ? 'Shared to Navras' : 'Tell Navras'}>
-      <p className="mb-2 text-[12.5px] text-[#6E675D]">One thing per line. E.g. “Pay maid 5000 on 1st every month”, “Remind me to call mom tomorrow 6pm”, “Passport renewal by 20 March”.</p>
+      <p className="mb-2 text-[12.5px] text-[#6E675D]">One thing per line. E.g. “Pay electricity bill 2400 by 15th”, “Remind me to call mom tomorrow 6pm”, “Passport renewal by 20 March”.</p>
       <textarea autoFocus className="field min-h-[110px] text-[15px]" placeholder="Type, or use the mic on your keyboard…" value={text} onChange={e => setText(e.target.value)} />
       {items.length > 0 && (
         <div className="mt-3 space-y-2">
@@ -50,7 +50,7 @@ export function TellBar({ onOpen }: { onOpen: () => void }) {
   return (
     <button onClick={onOpen} className="pressable flex w-full items-center gap-3 rounded-[22px] bg-white px-4 py-3.5 text-left shadow-[0_10px_28px_-20px_rgba(80,50,30,.35)]">
       <MessageSquareText size={19} strokeWidth={1.7} />
-      <span className="flex-1 text-[14px] text-[#6E675D]">Tell Navras… “pay maid 5000 on 1st”</span>
+      <span className="flex-1 text-[14px] text-[#6E675D]">Tell Navras… “Pay rent 25000 on 5th every month”</span>
     </button>
   );
 }
