@@ -11,7 +11,8 @@ import { otpFirewall, isForwardingVerification, extractVerification, redactCodes
 import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
 import { ldToOrder, STATUS_LABEL } from './orders';
 import { extractGeneric, senderDomain, senderName, classify } from './extract';
-import { extractPdfText } from './pdf';
+import { extractPdfText, type PdfCell } from './pdf';
+import { readLayout } from './layout';
 import { readPasswordRule, ruleCandidates } from './pwrule';
 import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } from './invest';
 import { parseIcs, birthdayName } from './ics';
@@ -136,7 +137,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
       if (pdf.passwordPattern || pdf.usedPassword) res.learnedPassword = { sender: domain, pattern: pdf.passwordPattern };
       pdfTexts.push(pdf.text);
       const before = drafts.length;
-      ingestDocumentText(pdf.text, m.from, m.subject, push, m.date, forced);
+      ingestDocumentText(pdf.text, m.from, m.subject, push, m.date, forced, pdf.cells);
       for (const d of drafts.slice(before)) {
         if (['card', 'bill', 'subscription'].includes(d.entity.type)) d.docText = pdf.text.slice(0, 8000);
         if (d.missing?.length) d.note = `Opened ${a.filename}${pdf.usedPassword ? ' (password worked)' : ''}, but couldn’t find ${d.missing.map(x => ({ outstanding: 'the amount due', dueDate: 'the due date', amount: 'the amount', validTill: 'the end date' } as Record<string, string>)[x] ?? x).join(' or ')} in it.`;
@@ -213,7 +214,7 @@ export function fixRupeeGlyph(text: string): string {
   return text.replace(/(^|[\s(:|])[C`¢](\s?)(?=\d{1,3}(?:,\d{2,3})*\.\d{2}\b)/gm, '$1₹$2');
 }
 
-export function ingestDocumentText(rawText: string, from: string | undefined, subject: string, push: Push, receivedAt?: string, forced?: SectionId) {
+export function ingestDocumentText(rawText: string, from: string | undefined, subject: string, push: Push, receivedAt?: string, forced?: SectionId, cells?: PdfCell[]) {
   const text = fixRupeeGlyph(rawText);
   const inv = parseInvestmentStatement(text);
   if (inv.holdings.length && (!forced || forced === 'investments')) {
@@ -227,7 +228,7 @@ export function ingestDocumentText(rawText: string, from: string | undefined, su
     const flight = flightTrip([text], subject, senderName(from));
     if (flight) { push('travel', flightSummary(flight), 0.9, 'trip', flight); return; }
   }
-  const g = extractGeneric(from, subject, `${subject}\n${text}`, receivedAt, forced === 'investments' ? undefined : forced);
+  const g = extractGeneric(from, subject, `${subject}\n${text}`, receivedAt, forced === 'investments' ? undefined : forced, readLayout(cells));
   if (g) push(g.section, g.summary, Math.min(0.95, g.confidence + 0.05), g.entity.type, g.entity.data, { missing: g.missing });
 }
 
@@ -237,7 +238,7 @@ export async function unlockPdf(bytes: Uint8Array, password: string, identity: I
   if (pdf.locked) return { ok: false, drafts: [] };
   const drafts: PendingItem[] = [];
   ingestDocumentText(pdf.text, source.sender, source.subject ?? '', (section, summary, confidence, type, data, extra) =>
-    drafts.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra, docText: ['card', 'bill', 'subscription'].includes(type) ? pdf.text.slice(0, 8000) : undefined }), source.receivedAt, forced);
+    drafts.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra, docText: ['card', 'bill', 'subscription'].includes(type) ? pdf.text.slice(0, 8000) : undefined }), source.receivedAt, forced, pdf.cells);
   return { ok: true, drafts };
 }
 
@@ -289,7 +290,7 @@ export async function ingestFile(file: { name: string; type: string; bytes: Uint
       return res;
     }
     if (pdf.passwordPattern) res.learnedPassword = { sender: file.name, pattern: pdf.passwordPattern };
-    ingestDocumentText(pdf.text, file.name, file.name.replace(/\.pdf$/i, ''), push);
+    ingestDocumentText(pdf.text, file.name, file.name.replace(/\.pdf$/i, ''), push, undefined, undefined, pdf.cells);
     if (!res.items.length) res.log.push(`Nothing recognisable in ${file.name}`);
     return res;
   }

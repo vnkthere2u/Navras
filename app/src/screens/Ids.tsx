@@ -1,14 +1,15 @@
 import { useRef, useState } from 'react';
-import { IdCard, Plus, FileUp, Camera, Copy, Check, Trash2, Eye, Loader2, X, Pencil } from 'lucide-react';
+import { IdCard, Plus, FileUp, Camera, Copy, Check, Trash2, Eye, Loader2, X, Pencil, Share2 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { randomId } from '../lib/crypto';
-import { shortDate, daysUntil, relDay } from '../lib/format';
+import { daysUntil, relDay } from '../lib/format';
 import { saveBlob, loadBlob, deleteBlob } from '../lib/vault';
 import { extractPdfText } from '../lib/ingest/pdf';
 import { readIdFields } from '../lib/ingest/ids';
 import { Sheet, Field, Button, Empty } from '../components/ui';
 import type { IdDoc } from '../lib/types';
 
+const dmy = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 const SUGGEST = ['Passport', 'Aadhaar', 'PAN', 'Emirates ID', 'Driving licence', 'Voter ID', 'Visa', 'Residence permit', 'Insurance card', 'Employee ID'];
 
 function CopyRow({ label, value }: { label: string; value?: string }) {
@@ -45,7 +46,7 @@ export function IdsPanel() {
                     <div className="grid h-10 w-10 place-items-center rounded-2xl bg-[#D9E0C8]"><IdCard size={18} strokeWidth={1.7} /></div>
                     <div><div className="text-[15px] font-bold">{x.type}</div><div className="num text-[13px] font-semibold text-[#6E675D]">{x.number ?? '—'}</div></div>
                   </div>
-                  {x.validTo && <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${d != null && d < 0 ? 'bg-[#F6D3C8] text-[#B4441C]' : d != null && d <= 90 ? 'bg-[#F3D9A4] text-[#7A4B00]' : 'bg-[#191714]/[.05] text-[#6E675D]'}`}>{d != null && d < 0 ? 'Expired' : `Valid till ${shortDate(x.validTo)}`}</span>}
+                  {x.validTo && <span className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${d != null && d < 0 ? 'bg-[#F6D3C8] text-[#B4441C]' : d != null && d <= 90 ? 'bg-[#F3D9A4] text-[#7A4B00]' : 'bg-[#191714]/[.05] text-[#6E675D]'}`}>{d != null && d < 0 ? 'Expired' : `Valid till ${dmy(x.validTo)}`}</span>}
                 </div>
                 {x.name && <div className="mt-2 text-[13px] text-[#6E675D]">{x.name}</div>}
               </button>
@@ -61,28 +62,49 @@ export function IdsPanel() {
 
 function IdView({ doc, onClose, onEdit }: { doc: IdDoc; onClose: () => void; onEdit: () => void }) {
   const update = useStore(s => s.update);
-  const [url, setUrl] = useState<string | null>(null);
+  const [urls, setUrls] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const bytesOf = async () => { const dek = useStore.getState().dek; return dek && doc.file ? loadBlob(dek, doc.file.blobId) : undefined; };
+  // Phones can't show PDFs inside a page, so PDFs are drawn as page images.
   const showFile = async () => {
-    const dek = useStore.getState().dek;
-    if (!dek || !doc.file) return;
-    const bytes = await loadBlob(dek, doc.file.blobId);
-    if (bytes) setUrl(URL.createObjectURL(new Blob([bytes as BlobPart], { type: doc.file.mime })));
+    setLoading(true);
+    try {
+      const bytes = await bytesOf();
+      if (!bytes || !doc.file) return;
+      if (doc.file.mime === 'application/pdf') {
+        const { renderPdfPages, extractPdfText } = await import('../lib/ingest/pdf');
+        const pw = (await extractPdfText(bytes.slice(), useStore.getState().data.identity).catch(() => undefined))?.usedPassword;
+        const pages = await renderPdfPages(bytes, pw, 6, 1.6);
+        setUrls(pages.map(b => URL.createObjectURL(b)));
+      } else setUrls([URL.createObjectURL(new Blob([bytes as BlobPart], { type: doc.file.mime }))]);
+    } catch (e: any) { useStore.getState().toast(`Couldn’t show it: ${e?.message ?? e}`, 'err'); }
+    finally { setLoading(false); }
+  };
+  // Hand the original file to the phone (save to Files, WhatsApp, email…).
+  const shareFile = async () => {
+    const bytes = await bytesOf();
+    if (!bytes || !doc.file) return;
+    const file = new File([bytes as BlobPart], doc.file.name || `${doc.type}.${doc.file.mime === 'application/pdf' ? 'pdf' : 'jpg'}`, { type: doc.file.mime });
+    if ((navigator as any).canShare?.({ files: [file] })) { await (navigator as any).share({ files: [file], title: doc.type }).catch(() => {}); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   };
   const d = daysUntil(doc.validTo);
   return (
-    <Sheet open onClose={() => { if (url) URL.revokeObjectURL(url); onClose(); }} title={doc.type}>
+    <Sheet open onClose={() => { urls.forEach(u => URL.revokeObjectURL(u)); onClose(); }} title={doc.type}>
       {doc.validTo && d != null && d <= 90 && <div className="mb-3 rounded-2xl bg-[#F3D9A4] p-3 text-[13px] font-semibold">{d < 0 ? 'This ID has expired' : `Expires ${relDay(doc.validTo).toLowerCase()}`}</div>}
       <div className="rounded-2xl bg-white px-4 ring-1 ring-[#191714]/[.06]">
         <CopyRow label="ID type" value={doc.type} />
         <CopyRow label="ID number" value={doc.number} />
         <CopyRow label="Full name as per ID" value={doc.name} />
-        <CopyRow label="Valid from" value={doc.validFrom ? shortDate(doc.validFrom) : undefined} />
-        <CopyRow label="Valid to" value={doc.validTo ? shortDate(doc.validTo) : undefined} />
+        <CopyRow label="Valid from" value={doc.validFrom ? dmy(doc.validFrom) : undefined} />
+        <CopyRow label="Valid to" value={doc.validTo ? dmy(doc.validTo) : undefined} />
         {(doc.extra ?? []).map((e, i) => <CopyRow key={i} label={e.label || 'Note'} value={e.value} />)}
       </div>
-      {url && (doc.file?.mime.startsWith('image/') ? <img src={url} alt="" className="mt-3 w-full rounded-2xl" /> : <iframe src={url} title="ID file" className="mt-3 h-[60vh] w-full rounded-2xl bg-white" />)}
+      {urls.length > 0 && <div className="mt-3 space-y-2">{urls.map((u, i) => <img key={i} src={u} alt={`Page ${i + 1}`} className="w-full rounded-2xl ring-1 ring-[#191714]/10" />)}</div>}
       <div className="mt-4 space-y-2.5">
-        {doc.file && !url && <Button full variant="secondary" onClick={showFile}><Eye size={16} /> Show the {doc.file.mime.startsWith('image/') ? 'photo' : 'PDF'}</Button>}
+        {doc.file && !urls.length && <Button full variant="secondary" disabled={loading} onClick={showFile}>{loading ? <Loader2 size={16} className="spin" /> : <Eye size={16} />} Show the {doc.file.mime.startsWith('image/') ? 'photo' : 'PDF'}</Button>}
+        {doc.file && <Button full variant="secondary" onClick={shareFile}><Share2 size={16} /> Save or share the file</Button>}
         <Button full variant="secondary" onClick={onEdit}><Pencil size={16} /> Edit</Button>
         <Button full variant="danger" onClick={() => { if (doc.file) deleteBlob(doc.file.blobId).catch(() => {}); update(dd => { dd.ids = (dd.ids ?? []).filter(x => x.id !== doc.id); }); onClose(); }}><Trash2 size={16} /> Remove</Button>
       </div>
@@ -112,6 +134,17 @@ function IdEditor({ initial, onClose }: { initial: Partial<IdDoc>; onClose: () =
         const pdf = await extractPdfText(bytes.slice(), useStore.getState().data.identity);
         if (pdf.locked) { toast('This PDF is password-locked — type the details below', 'warn'); return; }
         text = pdf.text;
+        // A scanned PDF is just pictures: draw its pages and read them like photos.
+        if (text.replace(/\s/g, '').length < 60) {
+          if (!relay) { toast('This PDF is a scan; reading scans needs the relay URL in Settings', 'warn'); return; }
+          setBusy('This PDF is a scan — reading its pages on this phone…');
+          const { renderPdfPages } = await import('../lib/ingest/pdf');
+          const { ocrImage } = await import('../lib/ocr');
+          const pages = await renderPdfPages(bytes, pdf.usedPassword, 3, 2.5);
+          const parts: string[] = [];
+          for (let i = 0; i < pages.length; i++) parts.push(await ocrImage(pages[i], relay, p => setBusy(`Reading page ${i + 1} of ${pages.length}… ${Math.round(p * 100)}%`)));
+          text = parts.join('\n');
+        }
       } else {
         if (!relay) { toast('Photo reading needs the relay URL in Settings — type the details below', 'warn'); return; }
         setBusy('Reading the photo on this phone… (first time downloads the reader, ~7 MB)');
@@ -119,8 +152,12 @@ function IdEditor({ initial, onClose }: { initial: Partial<IdDoc>; onClose: () =
         text = await ocrImage(file, relay, p => setBusy(`Reading the photo… ${Math.round(p * 100)}%`));
       }
       const r = readIdFields(text);
-      setF(x => ({ ...x, type: x.type || r.type, number: r.number ?? x.number, name: r.name ?? x.name, validFrom: r.validFrom ?? x.validFrom, validTo: r.validTo ?? x.validTo }));
-      toast(r.number || r.validTo ? 'Details filled in — please check them' : 'Couldn’t read the details clearly — type them below', r.number ? 'ok' : 'warn');
+      setF(x => ({
+        ...x, type: x.type || r.type, number: r.number ?? x.number, name: r.name ?? x.name, validFrom: r.validFrom ?? x.validFrom, validTo: r.validTo ?? x.validTo,
+        extra: [...(x.extra ?? []).filter(e => e.value.trim()), ...(r.extra ?? []).filter(e => !(x.extra ?? []).some(y => y.label === e.label))]
+      }));
+      const n = [r.number, r.name, r.validFrom, r.validTo].filter(Boolean).length + (r.extra?.length ?? 0);
+      toast(n ? `${n} details filled in — please check them` : 'Couldn’t read the details clearly — type them below', n ? 'ok' : 'warn');
     } catch (e: any) {
       toast(`Couldn’t read it: ${e?.message ?? e}. Type the details below.`, 'warn');
     } finally { setBusy(null); }

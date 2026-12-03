@@ -383,7 +383,10 @@ export function detectCycle(t: string): 'weekly' | 'monthly' | 'quarterly' | 'ye
 }
 
 /** Build a draft entity for a given section from free text. */
-export function buildEntity(section: SectionId, from: string | undefined, subject: string, text: string, receivedAt?: string): Extracted | undefined {
+/** Figures read by position from the PDF layout (see layout.ts); they win over text heuristics. */
+export interface Hints { totalDue?: Money; minDue?: Money; dueDate?: string; statementDate?: string }
+
+export function buildEntity(section: SectionId, from: string | undefined, subject: string, text: string, receivedAt?: string, hints: Hints = {}): Extracted | undefined {
   const who = senderName(from);
   const all = `${subject}\n${text}`;
   const cur = dominantCurrency(all);
@@ -391,11 +394,11 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
 
   if (section === 'money') {
     const smart = scoredDue(all, cur, receivedAt);
-    const total = ((smart.amountScore ?? 0) >= 8 ? smart.amount : undefined) ?? labeled.totalDue(all, cur) ?? smart.amount;
+    const total = hints.totalDue ?? ((smart.amountScore ?? 0) >= 8 ? smart.amount : undefined) ?? labeled.totalDue(all, cur) ?? smart.amount;
     const data = {
       kind: 'credit_card', institution: who, last4: findLast4(all), currency: total?.currency ?? cur,
-      outstanding: total?.amount, minDue: labeled.minDue(all, cur)?.amount,
-      dueDate: labeled.dueDate(all) ?? smart.dueDate, statementDate: labeled.statementDate(all), limit: labeled.creditLimit(all, cur)?.amount
+      outstanding: total?.amount, minDue: hints.minDue?.amount ?? labeled.minDue(all, cur)?.amount,
+      dueDate: hints.dueDate ?? labeled.dueDate(all) ?? smart.dueDate, statementDate: hints.statementDate ?? labeled.statementDate(all), limit: labeled.creditLimit(all, cur)?.amount
     };
     const missing = (['outstanding', 'dueDate'] as const).filter(k => data[k] == null);
     return { section, confidence: missing.length ? 0.55 : 0.85, entity: { type: 'card', data }, summary: `${who} card${data.last4 ? ' ••' + data.last4 : ''} statement`, missing };
@@ -441,9 +444,9 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
     const category = /insurance|premium|policy/i.test(all) ? 'insurance' : /\bEMI\b|loan/i.test(all) ? 'loan' : /electric|water|\bgas\b|broadband|postpaid|mobile|dth|fibre|fiber|internet|telecom|utility|dewa|taqa|addc|sewa|etisalat|\bdu\b/i.test(all) ? 'utility' : /\brent\b/i.test(all) ? 'rent' : /school|tuition|college|exam\s+fee/i.test(all) ? 'education' : /\btax\b/i.test(all) ? 'tax' : 'other';
     const smart = scoredDue(all, cur, receivedAt);
     // A clearly labelled total found by scoring beats the label table (which can pick a line item).
-    const money = ((smart.amountScore ?? 0) >= 8 ? smart.amount : undefined) ?? labeled.totalDue(all, cur) ?? smart.amount ?? labeled.amountPaid(all, cur) ?? largestMoney(all, cur);
+    const money = hints.totalDue ?? ((smart.amountScore ?? 0) >= 8 ? smart.amount : undefined) ?? labeled.totalDue(all, cur) ?? smart.amount ?? labeled.amountPaid(all, cur) ?? largestMoney(all, cur);
     const data = {
-      payee: who, category, amount: money?.amount, currency: money?.currency ?? cur, dueDate: labeled.dueDate(all) ?? smart.dueDate,
+      payee: who, category, amount: money?.amount, currency: money?.currency ?? cur, dueDate: hints.dueDate ?? labeled.dueDate(all) ?? smart.dueDate,
       paid: /payment\s+(?:received|successful)|thank\s+you\s+for\s+(?:your\s+)?payment|has\s+been\s+paid/i.test(all),
       recurring: /month/i.test(all) ? 'monthly' : /annual|yearly/i.test(all) ? 'yearly' : 'none',
       reference: all.match(/(?:account|consumer|policy|customer|CA|loan)\s*(?:no|number|id)\.?\s*[:\-]?\s*([A-Z0-9\-/]{5,20})/i)?.[1]
@@ -461,7 +464,7 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
 }
 
 /** Classify, then build. Investment emails without parseable data return undefined. */
-export function extractGeneric(from: string | undefined, subject: string, text: string, receivedAt?: string, forceSection?: SectionId): Extracted | undefined {
+export function extractGeneric(from: string | undefined, subject: string, text: string, receivedAt?: string, forceSection?: SectionId, hints?: Hints): Extracted | undefined {
   const section = forceSection ?? classify(subject, text).section;
-  return buildEntity(section, from, subject, text, receivedAt);
+  return buildEntity(section, from, subject, text, receivedAt, hints);
 }
