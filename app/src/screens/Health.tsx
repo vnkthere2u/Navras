@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { Pill as PillIcon, Check, CalendarClock, AlertTriangle, ChevronLeft, ChevronRight, Droplets, Pencil } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
-import { todayIso, relDay, shortDate, longDate, addDays } from '../lib/format';
+import { todayIso, relDay, shortDate, longDate, addDays, ampm } from '../lib/format';
 import { Screen, Card, Pill, SectionTitle, Empty, Ring, Segmented, Sheet, Button, StatTile } from '../components/ui';
 import { MedicineForm } from '../components/MedicineForm';
 import { medDueOn } from '../lib/notify';
@@ -64,7 +64,7 @@ function Medicines() {
         <div className="card overflow-hidden">
           {doses.map(({ m, d, done }, i) => (
             <div key={m.id + d.time} className={clsx('flex items-center gap-3 px-4 py-3', i && 'border-t border-slate-100')}>
-              <div className={clsx('num w-12 text-[13px] font-bold', !done && d.time < now ? 'text-rose-600' : 'text-slate-500')}>{d.time}</div>
+              <div className={clsx('num w-[66px] shrink-0 whitespace-nowrap text-[13px] font-bold', !done && d.time < now ? 'text-rose-600' : 'text-slate-500')}>{ampm(d.time)}</div>
               <div className="min-w-0 flex-1" onClick={() => setOpen(m)}>
                 <div className={clsx('text-[14.5px] font-semibold', done && 'text-slate-400 line-through')}>{m.name}</div>
                 <div className="text-[12px] text-slate-500">{d.slot ? d.label : 'Exact time'}</div>
@@ -81,7 +81,7 @@ function Medicines() {
             <div className="grid h-9 w-9 place-items-center rounded-xl bg-rose-50 text-rose-600"><PillIcon size={17} /></div>
             <div className="min-w-0 flex-1">
               <div className="truncate text-[14.5px] font-semibold">{m.name}</div>
-              <div className="truncate text-[12px] text-slate-500">{daysLabel(m.days)} · {dosesOf(m, data.settings.mealTimes).map(d => d.slot ? d.label.toLowerCase() : d.time).join(', ')}</div>
+              <div className="truncate text-[12px] text-slate-500">{daysLabel(m.days)} · {dosesOf(m, data.settings.mealTimes).map(d => d.slot ? d.label.toLowerCase() : ampm(d.time)).join(', ')}</div>
             </div>
             {!medDueOn(m, t) && <Pill tone="slate">Not today</Pill>}
           </div>
@@ -111,7 +111,7 @@ function Medicines() {
             <div className="space-y-3">
               <div className="rounded-2xl bg-slate-50 p-4 text-[13.5px] leading-relaxed">
                 <div><b>Days:</b> {daysLabel(open.days)}</div>
-                <div><b>Times:</b> {dosesOf(open, data.settings.mealTimes).map(d => `${d.time}${d.slot ? ` (${d.label.toLowerCase()})` : ''}`).join(', ')}</div>
+                <div><b>Times:</b> {dosesOf(open, data.settings.mealTimes).map(d => `${ampm(d.time)}${d.slot ? ` (${d.label.toLowerCase()})` : ''}`).join(', ')}</div>
                 <div><b>From:</b> {shortDate(open.startDate)} {open.endDate ? `to ${shortDate(open.endDate)}` : '· ongoing'}</div>
                 {open.stock != null && <div><b>Stock:</b> {open.stock} left</div>}
               </div>

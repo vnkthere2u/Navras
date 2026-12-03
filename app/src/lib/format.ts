@@ -49,11 +49,22 @@ export const longDate = (iso: string | undefined) => {
   return d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 };
 
+/** "22:05" → "10:05 PM" (the app shows 12-hour times everywhere except flight times). */
+export const ampm = (hhmm: string | undefined) => {
+  const m = hhmm?.match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return hhmm ?? '';
+  const h = +m[1];
+  return `${h % 12 || 12}:${m[2]} ${h < 12 ? 'AM' : 'PM'}`;
+};
+
 export const timeOf = (iso: string | undefined) => {
   if (!iso || iso.length <= 10) return '';
-  const d = new Date(iso);
-  return d.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: true });
+  // A moment (…Z / +05:30) is shown in this phone's time; a wall-clock value as written.
+  if (/[zZ]$|[+-]\d{2}:?\d{2}$/.test(iso)) { const d = new Date(iso); return ampm(`${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`); }
+  return ampm(iso.slice(11, 16));
 };
+/** Flight/train times exactly as printed on the ticket (24-hour). */
+export const ticketTime = (iso: string | undefined) => (iso && iso.length > 10 ? iso.slice(11, 16) : '');
 
 /** Next occurrence of an annual date (birthday) on/after today. Accepts YYYY-MM-DD or --MM-DD. */
 export const nextAnnual = (date: string | undefined, from = todayIso()) => {

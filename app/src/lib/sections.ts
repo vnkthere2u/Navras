@@ -20,7 +20,7 @@ const S = (id: SectionId, label: string, blurb: string, icon: LucideIcon, art: A
 
 export const SECTIONS: SectionMeta[] = [
   S('today', 'Today', 'Your daily brief', Sun, 'sun', '#F3D9A4', '#E2BE72', '#8A5A12'),
-  S('money', 'Money', 'Cards & dues', CreditCard, 'card', '#BEC5F4', '#9EA8EE', '#3B4290'),
+  S('money', 'Cards', 'Cards & dues', CreditCard, 'card', '#BEC5F4', '#9EA8EE', '#3B4290'),
   S('investments', 'Investments', 'Funds, stocks, gold', TrendingUp, 'plant', '#EAD67F', '#D4BC55', '#6B5A12'),
   S('bills', 'Bills', 'Utilities, EMIs, insurance', ReceiptText, 'bulb', '#F2DED5', '#E6C3B5', '#8A4A33'),
   S('subscriptions', 'Subscriptions', 'Renewals & validity', Repeat, 'loop', '#DCD6F7', '#C2B9F0', '#4F3F9A'),

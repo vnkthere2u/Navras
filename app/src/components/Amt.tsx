@@ -9,37 +9,51 @@ export function useApproxInr() {
     amount != null && currency && currency !== 'INR' ? `~ ${fmtMoney(toINR(amount, currency, fx))}` : '';
 }
 
+const SYM: Record<string, string> = { INR: '₹', USD: '$', EUR: '€', GBP: '£' };
 /**
- * An amount in its own currency. Anything not in rupees gets an approximate rupee value as a
- * small line under it (today's reference rate), e.g. "AED 74.00" / "~ ₹1,865".
+ * Every amount in the app is drawn the same way: currency as a small prefix, the number at the
+ * size of its surroundings. So "AED 10,265.51" and "₹6,407" look the same size side by side.
  */
-export function Amt({ amount, currency, suffix, inline, className }: { amount?: number; currency?: string; suffix?: ReactNode; inline?: boolean; className?: string }) {
-  const approx = useApproxInr()(amount, currency);
-  if (inline) return <span className={className}>{fmtMoney(amount, currency)}{suffix}{approx && <span className="ml-1.5 text-[12px] font-medium text-[#6E675D]">({approx})</span>}</span>;
+export function MoneyText({ amount, currency = 'INR', decimals, compact }: { amount?: number; currency?: string; decimals?: number; compact?: boolean }) {
+  if (amount == null || !Number.isFinite(amount)) return <span>—</span>;
+  const neg = amount < 0 ? '−' : '';
+  const a = Math.abs(amount);
+  let num: string;
+  if (currency === 'INR' && compact && a >= 1e5) num = a >= 1e7 ? `${(a / 1e7).toFixed(2)} Cr` : `${(a / 1e5).toFixed(2)} L`;
+  else {
+    const d = decimals ?? (currency === 'INR' ? 0 : Number.isInteger(a) ? 0 : 2);
+    num = a.toLocaleString(currency === 'INR' ? 'en-IN' : 'en', { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+  const sym = SYM[currency];
   return (
-    <span className={`inline-flex flex-col items-end leading-tight ${className ?? ''}`}>
-      <span>{fmtMoney(amount, currency)}{suffix}</span>
-      {approx && <span className="mt-0.5 text-[11.5px] font-semibold text-[#6E675D]">{approx}</span>}
+    <span className="whitespace-nowrap">
+      {neg}{sym ? <span>{sym}</span> : <span className="mr-[0.25em] align-[0.12em] text-[0.58em] font-semibold tracking-normal">{currency}</span>}{num}
     </span>
   );
 }
 
-/**
- * A total kept in each item's own currency: "AED 627.15" (+ "₹1,200" if mixed), with the
- * approximate rupee total underneath whenever anything isn't in rupees.
- */
-/** Long amounts ("AED 10,265.51") shrink so they fit a half-width tile. */
-const fit = (s: string) => (s.length > 11 ? '0.6em' : s.length > 8 ? '0.75em' : undefined);
+/** An amount in its own currency, with "~ ₹…" underneath when it isn't in rupees. */
+export function Amt({ amount, currency, suffix, inline, className }: { amount?: number; currency?: string; suffix?: ReactNode; inline?: boolean; className?: string }) {
+  const approx = useApproxInr()(amount, currency);
+  if (inline) return <span className={className}><MoneyText amount={amount} currency={currency} />{suffix}{approx && <span className="ml-1.5 text-[12px] font-medium text-[#6E675D]">({approx})</span>}</span>;
+  return (
+    <span className={`inline-flex flex-col items-end leading-tight ${className ?? ''}`}>
+      <span><MoneyText amount={amount} currency={currency} />{suffix}</span>
+      {approx && <span className="mt-0.5 font-sans text-[11.5px] font-semibold tracking-normal text-[#6E675D]">{approx}</span>}
+    </span>
+  );
+}
 
+/** A total kept in each item's own currency (whole units on summary tiles), "~ ₹…" underneath if foreign. */
 export function TotalAmt({ totals, compact, sub, approxClass }: { totals: Totals; compact?: boolean; sub?: ReactNode; approxClass?: string }) {
   const fx = useStore(s => s.data.fx);
   const parts = totalsOrder(totals, fx);
   const foreign = parts.some(([c]) => c !== 'INR');
-  if (!parts.length) return <span>{fmtMoney(0)}{sub}</span>;
+  if (!parts.length) return <span><MoneyText amount={0} />{sub}</span>;
   return (
     <span className="inline-flex flex-col leading-none">
-      <span style={{ fontSize: fit(fmtMoney(parts[0][1], parts[0][0], { compact })) }}>{fmtMoney(parts[0][1], parts[0][0], { compact })}{sub}</span>
-      {parts.slice(1).map(([c, v]) => <span key={c} className="mt-1 text-[0.45em]">+ {fmtMoney(v, c, { compact })}</span>)}
+      <span><MoneyText amount={parts[0][1]} currency={parts[0][0]} decimals={0} compact={compact} />{sub}</span>
+      {parts.slice(1).map(([c, v]) => <span key={c} className="mt-1 font-sans text-[12px] font-semibold tracking-normal">+ <MoneyText amount={v} currency={c} decimals={0} /></span>)}
       {foreign && <span className={`mt-1.5 font-sans text-[12px] font-semibold tracking-normal text-[#191714]/60 ${approxClass ?? ''}`}>~ {fmtMoney(totalsINR(totals, fx), 'INR', { compact: true })}</span>}
     </span>
   );

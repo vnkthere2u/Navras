@@ -1,15 +1,15 @@
 import clsx from 'clsx';
-import { Home, CreditCard, TrendingUp, LayoutGrid, Plus } from 'lucide-react';
+import { Home, CreditCard, NotebookPen, LayoutGrid, Plus } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
 
 const TABS: { route: Route['name']; label: string; icon: typeof Home }[] = [
   { route: 'today', label: 'Today', icon: Home },
-  { route: 'money', label: 'Money', icon: CreditCard },
-  { route: 'investments', label: 'Invest', icon: TrendingUp },
+  { route: 'money', label: 'Cards', icon: CreditCard },
+  { route: 'notes', label: 'Notes', icon: NotebookPen },
   { route: 'more', label: 'All', icon: LayoutGrid }
 ];
 
-const ROOTS = new Set(['today', 'money', 'investments', 'more']);
+const ROOTS = new Set(['today', 'money', 'notes', 'more']);
 
 export function TabBar({ onAdd }: { onAdd: () => void }) {
   const route = useStore(s => s.route);

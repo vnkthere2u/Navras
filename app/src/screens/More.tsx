@@ -35,7 +35,7 @@ export function More() {
   return (
     <Screen lead="Everything," title="in one place" back={false}>
       <div className="grid grid-cols-3 gap-2">
-        {SECTIONS.map((s, i) => (
+        {SECTIONS.filter(s => s.id !== 'today').map((s, i) => (
           <button key={s.id} onClick={() => go({ name: s.id } as any)} className={clsx('pressable rise relative flex min-h-[118px] min-w-0 flex-col overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
             <div className="display truncate text-[14px] font-bold">{s.label}</div>
             <div className="num line-clamp-2 text-[11px] font-medium text-[#191714]/65">{stat[s.id]}</div>

@@ -79,7 +79,7 @@ export function StatTile({ label, value, sub, bg, deep, art, onClick, className,
   return (
     <div onClick={onClick} className={clsx('rise relative flex min-w-0 flex-col overflow-hidden rounded-[28px] p-4', onClick && 'pressable cursor-pointer', className)} style={{ background: bg, minHeight: big ? 150 : 124 }}>
       <div className="kicker !text-[#191714]/60">{label}</div>
-      <div className={clsx('serif num mt-1.5 min-w-0 leading-none break-words', big ? 'text-[clamp(26px,9vw,42px)]' : 'text-[clamp(22px,7.5vw,32px)]')}>{value}</div>
+      <div className={clsx('serif num mt-1.5 min-w-0 leading-none', big ? 'text-[30px]' : 'text-[24px]')}>{value}</div>
       {sub && <div className="mt-1.5 min-w-0 text-[12px] font-semibold break-words text-[#191714]/65">{sub}</div>}
       {art && <div className="mt-auto flex justify-end pt-1"><Art name={art} size={big ? 46 : 40} className="opacity-90" /></div>}
       {onClick && !art && deep && <div className="absolute right-3 bottom-3 grid h-9 w-9 place-items-center rounded-full" style={{ background: deep }}><ArrowUpRight size={16} /></div>}

@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
 import { buildTimeline, snapshot } from '../lib/timeline';
-import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, timeOf, addDays } from '../lib/format';
+import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, addDays, ampm, ticketTime, pct } from '../lib/format';
 import { SECTIONS, section } from '../lib/sections';
 import { Card, SectionTitle, SampleTag, LedgerRow, Ledger, Sparkline } from '../components/ui';
 import { Art, NavrasMark, type ArtName } from '../components/Art';
@@ -13,7 +13,8 @@ import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
-import { Amt, TotalAmt, useApproxInr } from '../components/Amt';
+import { Amt, TotalAmt, MoneyText, useApproxInr } from '../components/Amt';
+import { portfolioReturns, isoDay } from '../lib/market';
 import type { SectionId } from '../lib/types';
 
 interface Action { key: string; section: SectionId; title: string; sub: string; art: ArtName; onTap: () => void; urgent?: boolean }
@@ -29,12 +30,15 @@ export function Today() {
   const sos = useSos();
   const t = todayIso();
   const snap = useMemo(() => snapshot(data), [data]);
+  const ret = useMemo(() => portfolioReturns(data.holdings), [data.holdings]);
+  const asOf = ret.pricesOn ? new Date(`${isoDay(ret.pricesOn)}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : undefined;
   const timeline = useMemo(() => buildTimeline(data, 14), [data]);
+  const next5 = useMemo(() => timeline.filter(it => it.date <= addDays(todayIso(), 4)), [timeline]);
   const name = data.identity.fullName?.split(' ')[0];
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : 'Evening';
 
-  const meds = data.medicines.flatMap(m => medDueOn(m, t) ? dosesOf(m, data.settings.mealTimes).map(d => ({ m, time: d.time, label: d.slot ? d.label : d.time, done: !!m.taken[t]?.includes(d.time) })) : [])
+  const meds = data.medicines.flatMap(m => medDueOn(m, t) ? dosesOf(m, data.settings.mealTimes).map(d => ({ m, time: d.time, label: d.slot ? d.label : ampm(d.time), done: !!m.taken[t]?.includes(d.time) })) : [])
     .sort((a, b) => a.time.localeCompare(b.time));
   const medsLeft = meds.filter(x => !x.done);
 
@@ -65,7 +69,7 @@ export function Today() {
     }
     if (medsLeft.length) out.push({ key: 'meds', section: 'health', art: 'pill', title: `${medsLeft.length} medicine${medsLeft.length > 1 ? 's' : ''} left`, sub: medsLeft.slice(0, 2).map(x => x.label.toLowerCase().replace(/^after |^before /, '')).join(' · '), onTap: goS('health') });
     for (const tr of data.trips) if (tr.mode !== 'hotel' && soon(tr.start, 2) && tr.start.slice(0, 10) >= t)
-      out.push({ key: `t${tr.id}`, section: 'travel', art: 'plane', title: `${tr.mode === 'train' ? 'Train' : 'Fly'} ${tr.title}`, sub: `${relDay(tr.start).toLowerCase()}${timeOf(tr.start) ? ' · ' + timeOf(tr.start) : ''}`, onTap: goS('travel') });
+      out.push({ key: `t${tr.id}`, section: 'travel', art: 'plane', title: `${tr.mode === 'train' ? 'Train' : 'Fly'} ${tr.title}`, sub: `${relDay(tr.start).toLowerCase()}${ticketTime(tr.start) ? ' · ' + ticketTime(tr.start) : ''}`, onTap: goS('travel') });
     for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions') }); }
     if (data.pending.length) out.push({ key: 'review', section: 'notes', art: 'inbox', title: `${data.pending.length} item${data.pending.length > 1 ? 's' : ''} to review`, sub: 'new senders · one tap each', onTap: () => go({ name: 'inbox' }) });
     for (const m of data.mailboxes.filter(x => x.status === 'silent')) out.push({ key: `mb${m.id}`, section: 'notes', art: 'shield', title: `${m.label} went quiet`, sub: `nothing since ${shortDate(m.lastItemAt)}`, onTap: () => go({ name: 'mailbox', id: m.id }) });
@@ -146,9 +150,9 @@ export function Today() {
 
         {/* Key numbers strip */}
         <div className="rise grid grid-cols-3 rounded-[26px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">
-          <button onClick={() => go({ name: 'bills' })} className="min-w-0 overflow-hidden text-left"><div className="kicker">Due 7d</div><div className="serif num text-[clamp(16px,5.4vw,22px)] leading-tight break-words"><TotalAmt totals={snap.dueWeekBy} compact /></div></button>
-          <button onClick={() => go({ name: 'investments' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Portfolio</div><div className="serif num text-[clamp(16px,5.4vw,22px)] leading-tight break-words">{fmtMoney(snap.value, 'INR', { compact: true })}</div></button>
-          <button onClick={() => go({ name: 'subscriptions' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[clamp(16px,5.4vw,22px)] leading-tight break-words"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
+          <button onClick={() => go({ name: 'bills' })} className="min-w-0 overflow-hidden text-left"><div className="kicker">Due 7d</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.dueWeekBy} compact /></div></button>
+          <button onClick={() => go({ name: 'investments' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Day’s change</div><div className={clsx('serif num text-[20px] leading-tight', ret.day ? (ret.day.change >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]') : undefined)}>{ret.day ? <>{ret.day.change >= 0 ? '+' : ''}<MoneyText amount={ret.day.change} compact /></> : '—'}</div><div className="mt-0.5 text-[11.5px] font-semibold text-[#6E675D]">{asOf ? `as of ${asOf}` : 'no prices yet'}</div></button>
+          <button onClick={() => go({ name: 'subscriptions' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
         </div>
 
         {empty && (
@@ -170,7 +174,7 @@ export function Today() {
               {meds.map(({ m, time, label, done }) => (
                 <button key={m.id + time} onClick={() => toggleMed(m.id, time)} className={clsx('pressable flex min-w-[148px] items-center gap-2.5 rounded-[20px] p-3 text-left', done ? 'bg-white opacity-60' : 'bg-[#FFD9C8]')}>
                   <div className={clsx('grid h-8 w-8 shrink-0 place-items-center rounded-full border-[1.6px] border-[#191714]', done && 'bg-[#191714] text-white')}>{done && <Check size={15} strokeWidth={3} />}</div>
-                  <div className="min-w-0"><div className={clsx('truncate text-[13.5px] font-semibold', done && 'line-through')}>{m.name}</div><div className="num text-[11px] text-[#6E675D]">{time} · {label.toLowerCase()}</div></div>
+                  <div className="min-w-0"><div className={clsx('truncate text-[13.5px] font-semibold', done && 'line-through')}>{m.name}</div><div className="num text-[11px] text-[#6E675D]">{ampm(time)}{label !== ampm(time) ? ` · ${label.toLowerCase()}` : ''}</div></div>
                 </button>
               ))}
             </div>
@@ -178,16 +182,16 @@ export function Today() {
         )}
 
         {/* This week — ledger */}
-        <SectionTitle>This week</SectionTitle>
-        {timeline.length === 0 ? <div className="px-3 text-[13px] text-[#6E675D]">Nothing scheduled in the next two weeks.</div> : (
+        <SectionTitle action={<button onClick={() => go({ name: 'timeline' } as Route)}>See all days →</button>}>Next 5 days</SectionTitle>
+        {next5.length === 0 ? <div className="px-3 text-[13px] text-[#6E675D]">Nothing in the next 5 days.</div> : (
           <Ledger>
-            {timeline.slice(0, 12).map(it => {
+            {next5.map(it => {
               const d = daysUntil(it.date) ?? 0;
               return (
                 <LedgerRow sans key={it.key}
                   onClick={() => (it.section === 'people' ? setWishId(it.key.slice(1)) : go({ name: it.section } as Route))}
                   name={it.title}
-                  detail={<>{d < 0 ? <span className="text-[#B4441C]">Overdue</span> : relDay(it.date)} · {it.detail}{it.time ? ` · ${it.time}` : ''}</>}
+                  detail={<>{d < 0 ? <span className="text-[#B4441C]">Overdue</span> : relDay(it.date)} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
                   tag={it.source?.sample ? <SampleTag /> : undefined}
                   amount={it.amount != null ? <Amt amount={it.amount} currency={it.currency} /> : it.section === 'people' ? <span className="text-[#B4441C]">Wish →</span> : it.section === 'orders' ? <span className="text-[#1F6B5C]">Arriving</span> : it.section === 'travel' ? (it.time ?? '✈') : ''}
                   amountClass={d < 0 ? 'text-[#B4441C]' : undefined}
@@ -210,7 +214,7 @@ export function Today() {
 
         {data.holdings.length > 0 && (data.history?.length ?? 0) > 1 && (
           <Card onClick={() => go({ name: 'investments' })} className="flex items-center justify-between p-4">
-            <div><div className="kicker">Portfolio</div><div className="serif num text-[26px] leading-tight">{fmtMoney(snap.value)}</div><div className={clsx('num text-[12px] font-semibold', snap.gain >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]')}>{snap.gain >= 0 ? '+' : ''}{fmtMoney(snap.gain)} overall</div></div>
+            <div><div className="kicker">Investments · day’s change</div><div className={clsx('serif num text-[24px] leading-tight', ret.day ? (ret.day.change >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]') : undefined)}>{ret.day ? <>{ret.day.change >= 0 ? '+' : ''}<MoneyText amount={ret.day.change} /> <span className="text-[14px]">({pct(ret.day.pct, 2)})</span></> : '—'}</div><div className="num text-[12px] font-semibold text-[#6E675D]">{asOf ? `Prices as of ${asOf}` : 'Prices update after market close'}</div></div>
             <Sparkline points={data.history.map(x => x.value)} color="#191714" width={110} height={44} />
           </Card>
         )}

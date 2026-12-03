@@ -21,7 +21,7 @@ export type Route =
   | { name: 'today' } | { name: 'money' } | { name: 'investments' } | { name: 'bills' } | { name: 'subscriptions' }
   | { name: 'travel' } | { name: 'health' } | { name: 'people' } | { name: 'notes' } | { name: 'more' }
   | { name: 'mailboxes' } | { name: 'addMailbox' } | { name: 'mailbox'; id: string } | { name: 'inbox' }
-  | { name: 'settings' } | { name: 'privacy' } | { name: 'lab' } | { name: 'profile' } | { name: 'orders' };
+  | { name: 'settings' } | { name: 'privacy' } | { name: 'lab' } | { name: 'profile' } | { name: 'orders' } | { name: 'timeline' };
 
 interface Toast { id: number; text: string; tone?: 'ok' | 'warn' | 'err' }
 

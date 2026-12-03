@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { Plus, X } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { randomId } from '../lib/crypto';
-import { todayIso } from '../lib/format';
+import { todayIso, ampm } from '../lib/format';
 import { DEFAULT_MEALS, dosesOf, slotTime, daysLabel } from '../lib/meds';
 import type { MealSlot, Medicine } from '../lib/types';
 import { Field, Button } from './ui';
@@ -97,7 +97,7 @@ export function MedicineForm({ initial, onDone }: { initial?: Medicine; onDone: 
       <Field label="Tablets in stock (optional)" hint="We’ll remind you to refill"><input className="field" inputMode="numeric" value={stock} onChange={e => setStock(e.target.value)} /></Field>
 
       <div className="rounded-2xl bg-rose-50 p-3 text-[12.5px] text-rose-900">
-        <b>Reminders:</b> {preview.length ? preview.map(p => `${p.time}${p.slot ? ` (${p.label.toLowerCase()})` : ''}`).join(', ') : 'none yet'} · {daysLabel(days)}
+        <b>Reminders:</b> {preview.length ? preview.map(p => `${ampm(p.time)}${p.slot ? ` (${p.label.toLowerCase()})` : ''}`).join(', ') : 'none yet'} · {daysLabel(days)}
       </div>
       <Button full onClick={save}>{initial ? 'Save changes' : 'Save medicine'}</Button>
     </div>

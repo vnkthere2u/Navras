@@ -3,6 +3,7 @@ import { useStore, lastSync } from './lib/store';
 import { setGrace, clearGrace } from './lib/vault';
 import { Welcome, Lock } from './screens/Welcome';
 import { Today } from './screens/Today';
+import { Timeline } from './screens/Timeline';
 import { Money } from './screens/Money';
 import { Investments } from './screens/Investments';
 import { Bills, Subscriptions } from './screens/BillsSubs';
@@ -87,6 +88,7 @@ export default function App() {
     case 'settings': screen = <Settings />; break;
     case 'privacy': screen = <Privacy />; break;
     case 'lab': screen = <Lab />; break;
+    case 'timeline': screen = <Timeline />; break;
     case 'profile': screen = <Profile />; break;
     case 'orders': screen = <Orders />; break;
   }

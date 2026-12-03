@@ -24,7 +24,7 @@ export function Notes() {
   const ordered = [...filtered].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || Number(!!a.done) - Number(!!b.done));
 
   return (
-    <Screen lead="Notes &" title={tab === 'ids' ? 'your IDs' : 'reminders'} accent={meta}>
+    <Screen lead="Notes &" title={tab === "ids" ? "your IDs" : "reminders"} accent={meta} back={false}>
       <Segmented value={tab} onChange={v => { setTab(v); sessionStorage.setItem('navras.notesTab', v); }} options={[{ value: 'notes', label: `Notes (${notes.length})` }, { value: 'ids', label: `IDs (${idCount})` }]} />
       {tab === 'ids' ? <IdsPanel /> : (<>
       <input className="field" placeholder="Search notes" value={q} onChange={e => setQ(e.target.value)} />

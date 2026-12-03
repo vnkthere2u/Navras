@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { Plane, ExternalLink, Luggage, Ticket, History, Copy, Check } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
-import { relDay, shortDate, timeOf, todayIso, longDate, localIso } from '../lib/format';
+import { relDay, shortDate, timeOf, ticketTime, todayIso, longDate, localIso } from '../lib/format';
 import { cityOf } from '../lib/ingest/airports';
 import { fmtMinutes, legsOf } from '../lib/ingest/flights';
 import { Screen, SectionTitle, Empty, Button, Ledger, LedgerRow, SampleTag } from '../components/ui';
@@ -45,7 +45,7 @@ function LegBlock({ l, first }: { l: FlightLeg; first?: boolean }) {
         <span className="kicker">{[l.carrier, l.number].filter(Boolean).join(' · ')}</span>
       </div>
       <div className={clsx('grid grid-cols-[74px_18px_1fr] gap-x-2', l.cancelled && 'opacity-50 line-through')}>
-        <div className="num whitespace-nowrap text-[16px] font-bold leading-tight">{timeOf(l.depart)}</div>
+        <div className="num whitespace-nowrap text-[16px] font-bold leading-tight">{ticketTime(l.depart)}</div>
         <div className="flex flex-col items-center pt-1.5"><span className="h-2.5 w-2.5 rounded-full border-2 border-[#191714]" /><span className="my-1 w-px flex-1 bg-[#191714]/25" /></div>
         <div className="pb-3">
           <div className="text-[15px] font-bold leading-tight">{cityOf(l.from)} <span className="text-[#6E675D]">{l.from}</span></div>
@@ -59,7 +59,7 @@ function LegBlock({ l, first }: { l: FlightLeg; first?: boolean }) {
             {l.pnr && <span className="rounded-full bg-white px-2 py-0.5 font-mono">PNR {l.pnr}</span>}
           </div>
         </div>
-        <div className="num whitespace-nowrap text-[16px] font-bold leading-tight">{l.arrive ? timeOf(l.arrive) : '—'}{extra > 0 && <sup className="ml-0.5 text-[10px] text-[#B4441C]">+{extra}</sup>}</div>
+        <div className="num whitespace-nowrap text-[16px] font-bold leading-tight">{l.arrive ? ticketTime(l.arrive) : '—'}{extra > 0 && <sup className="ml-0.5 text-[10px] text-[#B4441C]">+{extra}</sup>}</div>
         <div className="flex justify-center pt-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#191714]" /></div>
         <div>
           <div className="text-[15px] font-bold leading-tight">{cityOf(l.to)} <span className="text-[#6E675D]">{l.to}</span></div>
@@ -83,13 +83,13 @@ function NextPass({ t, l, onOpen }: { t: Trip; l: FlightLeg; onOpen: () => void 
         <span className="flex items-center gap-1.5"><StatusChip status={t.status} /><span className="kicker !text-[#191714]/70">{l.number}</span></span>
       </div>
       <div className="mt-4 flex items-center justify-between">
-        <div><div className="serif text-[clamp(30px,11vw,44px)] leading-none">{l.from}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.from)}</div><div className="num text-[15px] font-bold">{timeOf(l.depart)}</div></div>
+        <div><div className="serif text-[clamp(30px,11vw,44px)] leading-none">{l.from}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.from)}</div><div className="num text-[15px] font-bold">{ticketTime(l.depart)}</div></div>
         <div className="flex min-w-0 flex-1 flex-col items-center px-2 text-center">
           <div className="kicker !text-[#191714]/60">{fmtMinutes(l.minutes)}</div>
           <div className="relative my-1.5 w-full border-t-[1.5px] border-dashed border-[#191714]/50"><Plane size={16} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ background: meta.pastel }} /></div>
           <div className="kicker !text-[#191714]/60">{l.carrier ?? t.carrier}</div>
         </div>
-        <div className="text-right"><div className="serif text-[clamp(30px,11vw,44px)] leading-none">{l.to}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.to)}</div><div className="num text-[15px] font-bold">{l.arrive ? timeOf(l.arrive) : '—'}{plusDays(l.depart, l.arrive) > 0 && <sup className="text-[10px]">+{plusDays(l.depart, l.arrive)}</sup>}</div></div>
+        <div className="text-right"><div className="serif text-[clamp(30px,11vw,44px)] leading-none">{l.to}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.to)}</div><div className="num text-[15px] font-bold">{l.arrive ? ticketTime(l.arrive) : '—'}{plusDays(l.depart, l.arrive) > 0 && <sup className="text-[10px]">+{plusDays(l.depart, l.arrive)}</sup>}</div></div>
       </div>
       <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-3 border-t-[1.5px] min-[330px]:grid-cols-4 border-dashed border-[#191714]/30 pt-3">
         <PassCell k="PNR" v={l.pnr ?? t.pnr?.split(',')[0] ?? '—'} />
@@ -121,9 +121,9 @@ function TripCard({ t, onOpen }: { t: Trip; onOpen: () => void }) {
           {legs.map((l, i) => (
             <div key={i} className={clsx('flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px]', l.cancelled && 'line-through opacity-50')}>
               <span className="w-14 shrink-0 font-mono text-[11.5px] font-bold text-[#6E675D]">{l.number ?? t.mode}</span>
-              <span className="font-bold">{l.from}</span><span className="num text-[#6E675D]">{timeOf(l.depart)}</span>
+              <span className="font-bold">{l.from}</span><span className="num text-[#6E675D]">{ticketTime(l.depart)}</span>
               <span className="text-[#6E675D]">→</span>
-              <span className="font-bold">{l.to}</span><span className="num text-[#6E675D]">{l.arrive ? timeOf(l.arrive) : ''}</span>
+              <span className="font-bold">{l.to}</span><span className="num text-[#6E675D]">{l.arrive ? ticketTime(l.arrive) : ''}</span>
               <span className="ml-auto text-[12px] text-[#6E675D]">{shortDate(l.depart)}</span>
             </div>
           ))}

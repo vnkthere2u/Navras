@@ -97,7 +97,7 @@ export function Investments() {
   const history = data.history ?? [];
 
   return (
-    <Screen lead="Your money," title="growing" accent={meta} back={false}>
+    <Screen lead="Your money," title="growing" accent={meta}>
       <input ref={fileRef} type="file" multiple accept="application/pdf,.pdf,.eml,.xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={e => importFiles([...(e.target.files ?? [])])} />
       {(lockedCount > 0 || reviewCount > 0) && (
         <Card onClick={() => useStore.getState().go({ name: 'inbox' })} className="flex items-center gap-3 p-4">
