@@ -6,6 +6,8 @@ import { daysUntil, relDay } from '../lib/format';
 import { saveBlob, deleteBlob } from '../lib/vault';
 import { Button, Empty } from '../components/ui';
 import { MoneyText } from '../components/Amt';
+import { ShareButton } from '../components/ShareButton';
+import { policyPackage } from '../lib/sharebuild';
 import { RecordView, RecordEditor, dmy, type FieldSpec } from '../components/Records';
 import type { Policy } from '../lib/types';
 
@@ -95,6 +97,7 @@ export function InsurancePanel() {
       )}
       {edit && <RecordEditor title={edit.id ? 'Edit policy' : 'Add a policy'} fields={FIELDS} initial={edit} onSave={save} onClose={() => setEdit(null)} read={readFromFile} />}
       {open && <RecordView title={`${open.insurer} · ${KINDS.find(k => k[0] === open.kind)?.[1]}`} fields={FIELDS} rec={open} file={open.file}
+        actions={<ShareButton build={() => policyPackage(open)} files={open.file ? [open.file] : []} />}
         top={open.renewal ? <div className="mb-3 rounded-2xl bg-[#DCD6F7] p-3 text-[13px] font-semibold">Renewal {relDay(open.renewal).toLowerCase()} · {dmy(open.renewal)}</div> : undefined}
         onEdit={() => { setView(null); setEdit(open); }} onClose={() => setView(null)}
         onDelete={() => { if (open.file) deleteBlob(open.file.blobId).catch(() => {}); update(d => { d.policies = (d.policies ?? []).filter(x => x.id !== open.id); }); }} />}

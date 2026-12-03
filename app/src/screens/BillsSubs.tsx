@@ -8,6 +8,8 @@ import { Screen, SectionTitle, Empty, Button, Segmented, StatTile, Ledger, Ledge
 import { Art } from '../components/Art';
 import { DetailSheet } from '../components/Detail';
 import { Amt, TotalAmt } from '../components/Amt';
+import { ShareButton } from '../components/ShareButton';
+import { billPackage } from '../lib/sharebuild';
 import type { Bill, Subscription } from '../lib/types';
 
 
@@ -68,6 +70,7 @@ export function Bills() {
           source={open.source}
           move={{ type: 'bill', id: open.id, current: 'bills' }}
           actions={<>
+            <ShareButton build={() => billPackage(open)} />
             <DueDateEditor value={open.dueDate} onSave={v => { update(d => { d.bills.find(x => x.id === open.id)!.dueDate = v; }); setOpen(null); }} />
             <Button full variant={open.paid ? 'secondary' : 'primary'} onClick={() => { update(d => { const b = d.bills.find(x => x.id === open.id)!; b.paid = !b.paid; }); setOpen(null); }}><CheckCircle2 size={17} /> {open.paid ? 'Mark as unpaid' : 'Mark as paid'}</Button>
           </>}

@@ -26,8 +26,8 @@ export function CopyLine({ label, value, display }: { label: string; value?: str
 }
 
 /** Detail sheet: copyable lines for every filled field, plus any extra content. */
-export function RecordView({ title, fields, rec, currency, top, onEdit, onDelete, onClose, file }: {
-  title: string; fields: FieldSpec[]; rec: Record<string, any>; currency?: string; top?: ReactNode; onEdit: () => void; onDelete: () => void; onClose: () => void;
+export function RecordView({ title, fields, rec, currency, top, onEdit, onDelete, onClose, file, actions }: {
+  title: string; fields: FieldSpec[]; rec: Record<string, any>; currency?: string; top?: ReactNode; onEdit: () => void; onDelete: () => void; onClose: () => void; actions?: ReactNode;
   file?: { blobId: string; name: string; mime: string };
 }) {
   const [imgs, setImgs] = useState<string[]>([]);
@@ -76,6 +76,7 @@ export function RecordView({ title, fields, rec, currency, top, onEdit, onDelete
       <div className="mt-4 space-y-2.5">
         {file && !imgs.length && <Button full variant="secondary" disabled={busy} onClick={show}>{busy ? <Loader2 size={16} className="spin" /> : <Eye size={16} />} Show the document</Button>}
         {file && <Button full variant="secondary" onClick={share}><Share2 size={16} /> Save or share the document</Button>}
+        {actions}
         <Button full variant="secondary" onClick={onEdit}><Pencil size={16} /> Edit</Button>
         <Button full variant="danger" onClick={() => { onDelete(); onClose(); }}><Trash2 size={16} /> Remove</Button>
       </div>

@@ -167,6 +167,17 @@ export interface Person extends Base {
   wishedFor?: string;         // occurrence (YYYY-MM-DD) already wished — hidden from Today
 }
 
+/** A card/document someone shared with you (read-only). Files are stored encrypted. */
+export interface SharedItem extends Base {
+  kind: string;
+  title: string;
+  subtitle?: string;
+  from?: string;
+  fields: [string, string][];
+  files: { blobId: string; name: string; mime: string }[];
+  sharedAt: string;
+}
+
 /** Insurance policy (Notes → Insurance). */
 export interface Policy extends Base {
   kind: 'health' | 'life' | 'term' | 'motor' | 'home' | 'travel' | 'other';
@@ -334,6 +345,7 @@ export interface VaultData {
   people: Person[];
   notes: Note[];
   ids?: IdDoc[];
+  shared?: SharedItem[];      // read-only items others shared with you
   policies?: Policy[];
   deposits?: Deposit[];
   loans?: Loan[];

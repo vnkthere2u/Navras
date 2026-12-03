@@ -7,6 +7,8 @@ import { daysUntil, relDay, shortDate, longDate, timeOf } from '../lib/format';
 import { REPEAT_LABEL } from '../lib/repeat';
 import { Screen, Card, Pill, Empty, SourceChip, Segmented } from '../components/ui';
 import { IdsPanel } from './Ids';
+import { ShareButton } from '../components/ShareButton';
+import { notePackage } from '../lib/sharebuild';
 import { InsurancePanel } from './Insurance';
 import { DetailSheet } from '../components/Detail';
 import type { Note } from '../lib/types';
@@ -66,10 +68,10 @@ export function Notes() {
           rows={[['Reminder', open.remindAt ? `${longDate(open.remindAt)}${open.remindAt.length > 10 ? ` ${timeOf(open.remindAt)}` : ''}` : undefined], ['Repeats', open.repeat && open.repeat !== 'none' ? `${REPEAT_LABEL[open.repeat]}${open.until ? ` · until ${longDate(open.until)}` : ''}` : undefined], ['Also before', open.before?.length ? open.before.map(b => `${b} day${b > 1 ? 's' : ''}`).join(', ') : undefined], ['Deadline', open.expiry ? longDate(open.expiry) : undefined]]}
           source={open.source}
           move={{ type: 'note', id: open.id, current: 'notes' }}
-          actions={<div className="grid grid-cols-2 gap-2.5">
+          actions={<><ShareButton build={() => notePackage(open)} /><div className="grid grid-cols-2 gap-2.5">
             <button className="pressable h-11 rounded-2xl bg-slate-100 text-[14px] font-semibold" onClick={() => { update(d => { const n = d.notes.find(x => x.id === open.id)!; n.pinned = !n.pinned; }); setOpen(null); }}>{open.pinned ? 'Unpin' : 'Pin'}</button>
             <button className="pressable h-11 rounded-2xl bg-indigo-600 text-[14px] font-semibold text-white" onClick={() => { update(d => { const n = d.notes.find(x => x.id === open.id)!; n.done = !n.done; }); setOpen(null); }}>{open.done ? 'Reopen' : 'Mark done'}</button>
-          </div>}
+          </div></>}
           onDelete={() => update(d => { d.notes = d.notes.filter(x => x.id !== open.id); })} />
       )}
     </Screen>

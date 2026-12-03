@@ -258,6 +258,25 @@ export default {
       }
     }
 
+    // Shared items: the phone uploads an already-encrypted package; the key never reaches the
+    // server (it travels in the link's #fragment). Kept 30 days, max 20 MB.
+    if (parts[1] === 'share' && req.method === 'POST' && !parts[2]) {
+      if (await rateLimited(env, req, 'share', 30)) return json({ error: 'rate_limited' }, 429);
+      if (await overLimit(env)) return json({ error: 'storage_full' }, 507);
+      const body = await req.arrayBuffer();
+      if (body.byteLength > 20e6) return json({ error: 'too_large' }, 413);
+      if (body.byteLength < 20) return json({ error: 'empty' }, 400);
+      const id = randomAlias(12) + randomAlias(8);
+      const expires = Date.now() + 30 * 864e5;
+      await env.BLOBS.put(`share/${id}`, body, { customMetadata: { expires: String(expires) } });
+      return json({ id, expires }, 201);
+    }
+    if (parts[1] === 'share' && req.method === 'GET' && /^[a-z0-9]{10,40}$/.test(parts[2] ?? '')) {
+      const obj = await env.BLOBS.get(`share/${parts[2]}`);
+      if (!obj || Number(obj.customMetadata?.expires ?? 0) < Date.now()) return json({ error: 'not_found' }, 404);
+      return new Response(obj.body, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', ...cors } });
+    }
+
     // POST /v1/gmail/confirm {link} — the phone asks the relay to press "Confirm" on Gmail's
     // forwarding-verification page (a browser can't, because of cross-site rules). The link comes
     // from the phone (which decrypted the verification mail); the relay never reads mail itself.
@@ -316,6 +335,14 @@ export default {
     await refreshAmfi(env).catch(() => { /* retry next night; last good copy keeps serving */ });
     await refreshEquity(env).catch(() => {});
     await refreshFx(env).catch(() => {});
+    // Shared links expire after 30 days.
+    let sc: string | undefined;
+    do {
+      const list = await env.BLOBS.list({ prefix: 'share/', cursor: sc, include: ['customMetadata'] } as any);
+      const old = list.objects.filter(o => Number((o as any).customMetadata?.expires ?? 0) < Date.now()).map(o => o.key);
+      if (old.length) await env.BLOBS.delete(old);
+      sc = list.truncated ? list.cursor : undefined;
+    } while (sc);
     // Retention sweep: ciphertext the phone never collected is deleted after RETENTION_DAYS.
     const cutoff = Date.now() - Number(env.RETENTION_DAYS) * 864e5;
     let cursor: string | undefined;

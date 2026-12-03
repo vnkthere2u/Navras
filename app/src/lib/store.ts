@@ -21,7 +21,7 @@ export type Route =
   | { name: 'today' } | { name: 'money' } | { name: 'investments' } | { name: 'bills' } | { name: 'subscriptions' }
   | { name: 'travel' } | { name: 'health' } | { name: 'people' } | { name: 'notes' } | { name: 'more' }
   | { name: 'mailboxes' } | { name: 'addMailbox' } | { name: 'mailbox'; id: string } | { name: 'inbox' }
-  | { name: 'settings' } | { name: 'privacy' } | { name: 'lab' } | { name: 'profile' } | { name: 'orders' } | { name: 'timeline' };
+  | { name: 'settings' } | { name: 'privacy' } | { name: 'lab' } | { name: 'profile' } | { name: 'orders' } | { name: 'timeline' } | { name: 'shared'; id?: string };
 
 interface Toast { id: number; text: string; tone?: 'ok' | 'warn' | 'err' }
 
@@ -51,6 +51,8 @@ interface State {
   ingestFiles(files: File[], sample?: boolean): Promise<IngestResult[]>;
   restoreIgnored(id: string): Promise<void>;
   /** Save instructions understood by the quick-add reader (typed or shared from WhatsApp). */
+  /** Save a read-only item someone shared (its documents are stored encrypted). Returns its id. */
+  importShare(pkg: import('./sharelink').SharePackage): Promise<string>;
   addQuick(items: { section: SectionId; type: 'bill' | 'note'; summary: string; data: Record<string, any> }[], channel: 'manual' | 'share'): Promise<void>;
   /** Text read from a shared image/PDF → Review. */
   ingestText(text: string, name: string): Promise<number>;
@@ -420,6 +422,19 @@ export const useStore = create<State>((set, get) => ({
       }
     });
     blobIds.forEach(id => deleteBlob(id).catch(() => {}));
+  },
+
+  async importShare(pkg) {
+    const dek = get().dek;
+    if (!dek) throw new Error('Locked');
+    const { b64ToBytes } = await import('./sharelink');
+    const files: { blobId: string; name: string; mime: string }[] = [];
+    for (const f of pkg.files ?? []) { const blobId = randomId(16); await saveBlob(dek, blobId, b64ToBytes(f.b64)); files.push({ blobId, name: f.name, mime: f.mime }); }
+    const id = randomId();
+    await get().update(d => {
+      d.shared = [{ id, createdAt: new Date().toISOString(), source: { channel: 'share', sender: pkg.from ? `${pkg.from} (shared)` : 'Shared link', subject: pkg.title }, kind: pkg.kind, title: pkg.title, subtitle: pkg.subtitle, from: pkg.from, fields: pkg.fields, files, sharedAt: pkg.sharedAt }, ...(d.shared ?? [])];
+    });
+    return id;
   },
 
   async addQuick(items, channel) {

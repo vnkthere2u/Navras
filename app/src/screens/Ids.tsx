@@ -7,6 +7,8 @@ import { saveBlob, loadBlob, deleteBlob } from '../lib/vault';
 import { extractPdfText } from '../lib/ingest/pdf';
 import { readIdFields } from '../lib/ingest/ids';
 import { Sheet, Field, Button, Empty } from '../components/ui';
+import { ShareButton } from '../components/ShareButton';
+import { idPackage } from '../lib/sharebuild';
 import type { IdDoc } from '../lib/types';
 
 const dmy = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
@@ -105,6 +107,7 @@ function IdView({ doc, onClose, onEdit }: { doc: IdDoc; onClose: () => void; onE
       <div className="mt-4 space-y-2.5">
         {doc.file && !urls.length && <Button full variant="secondary" disabled={loading} onClick={showFile}>{loading ? <Loader2 size={16} className="spin" /> : <Eye size={16} />} Show the {doc.file.mime.startsWith('image/') ? 'photo' : 'PDF'}</Button>}
         {doc.file && <Button full variant="secondary" onClick={shareFile}><Share2 size={16} /> Save or share the file</Button>}
+        <ShareButton build={() => idPackage(doc)} files={doc.file ? [doc.file] : []} />
         <Button full variant="secondary" onClick={onEdit}><Pencil size={16} /> Edit</Button>
         <Button full variant="danger" onClick={() => { if (doc.file) deleteBlob(doc.file.blobId).catch(() => {}); update(dd => { dd.ids = (dd.ids ?? []).filter(x => x.id !== doc.id); }); onClose(); }}><Trash2 size={16} /> Remove</Button>
       </div>

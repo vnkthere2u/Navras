@@ -10,6 +10,8 @@ import { Screen, SectionTitle, Empty, Button, Ledger, LedgerRow, SampleTag } fro
 import { DetailSheet } from '../components/Detail';
 import { Amt } from '../components/Amt';
 import { DocFiles } from '../components/Records';
+import { ShareButton } from '../components/ShareButton';
+import { tripPackage } from '../lib/sharebuild';
 import type { FlightLeg, Trip } from '../lib/types';
 
 
@@ -223,6 +225,7 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
           </div>
         ) : null}
         {t.checkInUrl && <Button full onClick={() => window.open(t.checkInUrl, '_blank')}><ExternalLink size={16} /> Web check-in</Button>}
+        <ShareButton build={() => tripPackage(t)} files={t.files} />
       </>}
       onDelete={onDelete} />
   );

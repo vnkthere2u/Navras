@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { pendingShare, openShareLink } from '../lib/sharelink';
 import { readSosCard, passcodeLength, lockoutLeft, recordFail, clearFails, type SosCard } from '../lib/vault';
 import { SosButton } from '../components/Sos';
 import { ShieldCheck, KeyRound, Smartphone, Sparkles, ArrowRight, Fingerprint, Clock } from 'lucide-react';
@@ -19,6 +20,31 @@ export function Welcome() {
   const [first, setFirst] = useState('');
   const [err, setErr] = useState(false);
   const [busy, setBusy] = useState(false);
+  // Opened from a shared link: show what was shared and ask only for a name + passcode.
+  const share = pendingShare();
+  const [preview, setPreview] = useState<{ title: string; from?: string; docs: number } | null>(null);
+  const [name, setName] = useState('');
+  useEffect(() => {
+    const relay = import.meta.env?.VITE_RELAY_URL;
+    if (!share || !relay) return;
+    openShareLink(share.id, share.key, relay).then(p => setPreview({ title: p.title, from: p.from, docs: p.files.length })).catch(() => setPreview({ title: 'a shared item', docs: 0 }));
+  }, []); // eslint-disable-line
+
+  if (share && step === 'intro') {
+    return (
+      <div className="aurora relative flex min-h-dvh flex-col px-6" style={{ paddingTop: 'calc(48px + var(--safe-top))', paddingBottom: 'calc(28px + var(--safe-bottom))' }}>
+        <div className="relative z-10 mx-auto flex w-full max-w-md flex-1 flex-col">
+          <Logo />
+          <h1 className="display mt-6 text-[30px] leading-[1.08]"><span className="font-light">{preview?.from ?? 'Someone'} shared</span><br /><span className="font-extrabold">{preview ? `“${preview.title}”` : 'something'} with you</span></h1>
+          <p className="mt-2 text-[13.5px] text-[#6E675D]">Read-only{preview?.docs ? `, with ${preview.docs} document${preview.docs > 1 ? 's' : ''}` : ''}. To open it, just add your name and a 4-digit passcode: it keeps the item encrypted on this phone.</p>
+          <label className="mt-6 block"><span className="text-[12.5px] font-semibold text-[#6E675D]">Your name</span><input className="field mt-1" autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="First and last name" /></label>
+          <div className="flex-1" />
+          <Button full disabled={name.trim().length < 2} onClick={() => { sessionStorage.setItem('navras.newName', name.trim()); setDemo(false); setStep('set'); }}>Continue <ArrowRight size={18} /></Button>
+          <p className="pt-2 text-center text-[11.5px] text-[#6E675D]">You can finish the rest of Navras later.</p>
+        </div>
+      </div>
+    );
+  }
 
   if (step !== 'intro') {
     return (
@@ -38,6 +64,8 @@ export function Welcome() {
               if (code !== first) { setErr(true); setStep('set'); setFirst(''); return; }
               setBusy(true);
               await createVault(code, demo);
+              const nm = sessionStorage.getItem('navras.newName');
+              if (nm) { sessionStorage.removeItem('navras.newName'); await useStore.getState().update(d => { d.identity.fullName = nm; }); }
             }}
           />
           <button onClick={() => { setStep('intro'); setFirst(''); }} className="mt-8 text-[13px] font-semibold text-slate-400">Back</button>
@@ -139,7 +167,7 @@ export function Lock() {
         {sosCard && <div className="fixed top-0 right-0 z-20 p-4" style={{ paddingTop: 'calc(16px + var(--safe-top))' }}><SosButton compact card={sosCard} /></div>}
         <Logo size={56} />
         <h1 className="mt-5 text-[22px] font-bold tracking-[-0.03em]">Welcome back</h1>
-        <p className="mt-1 mb-10 text-[13.5px] text-slate-500">Enter your passcode to unlock your data</p>
+        <p className="mt-1 mb-10 text-center text-[13.5px] text-slate-500">{pendingShare() ? 'Unlock to open what was shared with you' : 'Enter your passcode to unlock your data'}</p>
         {bio && (
           <button onClick={tryBio} className="pressable mb-6 flex items-center gap-2 rounded-2xl bg-[#191714] px-5 py-3 text-[14px] font-semibold text-white">
             <Fingerprint size={18} /> Unlock with fingerprint / Face ID

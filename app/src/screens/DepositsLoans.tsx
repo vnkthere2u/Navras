@@ -6,6 +6,8 @@ import { daysUntil, relDay, todayIso } from '../lib/format';
 import { maturityOf, depositValueToday, loanStatus, emiOf, addMonths } from '../lib/finance';
 import { Button, Empty, StatTile } from '../components/ui';
 import { MoneyText } from '../components/Amt';
+import { ShareButton } from '../components/ShareButton';
+import { depositPackage, loanPackage } from '../lib/sharebuild';
 import { RecordView, RecordEditor, dmy, type FieldSpec } from '../components/Records';
 import type { Deposit, Loan } from '../lib/types';
 
@@ -80,6 +82,7 @@ export function DepositsPanel() {
       )}
       {edit && <RecordEditor title={edit.id ? 'Edit deposit' : 'Add a deposit'} fields={D_FIELDS} initial={edit} onSave={save} onClose={() => setEdit(null)} />}
       {open && <RecordView title={`${open.bank} · ${open.kind.toUpperCase()}`} fields={D_FIELDS} rec={{ ...open, maturityAmount: open.maturityAmount ?? Math.round(maturityOf(open)) }}
+        actions={<ShareButton build={() => depositPackage(open)} />}
         top={<div className="mb-3 rounded-2xl bg-[#CBE4DD] p-3 text-[13px] font-semibold">Value today <MoneyText amount={Math.round(depositValueToday(open))} currency={open.currency} /> · matures {relDay(open.maturity).toLowerCase()}{open.maturityAmount ? '' : ' (maturity amount estimated)'}</div>}
         onEdit={() => { setView(null); setEdit(open); }} onClose={() => setView(null)}
         onDelete={() => update(x => { x.deposits = (x.deposits ?? []).filter(y => y.id !== open.id); })} />}
@@ -159,6 +162,7 @@ export function LoansPanel() {
       {edit && <RecordEditor title={edit.id ? 'Edit loan' : 'Add a loan'} fields={lFields} initial={{ mode: (edit as any).fromNow ? 'now' : 'original', ...edit }} onSave={save} onClose={() => setEdit(null)} />}
       {open && (() => { const s = loanStatus(open); return (
         <RecordView title={`${open.lender}`} fields={lFields({ mode: open.fromNow ? 'now' : 'original' }).filter(f => f.key !== 'mode')} rec={{ ...open, emi: open.emi ?? Math.round(s.emi) }}
+          actions={<ShareButton build={() => loanPackage(open)} />}
           top={<div className="mb-3 grid grid-cols-2 gap-2">
             <div className="rounded-2xl bg-[#F2DED5] p-3"><div className="text-[11.5px] font-semibold text-[#6E675D]">Outstanding</div><div className="text-[17px] font-bold"><MoneyText amount={Math.round(s.outstanding)} currency={open.currency} /></div></div>
             <div className="rounded-2xl bg-[#F3D9A4] p-3"><div className="text-[11.5px] font-semibold text-[#6E675D]">Next EMI</div><div className="text-[17px] font-bold">{s.nextDue ? dmy(s.nextDue) : '—'}</div></div>

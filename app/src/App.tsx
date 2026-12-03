@@ -4,6 +4,11 @@ import { setGrace, clearGrace } from './lib/vault';
 import { Welcome, Lock } from './screens/Welcome';
 import { Today } from './screens/Today';
 import { Timeline } from './screens/Timeline';
+import { Shared } from './screens/Shared';
+import { captureShareFromUrl, pendingShare, clearPendingShare, openShareLink } from './lib/sharelink';
+
+// A shared link opened from WhatsApp: keep it until the app is set up / unlocked.
+captureShareFromUrl();
 import { QuickTell } from './components/QuickTell';
 import { Backdrop } from './components/Backdrop';
 import { Tour } from './components/Tour';
@@ -59,6 +64,21 @@ export default function App() {
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
   }, []);
+
+  // Open a shared item once the app is ready (after setup or unlock).
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const p = pendingShare();
+    if (!p) return;
+    clearPendingShare();
+    const st = useStore.getState();
+    const relay = st.data.settings.relayUrl;
+    if (!relay) { st.toast('Can’t open the shared item: no relay configured', 'err'); return; }
+    openShareLink(p.id, p.key, relay)
+      .then(pkg => st.importShare(pkg))
+      .then(id => { useStore.setState({ route: { name: 'shared', id }, history: [{ name: 'today' }] }); st.toast('Saved to “Shared with you”'); })
+      .catch(e => st.toast(e?.message ?? 'Couldn’t open the shared item', 'err'));
+  }, [phase]);
 
   // App-icon shortcuts (/?go=… or /?tell=1), applied once the app is unlocked.
   useEffect(() => {
@@ -117,6 +137,7 @@ export default function App() {
     case 'privacy': screen = <Privacy />; break;
     case 'lab': screen = <Lab />; break;
     case 'timeline': screen = <Timeline />; break;
+    case 'shared': screen = <Shared openId={route.id} />; break;
     case 'profile': screen = <Profile />; break;
     case 'orders': screen = <Orders />; break;
   }

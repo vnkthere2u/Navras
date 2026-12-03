@@ -1,6 +1,6 @@
 import clsx from 'clsx';
 import { PlatformGuide, Steps } from '../components/PlatformGuide';
-import { ChevronRight, Mail, Inbox, Settings as SettingsIcon, ShieldCheck, UserRound } from 'lucide-react';
+import { Share2, ChevronRight, Mail, Inbox, Settings as SettingsIcon, ShieldCheck, UserRound } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { SECTIONS, SUBTEXT } from '../lib/sections';
 import { snapshot, buildTimeline } from '../lib/timeline';
@@ -29,6 +29,7 @@ export function More() {
     { icon: UserRound, label: 'Profile', detail: 'Gender, age, meal times, SOS contacts', route: 'profile', color: '#F2DED5' },
     { icon: Mail, label: 'Inboxes', detail: `${data.mailboxes.length} linked`, route: 'mailboxes', color: '#C9D9EE' },
     { icon: Inbox, label: 'Review new senders', detail: data.pending.length ? `${data.pending.length} waiting` : 'All caught up', route: 'inbox', color: '#F3D9A4' },
+    { icon: Share2, label: 'Shared with you', detail: data.shared?.length ? `${data.shared.length} item${data.shared.length > 1 ? 's' : ''}` : 'Cards and documents others sent you', route: 'shared', color: '#C9D9EE' },
     { icon: ShieldCheck, label: 'Privacy centre', detail: 'What is stored, and what was blocked', route: 'privacy', color: '#CBE4DD' },
     { icon: SettingsIcon, label: 'Settings', detail: 'Reminders, statement passwords, backup', route: 'settings', color: '#DCD6F7' }
   ] as const;
