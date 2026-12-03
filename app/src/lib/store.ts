@@ -4,7 +4,7 @@ import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bi
 import { STATUS_RANK } from './ingest/orders';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
 import { demoVault } from './demo';
-import { ingestRawEmail, ingestFile, unlockPdf, type IngestResult, type IngestContext } from './ingest/pipeline';
+import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, type IngestResult, type IngestContext } from './ingest/pipeline';
 import { convertEntity } from './convert';
 import { ruleCandidates } from './ingest/pwrule';
 import type { SectionId, EntityType } from './types';
@@ -50,6 +50,10 @@ interface State {
   ingestEmail(raw: Uint8Array | string, mailboxId?: string, sample?: boolean): Promise<IngestResult>;
   ingestFiles(files: File[], sample?: boolean): Promise<IngestResult[]>;
   restoreIgnored(id: string): Promise<void>;
+  /** Save instructions understood by the quick-add reader (typed or shared from WhatsApp). */
+  addQuick(items: { section: SectionId; type: 'bill' | 'note'; summary: string; data: Record<string, any> }[], channel: 'manual' | 'share'): Promise<void>;
+  /** Text read from a shared image/PDF → Review. */
+  ingestText(text: string, name: string): Promise<number>;
   forgetSender(sender: string): Promise<void>;
   decide(pendingId: string, decision: 'track' | 'ignore' | 'once', edits?: { section?: SectionId; data?: Record<string, any> }): Promise<void>;
   unlockPending(pendingId: string, password: string, remember: boolean): Promise<boolean>;
@@ -418,6 +422,24 @@ export const useStore = create<State>((set, get) => ({
     blobIds.forEach(id => deleteBlob(id).catch(() => {}));
   },
 
+  async addQuick(items, channel) {
+    await get().update(d => {
+      for (const it of items) {
+        commit(d, { id: randomId(), section: it.section, summary: it.summary, confidence: 1, entity: { type: it.type, data: it.data }, source: { channel, sender: channel === 'share' ? 'Shared to Navras' : 'You', subject: it.summary, receivedAt: new Date().toISOString() } });
+      }
+    });
+    scheduleAll(get().data).catch(() => {});
+  },
+
+  async ingestText(text, name) {
+    const items: PendingItem[] = [];
+    const source = { channel: 'share' as const, sender: name, subject: name, receivedAt: new Date().toISOString() };
+    ingestDocumentText(text, name, name, (section, summary, confidence, type, data, extra) => items.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra }));
+    if (!items.length) items.push({ id: randomId(), source, section: 'notes', summary: `Couldn’t tell what this is: ${name}`, confidence: 0.2, entity: { type: 'note', data: { title: name, body: text.slice(0, 600) } } });
+    await get().update(d => { d.pending.unshift(...items); });
+    return items.length;
+  },
+
   async restoreIgnored(id) {
     await get().update(d => {
       const p = (d.ignored ?? []).find(x => x.id === id);
@@ -493,7 +515,7 @@ export const useStore = create<State>((set, get) => ({
     let n = 0;
     await get().update(d => {
       const isSample = (x: { source?: { sample?: boolean } }) => !!x.source?.sample;
-      for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders'] as const) {
+      for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders', 'deposits', 'loans', 'policies', 'ids'] as const) {
         const before = ((d[k] ?? []) as any[]).length;
         (d as any)[k] = ((d[k] ?? []) as any[]).filter(x => !isSample(x));
         n += before - (d[k] as any[]).length;

@@ -6,6 +6,7 @@ import { section } from '../lib/sections';
 import { daysUntil, relDay, shortDate, longDate } from '../lib/format';
 import { Screen, Card, Pill, Empty, SourceChip, Segmented } from '../components/ui';
 import { IdsPanel } from './Ids';
+import { InsurancePanel } from './Insurance';
 import { DetailSheet } from '../components/Detail';
 import type { Note } from '../lib/types';
 
@@ -16,7 +17,8 @@ export function Notes() {
   const update = useStore(s => s.update);
   const [open, setOpen] = useState<Note | null>(null);
   const [q, setQ] = useState('');
-  const [tab, setTab] = useState<'notes' | 'ids'>(() => (sessionStorage.getItem('navras.notesTab') === 'ids' ? 'ids' : 'notes'));
+  const [tab, setTab] = useState<'notes' | 'ids' | 'insurance'>(() => (sessionStorage.getItem('navras.notesTab') as any) || 'notes');
+  const policyCount = useStore(s => s.data.policies?.length ?? 0);
   const idCount = useStore(s => s.data.ids?.length ?? 0);
   const meta = section('notes');
   const filtered = notes.filter(n => !q || `${n.title} ${n.body}`.toLowerCase().includes(q.toLowerCase()));
@@ -24,9 +26,9 @@ export function Notes() {
   const ordered = [...filtered].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || Number(!!a.done) - Number(!!b.done));
 
   return (
-    <Screen lead="Notes &" title={tab === "ids" ? "your IDs" : "reminders"} accent={meta} back={false}>
-      <Segmented value={tab} onChange={v => { setTab(v); sessionStorage.setItem('navras.notesTab', v); }} options={[{ value: 'notes', label: `Notes (${notes.length})` }, { value: 'ids', label: `IDs (${idCount})` }]} />
-      {tab === 'ids' ? <IdsPanel /> : (<>
+    <Screen lead="Notes &" title={tab === "ids" ? "your IDs" : tab === "insurance" ? "insurance" : "reminders"} accent={meta} back={false}>
+      <Segmented value={tab} onChange={v => { setTab(v); sessionStorage.setItem('navras.notesTab', v); }} options={[{ value: 'notes', label: `Notes ${notes.length}` }, { value: 'ids', label: `IDs ${idCount}` }, { value: 'insurance', label: `Insurance ${policyCount}` }]} />
+      {tab === 'ids' ? <IdsPanel /> : tab === 'insurance' ? <InsurancePanel /> : (<>
       <input className="field" placeholder="Search notes" value={q} onChange={e => setQ(e.target.value)} />
       {expiring.length > 0 && (
         <Card className="p-4">

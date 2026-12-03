@@ -164,6 +164,54 @@ export interface Person extends Base {
   wishedFor?: string;         // occurrence (YYYY-MM-DD) already wished — hidden from Today
 }
 
+/** Insurance policy (Notes → Insurance). */
+export interface Policy extends Base {
+  kind: 'health' | 'life' | 'term' | 'motor' | 'home' | 'travel' | 'other';
+  insurer: string;
+  policyNo?: string;
+  insured?: string;           // who is covered
+  sumInsured?: number;
+  premium?: number;
+  frequency?: 'yearly' | 'half-yearly' | 'quarterly' | 'monthly' | 'single';
+  currency?: string;
+  start?: string;
+  renewal?: string;           // next premium / renewal / expiry date
+  nominee?: string;
+  agent?: string;             // agent or helpline
+  extra?: { label: string; value: string }[];
+  file?: { blobId: string; name: string; mime: string };
+}
+
+/** Fixed / recurring deposit (Investments → Deposits). */
+export interface Deposit extends Base {
+  kind: 'fd' | 'rd' | 'other';
+  bank: string;
+  accountNo?: string;
+  principal: number;          // FD amount, or RD monthly instalment
+  rate?: number;              // % a year
+  start: string;
+  maturity: string;
+  maturityAmount?: number;    // as printed on the receipt (else estimated)
+  payout?: 'cumulative' | 'monthly' | 'quarterly';
+  nominee?: string;
+  currency?: string;
+  closed?: boolean;
+}
+
+/** Loan with EMIs (Investments → Loans). */
+export interface Loan extends Base {
+  kind: 'home' | 'car' | 'personal' | 'education' | 'gold' | 'other';
+  lender: string;
+  accountNo?: string;
+  principal: number;
+  rate: number;               // % a year
+  tenureMonths: number;
+  firstEmi: string;           // date of the first EMI; later EMIs fall on the same day each month
+  emi?: number;               // as per the lender (else calculated)
+  currency?: string;
+  closed?: boolean;
+}
+
 /** An identity document kept in the vault (passport, Aadhaar, Emirates ID, licence, …). */
 export interface IdDoc extends Base {
   type: string;               // typed by the user ("Passport", "Emirates ID", …)
@@ -277,6 +325,9 @@ export interface VaultData {
   people: Person[];
   notes: Note[];
   ids?: IdDoc[];
+  policies?: Policy[];
+  deposits?: Deposit[];
+  loans?: Loan[];
   senders: SenderProfile[];
   pending: PendingItem[];
   ignored?: PendingItem[];    // ignored items (and mail from ignored senders), kept 90 days so they can be restored

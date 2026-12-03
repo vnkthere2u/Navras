@@ -1,0 +1,92 @@
+// Understands short instructions typed in the app or shared from WhatsApp, e.g.
+//   "Pay maid 5000 on 1st every month"   → bill, ₹5,000, due the 1st, monthly
+//   "Remind me to call mom tomorrow 6pm" → reminder, tomorrow 18:00
+//   "Electricity bill 2340 due 15 Dec"   → bill
+//   "Passport renewal by 20 March"       → note with a deadline
+//   "Note: wifi password is on the router" → note
+// Everything runs on the phone.
+
+import type { SectionId } from '../types';
+import { parseDate } from './extract';
+import { parseMoney } from '../money';
+
+export interface QuickItem { section: SectionId; type: 'bill' | 'note'; summary: string; data: Record<string, any>; missing?: string[] }
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const isoOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+/** Dates people type: today, tomorrow, day after, next friday, on 1st, 15 Dec, 15/12, in 3 days. */
+export function quickDate(t: string, now = new Date()): string | undefined {
+  const s = t.toLowerCase();
+  const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const plus = (n: number) => { const d = new Date(base); d.setDate(d.getDate() + n); return isoOf(d); };
+  if (/\bday after tomorrow\b/.test(s)) return plus(2);
+  if (/\btomorrow\b|\btmrw\b|\bkal\b/.test(s)) return plus(1);
+  if (/\btoday\b|\btonight\b|\baaj\b/.test(s)) return plus(0);
+  const inN = s.match(/\bin (\d{1,3}) (day|week|month)s?\b/);
+  if (inN) return inN[2] === 'day' ? plus(+inN[1]) : inN[2] === 'week' ? plus(7 * +inN[1]) : (() => { const d = new Date(base); d.setMonth(d.getMonth() + +inN[1]); return isoOf(d); })();
+  const wd = s.match(/\b(?:next |this |on )?(sun|mon|tue|wed|thu|fri|sat)[a-z]*day\b/);
+  if (wd) { const target = DAYS.findIndex(d => d.startsWith(wd[1])); let diff = (target - base.getDay() + 7) % 7; if (diff === 0 || /next/.test(wd[0])) diff = diff || 7; return plus(diff); }
+  const full = parseDate(t);
+  if (full) return full;
+  // "15 Dec" / "Dec 15" without a year → the next such date.
+  const mon = s.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?\b/);
+  if (mon) {
+    const m = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(mon[2] ?? mon[3]);
+    const day = +(mon[1] ?? mon[4]);
+    let d = new Date(base.getFullYear(), m, day);
+    if (d < base) d = new Date(base.getFullYear() + 1, m, day);
+    return isoOf(d);
+  }
+  const dm = s.match(/\b(\d{1,2})[/.-](\d{1,2})\b(?![/.-]\d)/);
+  if (dm) { let d = new Date(base.getFullYear(), +dm[2] - 1, +dm[1]); if (d < base) d = new Date(base.getFullYear() + 1, +dm[2] - 1, +dm[1]); return isoOf(d); }
+  // "on 1st" / "by the 5th" → that day this month, or next month if passed.
+  const nth = s.match(/\b(?:on|by|before|every|due)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b|\b(\d{1,2})(?:st|nd|rd|th)\b/);
+  if (nth) { const day = +(nth[1] ?? nth[2]); let d = new Date(base.getFullYear(), base.getMonth(), day); if (d < base) d = new Date(base.getFullYear(), base.getMonth() + 1, day); return isoOf(d); }
+  return undefined;
+}
+
+/** "6pm", "6:30 pm", "18:30", "at 7" (7 = morning before noon is assumed only with am). */
+export function quickTime(t: string): string | undefined {
+  const s = t.toLowerCase();
+  const ap = s.match(/\b(\d{1,2})(?::|\.)?(\d{2})?\s*(am|pm)\b/);
+  if (ap) { let h = +ap[1] % 12; if (ap[3] === 'pm') h += 12; return `${pad(h)}:${ap[2] ?? '00'}`; }
+  const hm = s.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (hm) return `${pad(+hm[1])}:${hm[2]}`;
+  const at = s.match(/\bat (\d{1,2})\b/);
+  if (at) { const h = +at[1]; return `${pad(h < 8 ? h + 12 : h)}:00`; }
+  if (/\bmorning\b/.test(s)) return '09:00';
+  if (/\bevening\b|\btonight\b/.test(s)) return '19:00';
+  if (/\bafternoon\b/.test(s)) return '15:00';
+  return undefined;
+}
+
+const recurrence = (s: string): 'monthly' | 'yearly' | 'none' =>
+  /every\s+month|monthly|each\s+month|har\s+mahine/i.test(s) ? 'monthly' : /every\s+year|yearly|annual/i.test(s) ? 'yearly' : 'none';
+
+const STRIP = /\b(?:remind(?:\s+me)?(?:\s+to)?|please|pls|navras|(?:on|by|before|due|at)(?=\s+(?:the\s+)?(?:\d|tomorrow|today|tonight|next|this|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))|every\s+(?:month|year|week)|monthly|yearly|today|tomorrow|tonight|day after tomorrow|next|this|in \d+ (?:days?|weeks?|months?)|(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*day|\d{1,2}(?::|\.)\d{2}|\d{1,2}\s*(?:am|pm)|\d{1,2}(?:st|nd|rd|th)|(?:rs\.?|inr|₹|aed|usd|\$)\s?[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?\s?(?:rs|inr|aed|usd|rupees)|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:,?\s+\d{4})?|\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\b/gi;
+const tidy = (s: string) => s.replace(STRIP, ' ').replace(/^\s*(?:note|todo|track|add)\s*[:\-]?\s*/i, '').replace(/\s+/g, ' ').replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '').trim();
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+export function parseQuick(input: string, now = new Date()): QuickItem[] {
+  const lines = input.split(/\r?\n|;\s*/).map(l => l.trim()).filter(l => l.length > 1);
+  return lines.map(line => {
+    const date = quickDate(line, now);
+    const time = quickTime(line);
+    const money = parseMoney(line, 'INR') ?? (/\b(pay|bill|emi|rent|fee|salary|due)\b/i.test(line) ? (() => { const n = line.match(/\b(\d{2,7}(?:\.\d{1,2})?)\b(?!\s*(?:am|pm|st|nd|rd|th|:))/i)?.[1]; return n && !/^(19|20)\d\d$/.test(n) ? { amount: +n, currency: 'INR' } : undefined; })() : undefined);
+    const rec = recurrence(line);
+    const isBill = !!money && /\b(pay|bill|emi|rent|fee|fees|premium|due|maid|cook|driver|society|maintenance|electricity|water|gas|internet|wifi|recharge)\b/i.test(line);
+    if (isBill) {
+      const amountText = String(money!.amount);
+      const payee = cap(tidy(line.replace(/\b(pay|bill|for)\b/gi, ' ').replace(new RegExp(`(?:₹|rs\\.?|inr)?\\s?${amountText.replace(/(\d)(?=(\d{3})+$)/g, '$1,?')}(?:\\.\\d+)?\\b`, 'i'), ' '))) || 'Payment';
+      return { section: 'bills', type: 'bill', summary: `${payee} · ₹${money!.amount}`, data: { payee, amount: money!.amount, currency: money!.currency, dueDate: date, recurring: rec, category: /electric|water|gas|internet|wifi|recharge/i.test(line) ? 'utility' : /rent/i.test(line) ? 'rent' : /emi|loan/i.test(line) ? 'loan' : 'other', paid: false }, missing: date ? [] : ['dueDate'] };
+    }
+    const title = cap(tidy(line)) || line;
+    const deadline = /\b(by|before|deadline|expires?|renew)\b/i.test(line) && !time;
+    const data: Record<string, any> = { title, body: line, color: 'plain' };
+    if (date && deadline) data.expiry = date;
+    if (date || time) data.remindAt = `${date ?? isoOf(now)}T${time ?? '09:00'}`;
+    return { section: 'notes', type: 'note', summary: data.remindAt ? `Reminder: ${title}` : `Note: ${title}`, data };
+  });
+}

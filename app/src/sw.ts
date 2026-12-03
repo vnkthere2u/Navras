@@ -20,6 +20,9 @@ self.addEventListener('fetch', (event: FetchEvent) => {
         if (!(f instanceof File)) continue;
         await cache.put(`/shared/${Date.now()}-${i++}`, new Response(f, { headers: { 'content-type': f.type, 'x-filename': encodeURIComponent(f.name) } }));
       }
+      // Text shared from WhatsApp etc. ("Pay maid 5000 on 1st").
+      const text = [form.get('title'), form.get('text'), form.get('url')].filter(x => typeof x === 'string' && x.trim()).join('\n');
+      if (text) await cache.put(`/shared/${Date.now()}-text`, new Response(text, { headers: { 'content-type': 'text/x-navras-instruction', 'x-filename': 'shared-text' } }));
       return Response.redirect('/?shared=1', 303);
     })());
   }

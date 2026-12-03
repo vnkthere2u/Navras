@@ -13,6 +13,7 @@ import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
+import { QuickTell, TellBar } from '../components/QuickTell';
 import { Amt, TotalAmt, MoneyText, useApproxInr } from '../components/Amt';
 import { portfolioReturns, isoDay } from '../lib/market';
 import type { SectionId } from '../lib/types';
@@ -27,6 +28,7 @@ export function Today() {
   const syncing = useStore(s => s.syncing);
   const update = useStore(s => s.update);
   const [wishId, setWishId] = useState<string | null>(null);
+  const [tell, setTell] = useState(false);
   const sos = useSos();
   const t = todayIso();
   const snap = useMemo(() => snapshot(data), [data]);
@@ -119,6 +121,8 @@ export function Today() {
             <button onClick={async () => { const n = await useStore.getState().clearSample(); useStore.getState().toast(`${n} sample items removed`); }} className="pressable shrink-0 rounded-xl bg-[#191714] px-3 py-2 text-[12px] font-bold text-white">Clear</button>
           </div>
         )}
+
+        <TellBar onOpen={() => setTell(true)} />
 
         {/* Action tiles */}
         {shown.length > 0 ? (
@@ -226,6 +230,7 @@ export function Today() {
           <button key={m.id} onClick={() => go({ name: 'mailbox', id: m.id })} className="kicker block w-full text-center !text-[#B4441C]">Finish setting up {m.label} →</button>
         ))}
       </div>
+      {tell && <QuickTell onClose={() => setTell(false)} />}
       {wishId && data.people.find(p => p.id === wishId) && <WishSheet person={data.people.find(p => p.id === wishId)!} onClose={() => setWishId(null)} />}
     </div>
   );

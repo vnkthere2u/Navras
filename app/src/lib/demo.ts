@@ -55,6 +55,16 @@ export function demoVault(): VaultData {
   // A small day's move so the Investments screen shows a day's change in sample mode.
   for (const h of v.holdings) if (h.price) { h.prevPrice = +(h.price * (1.004 - (h.units % 7) * 0.0016)).toFixed(2); h.pricedAt = at(-1); }
   v.prices = { day: at(-1), at: new Date().toISOString() };
+  v.deposits = [
+    { id: 'dp1', kind: 'fd', bank: 'HDFC Bank', accountNo: '50300012345678', principal: 300000, rate: 7.25, start: at(-300), maturity: at(65), payout: 'cumulative', currency: 'INR', createdAt: now, source: { channel: 'manual', sample: true } },
+    { id: 'dp2', kind: 'rd', bank: 'SBI', accountNo: '39876543210', principal: 10000, rate: 6.8, start: at(-200), maturity: at(530), currency: 'INR', createdAt: now, source: { channel: 'manual', sample: true } }
+  ];
+  v.loans = [
+    { id: 'ln1', kind: 'home', lender: 'ICICI Bank', accountNo: 'LBMUM00012345678', principal: 4500000, rate: 8.6, tenureMonths: 240, firstEmi: `${at(-700).slice(0, 8)}05`, currency: 'INR', createdAt: now, source: { channel: 'manual', sample: true } }
+  ];
+  v.policies = [
+    { id: 'po1', kind: 'health', insurer: 'Star Health', policyNo: 'P/171111/01/2026/001234', insured: 'Aarav, Neha, Kabir', sumInsured: 1000000, premium: 24568, frequency: 'yearly', currency: 'INR', start: at(-340), renewal: at(25), nominee: 'Neha Kapoor (Spouse)', agent: '1800 425 2255', createdAt: now, source: { channel: 'manual', sample: true } }
+  ];
   v.trips = [
     { id: 't1', mode: 'flight', title: 'Bengaluru → Delhi · return', carrier: 'IndiGo', number: '6E2131', pnr: 'QX7LMP', bookingNo: 'NF2612049981', provider: 'IndiGo', from: 'BLR', to: 'DEL', start: `${at(5)}T06:40`, end: `${at(8)}T23:00`, seat: '14C', checkInUrl: 'https://www.goindigo.in/web-check-in.html', status: 'changed',
       legs: [
@@ -122,7 +132,7 @@ export function demoVault(): VaultData {
   v.identity.gender = 'male';
   // Every sample record carries a SAMPLE tag so it is never confused with real data.
   for (const s of v.subscriptions) { s.validTill = s.renewsOn; s.autoRenew = true; }
-  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders'] as const) {
+  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders', 'deposits', 'loans', 'policies'] as const) {
     for (const x of (v[k] ?? []) as { source: { sample?: boolean } }[]) x.source = { ...x.source, sample: true };
   }
   v.mailboxes.forEach(m => (m.sample = true));

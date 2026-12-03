@@ -4,6 +4,7 @@ import { setGrace, clearGrace } from './lib/vault';
 import { Welcome, Lock } from './screens/Welcome';
 import { Today } from './screens/Today';
 import { Timeline } from './screens/Timeline';
+import { QuickTell } from './components/QuickTell';
 import { Money } from './screens/Money';
 import { Investments } from './screens/Investments';
 import { Bills, Subscriptions } from './screens/BillsSubs';
@@ -29,6 +30,7 @@ export default function App() {
   const route = useStore(s => s.route);
   const boot = useStore(s => s.boot);
   const [adding, setAdding] = useState(false);
+  const [sharedText, setSharedText] = useState<string | null>(null);
 
   useEffect(() => { boot(); }, [boot]);
 
@@ -54,14 +56,36 @@ export default function App() {
     return () => document.removeEventListener('visibilitychange', on);
   }, []);
 
+  // App-icon shortcuts (/?go=… or /?tell=1), applied once the app is unlocked.
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const q = new URLSearchParams(location.search);
+    const goTo = q.get('go');
+    if (q.get('tell')) setSharedText('');
+    if (goTo && ['money', 'notes', 'timeline', 'bills', 'investments', 'travel', 'health'].includes(goTo)) useStore.setState({ route: { name: goTo } as any, history: [] });
+    if (goTo || q.get('tell')) history.replaceState(null, '', '/');
+  }, [phase]);
+
   // Files shared to Navras from other apps (Android share sheet → service worker).
   useEffect(() => {
     if (phase !== 'ready') return;
-    takeSharedFiles().then(async files => {
-      if (!files.length) return;
-      await useStore.getState().ingestFiles(files);
-      useStore.getState().toast(`${files.length} shared file${files.length > 1 ? 's' : ''} processed on this phone`);
-      useStore.getState().go({ name: 'inbox' });
+    takeSharedFiles().then(async all => {
+      if (!all.length) return;
+      const st = useStore.getState();
+      // Shared text → the "Tell Navras" sheet, pre-filled.
+      const texts = all.filter(f => f.type === 'text/x-navras-instruction');
+      if (texts.length) setSharedText((await Promise.all(texts.map(t => t.text()))).join('\n'));
+      // Shared photos (a bill, a receipt): read on this phone, then Review.
+      const images = all.filter(f => f.type.startsWith('image/'));
+      let n = 0;
+      if (images.length && st.data.settings.relayUrl) {
+        st.toast('Reading the shared picture on this phone…');
+        const { ocrImage } = await import('./lib/ocr');
+        for (const img of images) n += await st.ingestText(await ocrImage(img, st.data.settings.relayUrl), img.name || 'Shared picture');
+      }
+      const files = all.filter(f => !texts.includes(f) && !images.includes(f));
+      if (files.length) await st.ingestFiles(files);
+      if (files.length || n) { st.toast(`${files.length + images.length} shared file${files.length + images.length > 1 ? 's' : ''} read on this phone — check Review`); st.go({ name: 'inbox' }); }
     });
   }, [phase]);
 
@@ -98,6 +122,7 @@ export default function App() {
       <div key={route.name + ('id' in route ? route.id : '')} className="fade">{screen}</div>
       <TabBar onAdd={() => setAdding(true)} />
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
+      {sharedText != null && <QuickTell initial={sharedText} shared={!!sharedText} onClose={() => setSharedText(null)} />}
       <Toasts />
     </div>
   );

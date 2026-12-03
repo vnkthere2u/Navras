@@ -3,6 +3,7 @@ import { daysUntil, nextAnnual, todayIso, addDays } from './format';
 import { holdingValue } from './market';
 import { toINR, addTotal, type Totals } from './money';
 import { legsOf } from './ingest/flights';
+import { upcomingEmis, loanStatus, maturityOf } from './finance';
 import { cityOf } from './ingest/airports';
 
 export interface TimelineItem {
@@ -56,6 +57,9 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso())
     if (!inRange(d) || p.wishedFor === d) continue;
     out.push({ key: `p${p.id}`, date: d!, section: 'people', title: p.name, detail: p.birthday ? `Birthday${p.relation ? ' · ' + p.relation : ''}` : 'Anniversary', source: p.source });
   }
+  for (const d of v.deposits ?? []) if (!d.closed && inRange(d.maturity)) out.push({ key: `dep${d.id}`, date: d.maturity, section: 'investments', title: `${d.bank} ${d.kind.toUpperCase()} matures`, detail: d.accountNo ? `No. ${d.accountNo}` : 'Deposit', amount: Math.round(maturityOf(d)), currency: d.currency ?? 'INR', source: d.source });
+  for (const l of v.loans ?? []) if (!l.closed) for (const due of upcomingEmis(l, 2, from)) if (inRange(due)) out.push({ key: `emi${l.id}${due}`, date: due, section: 'investments', title: `${l.lender} EMI`, detail: `${l.kind} loan`, amount: Math.round(loanStatus(l).emi), currency: l.currency ?? 'INR', source: l.source });
+  for (const p of v.policies ?? []) if (p.renewal && inRange(p.renewal)) out.push({ key: `pol${p.id}`, date: p.renewal, section: 'notes', title: `${p.insurer} policy renews`, detail: p.policyNo ? `Policy ${p.policyNo}` : `${p.kind} insurance`, amount: p.premium, currency: p.currency ?? 'INR', source: p.source });
   for (const x of v.ids ?? []) {
     const d = daysUntil(x.validTo);
     if (x.validTo && d != null && d >= 0 && d <= 60) out.push({ key: `id${x.id}`, date: x.validTo, section: 'notes', title: `${x.type} expires`, detail: x.number ? `No. ${x.number}` : 'Renew it soon', source: x.source, urgent: d <= 30 });

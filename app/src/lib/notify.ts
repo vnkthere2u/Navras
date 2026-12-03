@@ -9,6 +9,7 @@ import { fmtMoney } from './money';
 import { dosesOf } from './meds';
 import { status as cycleStatus } from './cycle';
 import { legsOf } from './ingest/flights';
+import { upcomingEmis, loanStatus } from './finance';
 import { cityOf } from './ingest/airports';
 
 /** Is this medicine scheduled on that day (date range + chosen weekdays)? */
@@ -81,6 +82,12 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
     const st = cycleStatus(v.cycle);
     if (st.nextStart && !st.lateBy) add(`cycle-${st.nextStart}`, 'Cycle reminder', 'Open Navras → Health → P-Track', atTime(addDays(st.nextStart, -2), '09:00'));
   }
+  // Deposits: 30, 7 and 1 day before maturity.
+  for (const d of v.deposits ?? []) if (!d.closed) for (const before of [30, 7, 1]) add(`dep-${d.id}-${before}`, `${d.bank} ${d.kind.toUpperCase()} matures in ${before} day${before > 1 ? 's' : ''}`, `${d.accountNo ? `No. ${d.accountNo} · ` : ''}decide: renew or withdraw`, atTime(addDays(d.maturity, -before), '10:00'));
+  // Loans: 3 days and 1 day before each of the next EMIs, and on the day.
+  for (const l of v.loans ?? []) if (!l.closed) for (const due of upcomingEmis(l, 3)) for (const before of [3, 1, 0]) add(`emi-${l.id}-${due}-${before}`, before ? `${l.lender} EMI in ${before} day${before > 1 ? 's' : ''}` : `${l.lender} EMI due today`, `${fmtMoney(Math.round(loanStatus(l).emi), l.currency ?? 'INR')} · keep the balance in your account`, atTime(addDays(due, -before), '09:30'));
+  // Insurance: 30, 7 and 1 day before renewal.
+  for (const p of v.policies ?? []) if (p.renewal) for (const before of [30, 7, 1]) add(`pol-${p.id}-${before}`, `${p.insurer} ${p.kind} policy renews in ${before} day${before > 1 ? 's' : ''}`, `${p.policyNo ? `Policy ${p.policyNo} · ` : ''}${p.premium ? `premium ${fmtMoney(p.premium, p.currency ?? 'INR')}` : 'check the renewal'}`, atTime(addDays(p.renewal, -before), '10:00'));
   for (const x of v.ids ?? []) if (x.validTo) for (const before of [60, 30, 7]) add(`idexp-${x.id}-${before}`, `${x.type} expires in ${before} days`, `${x.number ? `No. ${x.number} · ` : ''}valid till ${x.validTo}`, atTime(addDays(x.validTo, -before), '10:00'));
   for (const n of v.notes) if (n.remindAt) add(`note-${n.id}`, n.title, n.body.slice(0, 80), atTime(n.remindAt.slice(0, 10), n.remindAt.length > 10 ? n.remindAt.slice(11, 16) : '09:00'));
   return out.sort((a, b) => +a.at - +b.at).slice(0, max); // iOS caps pending local notifications at 64

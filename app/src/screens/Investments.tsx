@@ -8,6 +8,7 @@ import { holdingValue, portfolioReturns, isoDay } from '../lib/market';
 import { Screen, Card, Donut, Empty, Button, Segmented, Sparkline, StatTile, SampleTag } from '../components/ui';
 import { fmtMoney } from '../lib/money';
 import { DetailSheet } from '../components/Detail';
+import { DepositsPanel, LoansPanel } from './DepositsLoans';
 import type { Holding } from '../lib/types';
 
 const CLASS_META: Record<Holding['assetClass'], { label: string; color: string }> = {
@@ -54,6 +55,9 @@ function HoldingCard({ x, onOpen }: { x: Holding; onOpen: () => void }) {
 
 export function Investments() {
   const data = useStore(s => s.data);
+  const [tab, setTab] = useState<'holdings' | 'deposits' | 'loans'>(() => (sessionStorage.getItem('navras.investTab') as any) || 'holdings');
+  const deps = data.deposits?.length ?? 0;
+  const loans = data.loans?.length ?? 0;
   const update = useStore(s => s.update);
   const [view, setView] = useState<'class' | 'platform'>('class');
   const [open, setOpen] = useState<Holding | null>(null);
@@ -98,6 +102,8 @@ export function Investments() {
 
   return (
     <Screen lead="Your money," title="growing" accent={meta}>
+      <Segmented value={tab} onChange={v => { setTab(v); sessionStorage.setItem('navras.investTab', v); }} options={[{ value: 'holdings', label: 'Holdings' }, { value: 'deposits', label: `Deposits${deps ? ` ${deps}` : ''}` }, { value: 'loans', label: `Loans${loans ? ` ${loans}` : ''}` }]} />
+      {tab === 'deposits' ? <DepositsPanel /> : tab === 'loans' ? <LoansPanel /> : (<>
       <input ref={fileRef} type="file" multiple accept="application/pdf,.pdf,.eml,.xlsx,.csv,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" onChange={e => importFiles([...(e.target.files ?? [])])} />
       {(lockedCount > 0 || reviewCount > 0) && (
         <Card onClick={() => useStore.getState().go({ name: 'inbox' })} className="flex items-center gap-3 p-4">
@@ -172,6 +178,7 @@ export function Investments() {
       )}
       {h.length > 0 && <Button full variant="secondary" disabled={busy} onClick={() => fileRef.current?.click()}><FileUp size={16} /> {busy ? 'Reading…' : 'Import another statement'}</Button>}
       <p className="px-2 text-center text-[11.5px] text-slate-400">Tip: ask for a CAS at camsonline.com (Mailback) or NSDL/CDSL e-CAS. It arrives by email and comes straight here if that inbox is linked.</p>
+      </>)}
     </Screen>
   );
 }

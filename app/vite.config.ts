@@ -28,11 +28,18 @@ export default defineConfig({
           { src: '/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
           { src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' }
         ],
+        // Long-press the app icon (Android) for these.
+        shortcuts: [
+          { name: 'Tell Navras', short_name: 'Tell', url: '/?tell=1', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+          { name: 'Next 5 days', short_name: 'Next days', url: '/?go=timeline', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+          { name: 'Cards & dues', short_name: 'Cards', url: '/?go=money', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+          { name: 'Notes & IDs', short_name: 'Notes', url: '/?go=notes', icons: [{ src: '/icon-192.png', sizes: '192x192' }] }
+        ],
         share_target: {
           action: '/share-target',
           method: 'POST',
           enctype: 'multipart/form-data',
-          params: { title: 'title', text: 'text', files: [{ name: 'files', accept: ['application/pdf', '.pdf', 'message/rfc822', '.eml', 'text/calendar', '.ics', 'text/vcard', 'text/x-vcard', '.vcf', '.xlsx', '.csv', 'text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'] }] }
+          params: { title: 'title', text: 'text', url: 'url', files: [{ name: 'files', accept: ['image/*', 'application/pdf', '.pdf', 'message/rfc822', '.eml', 'text/calendar', '.ics', 'text/vcard', 'text/x-vcard', '.vcf', '.xlsx', '.csv', 'text/csv', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'] }] }
         }
       } as any
     })
