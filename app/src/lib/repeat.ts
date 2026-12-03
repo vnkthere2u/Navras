@@ -10,8 +10,9 @@ const addDaysIso = (iso: string, n: number) => { const d = new Date(`${iso}T00:0
 const stepOnce = (r: Exclude<Repeat, 'none'>, k: number, start: string) => (STEP[r].months ? addMonths(start, STEP[r].months! * k) : addDaysIso(start, STEP[r].days! * k));
 
 /** Dates of a (possibly repeating) item between from and to (inclusive). */
-export function occurrences(start: string, repeat: Repeat | undefined, from: string, to: string, max = 60): string[] {
+export function occurrences(start: string, repeat: Repeat | undefined, from: string, toIn: string, max = 60, until?: string): string[] {
   const s = start.slice(0, 10);
+  const to = until && until < toIn ? until : toIn;
   if (!repeat || repeat === 'none') return s >= from && s <= to ? [s] : [];
   const out: string[] = [];
   for (let k = 0; k < 2000 && out.length < max; k++) {
@@ -23,4 +24,9 @@ export function occurrences(start: string, repeat: Repeat | undefined, from: str
 }
 
 /** The next date on/after `from` (repeating items roll forward). */
-export const nextOccurrence = (start: string, repeat: Repeat | undefined, from: string) => occurrences(start, repeat, from, addDaysIso(from, 400), 1)[0];
+export const nextOccurrence = (start: string, repeat: Repeat | undefined, from: string, until?: string) => occurrences(start, repeat, from, addDaysIso(from, 400), 1, until)[0];
+
+/** End date for "for N months / N times". */
+export function endAfter(start: string, repeat: Repeat, times: number): string {
+  return occurrences(start, repeat, start, addDaysIso(start, 366 * 30), times).pop() ?? start;
+}

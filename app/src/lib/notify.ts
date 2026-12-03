@@ -53,7 +53,7 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
   for (const b of v.bills) {
     if (!b.dueDate) continue;
     const rep = b.recurring && b.recurring !== 'none' ? b.recurring : undefined;
-    const dates = rep ? occurrences(b.dueDate, rep, b.paid ? addDays(b.dueDate, 1) : t, addDays(horizon, 3), 4) : b.paid ? [] : [b.dueDate];
+    const dates = rep ? occurrences(b.dueDate, rep, b.paid ? addDays(b.dueDate, 1) : t, addDays(horizon, 3), 4, b.until) : b.paid ? [] : [b.dueDate];
     for (const due of dates) dueSoon(due, `bill-${b.id}`, b.payee, fmtMoney(b.amount, b.currency), tm(b));
   }
   for (const s of v.subscriptions) { const until = s.validTill ?? s.renewsOn; if (s.active && until) add(`sub-${s.id}`, `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'} in 2 days`, `${fmtMoney(s.amount, s.currency)} · manage it in the app if not needed`, atTime(addDays(until, -2), tm(s))); }
@@ -108,7 +108,7 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
   for (const n of v.notes) {
     if (!n.remindAt || n.done) continue;
     const time = n.remindAt.length > 10 ? n.remindAt.slice(11, 16) : tm(n);
-    for (const day of occurrences(n.remindAt.slice(0, 10), n.repeat, t, addDays(horizon, 31), 6)) {
+    for (const day of occurrences(n.remindAt.slice(0, 10), n.repeat, t, addDays(horizon, 31), 6, n.until)) {
       add(`note-${n.id}-${day}`, n.title, n.body.slice(0, 80) || (n.repeat && n.repeat !== 'none' ? REPEAT_LABEL[n.repeat] : 'Reminder'), atTime(day, time));
       for (const b of n.before ?? []) if (b > 0) add(`note-${n.id}-${day}-b${b}`, `${n.title} in ${b} day${b > 1 ? 's' : ''}`, `On ${day}`, atTime(addDays(day, -b), tm(n)));
     }

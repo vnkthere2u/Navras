@@ -62,6 +62,7 @@ export interface Bill extends Base {
   dueDate?: string;
   paid?: boolean;
   recurring?: Repeat;
+  until?: string;             // repeating bill ends on (e.g. lease end)
   reference?: string;
 }
 
@@ -235,6 +236,7 @@ export interface Note extends Base {
   color?: 'plain' | 'amber' | 'sky' | 'rose' | 'emerald' | 'violet';
   expiry?: string;            // for documents: passport, licence, policy
   repeat?: Repeat;            // reminder repeats (rent, SIP, quarterly tax…)
+  until?: string;             // last date a repeating reminder runs (optional)
   before?: number[];          // also remind this many days before (e.g. [3, 1])
 }
 

@@ -32,7 +32,7 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso())
     if (!b.dueDate) continue;
     // Repeating bills show their next due date; one-off bills only until paid.
     const rep = b.recurring && b.recurring !== 'none' ? b.recurring : undefined;
-    const due = rep ? (b.paid ? nextOccurrence(b.dueDate, rep, addDays(b.dueDate, 1) > from ? addDays(b.dueDate, 1) : from) : b.dueDate) : b.paid ? undefined : b.dueDate;
+    const due = rep ? (b.paid ? nextOccurrence(b.dueDate, rep, addDays(b.dueDate, 1) > from ? addDays(b.dueDate, 1) : from, b.until) : b.dueDate) : b.paid ? undefined : b.dueDate;
     if (!due || !inRange(due)) continue;
     out.push({ key: `b${b.id}${due}`, date: due, section: 'bills', title: b.payee, detail: b.category === 'loan' ? 'EMI' : b.category === 'insurance' ? 'Premium' : 'Bill', amount: b.amount, currency: b.currency, source: b.source, urgent: (daysUntil(b.dueDate) ?? 99) <= 2 });
   }
@@ -71,7 +71,7 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso())
   }
   for (const n of v.notes) {
     if (n.done) continue;
-    const next = n.remindAt ? nextOccurrence(n.remindAt.slice(0, 10), n.repeat, addDays(from, -3)) : undefined;
+    const next = n.remindAt ? nextOccurrence(n.remindAt.slice(0, 10), n.repeat, addDays(from, -3), n.until) : undefined;
     if (inRange(next)) out.push({ key: `n${n.id}`, date: next!, time: n.remindAt!.length > 10 ? n.remindAt!.slice(11, 16) : undefined, section: n.color === 'rose' ? 'health' : 'notes', title: n.title, detail: 'Reminder', source: n.source });
     if (n.expiry && (daysUntil(n.expiry) ?? 999) <= 90 && (daysUntil(n.expiry) ?? -1) >= 0) out.push({ key: `e${n.id}`, date: n.expiry, section: 'notes', title: n.title, detail: 'Expires', source: n.source, urgent: (daysUntil(n.expiry) ?? 99) <= 30 });
   }

@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { MessageSquareText, ReceiptText, Bell, NotebookPen, Check } from 'lucide-react';
+import { MessageSquareText, ReceiptText, Bell, NotebookPen, Check, Repeat } from 'lucide-react';
+import { REPEAT_LABEL } from '../lib/repeat';
 import { useStore } from '../lib/store';
 import { parseQuick } from '../lib/ingest/quick';
 import { longDate, timeOf } from '../lib/format';
@@ -53,8 +54,11 @@ export function QuickTell({ initial = '', shared = false, onClose }: { initial?:
                 <div className="min-w-0 flex-1">
                   <div className="text-[14px] font-bold">{it.type === 'bill' ? it.data.payee : it.data.title}</div>
                   <div className="text-[12px] text-[#6E675D]">
-                    {it.type === 'bill' ? <>Bill · <MoneyText amount={it.data.amount} currency={it.data.currency} />{it.data.recurring !== 'none' ? ` · ${it.data.recurring}` : ''}</> : it.data.remindAt ? 'Reminder' : 'Note'}
-                    {when ? ` · ${longDate(when)}${it.data.remindAt && !it.data.expiry ? ` ${timeOf(it.data.remindAt)}` : ''}` : it.type === 'bill' ? ' · no date — add it later' : ''}
+                    {it.type === 'bill' ? <>Bill · <MoneyText amount={it.data.amount} currency={it.data.currency} /></> : it.data.remindAt ? 'Reminder' : 'Note'}
+                    {when ? ` · ${(it.data.repeat ?? it.data.recurring) && (it.data.repeat ?? it.data.recurring) !== 'none' ? 'from ' : ''}${longDate(when)}${it.data.remindAt && !it.data.expiry ? ` ${timeOf(it.data.remindAt)}` : ''}` : it.type === 'bill' ? ' · no date — add it later' : ''}
+                  </div>
+                  {(it.data.repeat ?? it.data.recurring) && (it.data.repeat ?? it.data.recurring) !== 'none' && <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-[#DCD6F7] px-2 py-0.5 text-[11.5px] font-semibold"><Repeat size={12} /> {REPEAT_LABEL[(it.data.repeat ?? it.data.recurring) as keyof typeof REPEAT_LABEL]}{it.data.until ? ` · until ${longDate(it.data.until)}` : ''}</div>}
+                  <div className="hidden">
                   </div>
                 </div>
               </div>

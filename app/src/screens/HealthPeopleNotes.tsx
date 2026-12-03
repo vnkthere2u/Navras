@@ -3,7 +3,8 @@ import clsx from 'clsx';
 import { Pin, FileWarning, NotebookPen, Bell } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
-import { daysUntil, relDay, shortDate, longDate } from '../lib/format';
+import { daysUntil, relDay, shortDate, longDate, timeOf } from '../lib/format';
+import { REPEAT_LABEL } from '../lib/repeat';
 import { Screen, Card, Pill, Empty, SourceChip, Segmented } from '../components/ui';
 import { IdsPanel } from './Ids';
 import { InsurancePanel } from './Insurance';
@@ -62,7 +63,7 @@ export function Notes() {
       {open && (
         <DetailSheet open onClose={() => setOpen(null)} title={open.title}
           header={open.body ? <p className="mb-4 text-[14px] leading-relaxed whitespace-pre-wrap text-slate-700">{open.body}</p> : undefined}
-          rows={[['Reminder', open.remindAt ? longDate(open.remindAt) : undefined], ['Expires', open.expiry ? longDate(open.expiry) : undefined]]}
+          rows={[['Reminder', open.remindAt ? `${longDate(open.remindAt)}${open.remindAt.length > 10 ? ` ${timeOf(open.remindAt)}` : ''}` : undefined], ['Repeats', open.repeat && open.repeat !== 'none' ? `${REPEAT_LABEL[open.repeat]}${open.until ? ` · until ${longDate(open.until)}` : ''}` : undefined], ['Also before', open.before?.length ? open.before.map(b => `${b} day${b > 1 ? 's' : ''}`).join(', ') : undefined], ['Deadline', open.expiry ? longDate(open.expiry) : undefined]]}
           source={open.source}
           move={{ type: 'note', id: open.id, current: 'notes' }}
           actions={<div className="grid grid-cols-2 gap-2.5">

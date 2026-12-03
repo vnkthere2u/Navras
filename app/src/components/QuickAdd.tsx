@@ -75,9 +75,9 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
       await update(d => {
         switch (kind) {
           case 'note': need('title', 'Title'); d.notes.unshift({ ...base(), title: f.title, body: f.body ?? '', expiry: f.expiry || undefined, color: f.color as any, remindTime: f.rtime || undefined }); break;
-          case 'reminder': need('title', 'Title'); d.notes.unshift({ ...base(), title: f.title, body: f.body ?? '', remindAt: f.time ? `${f.date}T${f.time}` : f.date, repeat: (f.repeat as any) || 'none', before: (f.before ?? '').split(',').filter(Boolean).map(Number), color: 'violet' }); break;
+          case 'reminder': need('title', 'Title'); d.notes.unshift({ ...base(), title: f.title, body: f.body ?? '', remindAt: f.time ? `${f.date}T${f.time}` : f.date, repeat: (f.repeat as any) || 'none', until: f.repeat && f.repeat !== 'none' && f.until ? f.until : undefined, before: (f.before ?? '').split(',').filter(Boolean).map(Number), color: 'violet' }); break;
           case 'person': need('name', 'Name'); d.people.push({ ...base(), remindTime: f.rtime || undefined, name: f.name, relation: f.relation, ...(f.occasion === 'anniversary' ? { anniversary: f.date } : { birthday: f.date }) }); break;
-          case 'bill': need('payee', 'Payee'); d.bills.push({ ...base(), remindTime: f.rtime || undefined, payee: f.payee, amount: num('amount'), currency: f.currency ?? 'INR', dueDate: f.date, category: f.category as any, recurring: (f.recurring as any) || 'monthly' }); break;
+          case 'bill': need('payee', 'Payee'); d.bills.push({ ...base(), remindTime: f.rtime || undefined, payee: f.payee, amount: num('amount'), currency: f.currency ?? 'INR', dueDate: f.date, category: f.category as any, recurring: (f.recurring as any) || 'monthly', until: (f.recurring ?? 'monthly') !== 'none' && f.until ? f.until : undefined }); break;
           case 'subscription': need('merchant', 'Name'); d.subscriptions.push({ ...base(), remindTime: f.rtime || undefined, merchant: f.merchant, amount: num('amount'), currency: f.currency ?? 'INR', cycle: f.cycle as any, renewsOn: f.date, validTill: f.date, autoRenew: true, store: 'direct', active: true }); break;
           case 'card': need('institution', 'Bank'); d.cards.push({ ...base(), remindTime: f.rtime || undefined, kind: 'credit_card', institution: f.institution, last4: f.last4, currency: f.currency ?? 'INR', outstanding: num('amount'), minDue: num('minDue'), dueDate: f.date }); break;
           case 'holding': need('name', 'Name'); d.holdings.push({ ...base(), assetClass: f.assetClass as any, name: f.name, isin: f.isin?.toUpperCase() || undefined, platform: f.platform, units: num('units') ?? 0, invested: num('invested') ?? 0, price: num('price'), pricedAt: todayIso(), transactions: num('invested') ? [{ date: f.date, amount: -(num('invested') ?? 0) }] : [] }); break;
@@ -106,7 +106,10 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
       {kind === 'reminder' && <>
         <Field label="Remind me to"><input className="field" value={f.title ?? ''} onChange={set('title')} autoFocus /></Field>
         <div className="grid grid-cols-2 gap-3">{date('Date (first time)')}<Field label="Time (optional)"><input className="field" type="time" value={f.time ?? ''} onChange={set('time')} /></Field></div>
-        <Field label="Repeat"><select className="field" value={f.repeat ?? 'none'} onChange={set('repeat')}>{(Object.keys(REPEAT_LABEL) as (keyof typeof REPEAT_LABEL)[]).map(k => <option key={k} value={k}>{REPEAT_LABEL[k]}</option>)}</select></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Repeat"><select className="field" value={f.repeat ?? 'none'} onChange={set('repeat')}>{(Object.keys(REPEAT_LABEL) as (keyof typeof REPEAT_LABEL)[]).map(k => <option key={k} value={k}>{REPEAT_LABEL[k]}</option>)}</select></Field>
+          {f.repeat && f.repeat !== 'none' ? <Field label="Ends on (optional)"><input className="field" type="date" value={f.until ?? ''} min={f.date} onChange={set('until')} /></Field> : <div />}
+        </div>
         <div>
           <div className="mb-1.5 text-[12px] font-semibold text-[#6E675D]">Also remind me before</div>
           <div className="flex flex-wrap gap-2">{[1, 3, 7, 15].map(n => { const on = (f.before ?? '').split(',').includes(String(n)); return <button key={n} onClick={() => setF(x => { const cur = (x.before ?? '').split(',').filter(Boolean); return { ...x, before: (on ? cur.filter(c => c !== String(n)) : [...cur, String(n)]).join(',') }; })} className={`pressable rounded-full px-3 py-1.5 text-[12.5px] font-semibold ${on ? 'bg-[#191714] text-white' : 'bg-[#191714]/[.06]'}`}>{n} day{n > 1 ? 's' : ''}</button>; })}</div>
@@ -124,7 +127,10 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
         <Field label="Payee"><input className="field" value={f.payee ?? ''} onChange={set('payee')} autoFocus /></Field>
         <div className="grid grid-cols-2 gap-3">{amount()}{date('Due date')}</div>
         <select className="field" value={f.category} onChange={set('category')}>{['utility', 'insurance', 'loan', 'rent', 'tax', 'education', 'other'].map(c => <option key={c} value={c}>{c[0].toUpperCase() + c.slice(1)}</option>)}</select>
-        <Field label="Repeats"><select className="field" value={f.recurring ?? 'monthly'} onChange={set('recurring')}>{(['monthly', 'quarterly', 'half-yearly', 'yearly', 'weekly', 'none'] as const).map(c => <option key={c} value={c}>{REPEAT_LABEL[c]}</option>)}</select></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Repeats"><select className="field" value={f.recurring ?? 'monthly'} onChange={set('recurring')}>{(['monthly', 'quarterly', 'half-yearly', 'yearly', 'weekly', 'none'] as const).map(c => <option key={c} value={c}>{REPEAT_LABEL[c]}</option>)}</select></Field>
+          {(f.recurring ?? 'monthly') !== 'none' ? <Field label="Ends on (optional)"><input className="field" type="date" value={f.until ?? ''} min={f.date} onChange={set('until')} /></Field> : <div />}
+        </div>
         {rtime()}
       </>}
       {kind === 'subscription' && <>

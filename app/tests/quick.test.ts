@@ -35,3 +35,14 @@ describe('rotating examples all make sense', () => {
     }
   });
 });
+
+describe('repeating instructions with an end', () => {
+  const now2 = new Date(2026, 11, 4, 10, 0);
+  it('weekday repeats, end dates, clean titles', () => {
+    expect(parseQuick('Call mom every Sunday 7pm', now2)[0].data).toMatchObject({ title: 'Call mom', repeat: 'weekly', remindAt: '2026-12-06T19:00' });
+    expect(parseQuick('Remind me every month to pay rent on 5th', now2)[0].data).toMatchObject({ title: 'Pay rent', repeat: 'monthly', remindAt: '2026-12-05' });
+    expect(parseQuick('Pay rent 25000 on 5th every month till March 2027', now2)[0].data).toMatchObject({ payee: 'Rent', recurring: 'monthly', dueDate: '2026-12-05', until: '2027-03-31' });
+    expect(parseQuick('SIP on 10th of every month for 12 months', now2)[0].data).toMatchObject({ title: 'SIP', repeat: 'monthly', remindAt: '2026-12-10', until: '2027-11-10' });
+    expect(parseQuick('Advance tax every quarter on 15th until 15 Mar 2027', now2)[0].data).toMatchObject({ repeat: 'quarterly', remindAt: '2026-12-15', until: '2027-03-15' });
+  });
+});

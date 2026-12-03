@@ -9,6 +9,7 @@
 import type { SectionId, Repeat } from '../types';
 import { parseDate } from './extract';
 import { parseMoney } from '../money';
+import { endAfter } from '../repeat';
 
 export interface QuickItem { section: SectionId; type: 'bill' | 'note'; summary: string; data: Record<string, any>; missing?: string[] }
 
@@ -65,31 +66,44 @@ export function quickTime(t: string): string | undefined {
 const recurrence = (s: string): Repeat =>
   /every\s+(?:3\s+months|quarter)|quarterly/i.test(s) ? 'quarterly' : /every\s+6\s+months|half[\s-]?yearly/i.test(s) ? 'half-yearly'
   : /every\s+month|monthly|each\s+month|har\s+mahine/i.test(s) ? 'monthly' : /every\s+year|yearly|annual/i.test(s) ? 'yearly'
-  : /every\s+week|weekly/i.test(s) ? 'weekly' : /every\s*day|daily/i.test(s) ? 'daily' : 'none';
+  : /every\s+week|weekly|every\s+(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*day|every\s+weekend/i.test(s) ? 'weekly' : /every\s*day|daily|every\s+morning|every\s+night/i.test(s) ? 'daily' : 'none';
 
 const STRIP = /\b(?:remind(?:\s+me)?(?:\s+to)?|please|pls|navras|(?:on|by|before|due|at)(?=\s+(?:the\s+)?(?:\d|tomorrow|today|tonight|next|this|mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))|every\s+(?:month|year|week|quarter|day|\d+\s+months)|monthly|yearly|quarterly|weekly|daily|half[\s-]?yearly|today|tomorrow|tonight|day after tomorrow|next|this|in \d+ (?:days?|weeks?|months?)|(?:sun|mon|tue|wed|thu|fri|sat)[a-z]*day|\d{1,2}(?::|\.)\d{2}|\d{1,2}\s*(?:am|pm)|\d{1,2}(?:st|nd|rd|th)|(?:rs\.?|inr|₹|aed|usd|\$)\s?[\d,]+(?:\.\d+)?|[\d,]+(?:\.\d+)?\s?(?:rs|inr|aed|usd|rupees)|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*(?:\s+\d{4})?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+\d{1,2}(?:,?\s+\d{4})?|\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\b/gi;
-const tidy = (s: string) => s.replace(STRIP, ' ').replace(/^\s*(?:note|todo|track|add)\s*[:\-]?\s*/i, '').replace(/\s+/g, ' ').replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '').trim();
+// "till March 2027", "until 31 Dec", "for 6 months", "for 10 times": where a repeat stops.
+const UNTIL = /\b(?:till|until|upto|up\s+to|ending|ends?\s+(?:on|in)?)\s+([^,;]+?)\s*$|\bfor\s+(\d{1,3})\s+(?:months?|times|weeks?|quarters?|years?|days?)\b/i;
+function untilOf(line: string, start: string | undefined, rec: Repeat, now: Date): string | undefined {
+  const m = line.match(UNTIL);
+  if (!m) return undefined;
+  if (m[2] && start && rec !== 'none') return endAfter(start, rec, +m[2]);
+  if (!m[1]) return undefined;
+  const my = m[1].match(/^(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(\d{4})$/i);
+  if (my) { const mi = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(my[1].toLowerCase().slice(0, 3)); return isoOf(new Date(+my[2], mi + 1, 0)); }
+  return quickDate(m[1], now);
+}
+
+const tidy = (s: string) => s.replace(UNTIL, ' ').replace(STRIP, ' ').replace(/\b(?:of\s+every|of\s+each|from|starting)\b/gi, ' ').replace(/^\s*(?:to|for)\s+/i, '').replace(/\s+(?:of|on|from|every|each)\s*$/i, '').replace(/^\s*(?:note|todo|track|add)\s*[:\-]?\s*/i, '').replace(/\s+/g, ' ').replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '').trim();
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function parseQuick(input: string, now = new Date()): QuickItem[] {
   const lines = input.split(/\r?\n|;\s*/).map(l => l.trim()).filter(l => l.length > 1);
   return lines.map(line => {
-    const date = quickDate(line, now);
+    const date = quickDate(line.replace(UNTIL, ' '), now);
     const time = quickTime(line);
     const money = parseMoney(line, 'INR') ?? (/\b(pay|bill|emi|rent|fee|salary|due)\b/i.test(line) ? (() => { const n = line.match(/\b(\d{2,7}(?:\.\d{1,2})?)\b(?!\s*(?:am|pm|st|nd|rd|th|:))/i)?.[1]; return n && !/^(19|20)\d\d$/.test(n) ? { amount: +n, currency: 'INR' } : undefined; })() : undefined);
     const rec = recurrence(line);
+    // Dates inside "till …" / "until …" are the end, not the start.
     const isBill = !!money && /\b(pay|bill|emi|rent|fee|fees|premium|due|maid|cook|driver|society|maintenance|electricity|water|gas|internet|wifi|recharge)\b/i.test(line);
     if (isBill) {
       const amountText = String(money!.amount);
       const payee = cap(tidy(line.replace(/\b(pay|bill|for)\b/gi, ' ').replace(new RegExp(`(?:₹|rs\\.?|inr)?\\s?${amountText.replace(/(\d)(?=(\d{3})+$)/g, '$1,?')}(?:\\.\\d+)?\\b`, 'i'), ' '))) || 'Payment';
-      return { section: 'bills', type: 'bill', summary: `${payee} · ₹${money!.amount}`, data: { payee, amount: money!.amount, currency: money!.currency, dueDate: date, recurring: rec, category: /electric|water|gas|internet|wifi|recharge/i.test(line) ? 'utility' : /rent/i.test(line) ? 'rent' : /emi|loan/i.test(line) ? 'loan' : 'other', paid: false }, missing: date ? [] : ['dueDate'] };
+      return { section: 'bills', type: 'bill', summary: `${payee} · ₹${money!.amount}`, data: { payee, amount: money!.amount, currency: money!.currency, dueDate: date, recurring: rec, until: untilOf(line, date, rec, now), category: /electric|water|gas|internet|wifi|recharge/i.test(line) ? 'utility' : /rent/i.test(line) ? 'rent' : /emi|loan/i.test(line) ? 'loan' : 'other', paid: false }, missing: date ? [] : ['dueDate'] };
     }
     const title = cap(tidy(line)) || line;
     const deadline = /\b(by|before|deadline|expires?|renew)\b/i.test(line) && !time;
     const data: Record<string, any> = { title, body: line, color: 'plain' };
     if (date && deadline) data.expiry = date;
     if (date || time) data.remindAt = time ? `${date ?? isoOf(now)}T${time}` : date;
-    if (rec !== 'none') { data.repeat = rec; data.remindAt ??= isoOf(now); }
+    if (rec !== 'none') { data.repeat = rec; data.remindAt ??= isoOf(now); data.until = untilOf(line, data.remindAt.slice(0, 10), rec, now); }
     return { section: 'notes', type: 'note', summary: data.remindAt ? `Reminder: ${title}` : `Note: ${title}`, data };
   });
 }
