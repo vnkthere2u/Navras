@@ -3,24 +3,21 @@ import { CheckCircle2, CreditCard as CardIcon } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { daysUntil, relDay, shortDate } from '../lib/format';
-import { fmtMoney, toINR, addTotal, type Totals } from '../lib/money';
-import { Screen, Ring, Pill, SectionTitle, Empty, Button, dueTone, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
+import { fmtMoney, addTotal, type Totals } from '../lib/money';
+import { Screen, Pill, SectionTitle, Empty, Button, dueTone, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { DetailSheet } from '../components/Detail';
 import { Amt, TotalAmt } from '../components/Amt';
 import type { Card as CardT } from '../lib/types';
 
 export function Money() {
   const cards = useStore(s => s.data.cards);
-  const fx = useStore(s => s.data.fx);
   const update = useStore(s => s.update);
   const [open, setOpen] = useState<CardT | null>(null);
   const meta = section('money');
   const unpaid = cards.filter(c => !c.paid);
   const owed = unpaid.reduce((t, c) => addTotal(t, c.outstanding, c.currency), {} as Totals);
   const mins = unpaid.reduce((t, c) => addTotal(t, c.minDue, c.currency), {} as Totals);
-  const outstanding = unpaid.reduce((s, c) => s + toINR(c.outstanding, c.currency, fx), 0);
-  const limit = cards.reduce((s, c) => s + toINR(c.limit, c.currency, fx), 0);
-  const util = limit ? outstanding / limit : 0;
+  const nextDue = unpaid.filter(c => c.dueDate).sort((a, b) => a.dueDate!.localeCompare(b.dueDate!))[0];
   const sorted = [...cards].sort((a, b) => Number(!!a.paid) - Number(!!b.paid) || (a.dueDate ?? '9').localeCompare(b.dueDate ?? '9'));
 
   return (
@@ -31,12 +28,7 @@ export function Money() {
         <>
           <div className="grid grid-cols-[1.3fr_1fr] gap-2">
             <StatTile big label="Outstanding" value={<TotalAmt totals={owed} />} sub={`minimum ${Object.entries(mins).map(([c, v]) => fmtMoney(v, c)).join(' + ') || fmtMoney(0)}`} bg={meta.pastel} />
-            <div className="rise relative flex flex-col items-center justify-center overflow-hidden rounded-[28px] bg-[#EAD67F] p-3">
-              <Ring value={util} size={82} stroke={8} color="#191714" track="rgba(25,23,20,.12)">
-                <div className="text-center"><div className="serif num text-[24px] leading-none">{Math.round(util * 100)}%</div></div>
-              </Ring>
-              <div className="kicker mt-2 !text-[#191714]/60">of {fmtMoney(limit, 'INR', { compact: true })} limit</div>
-            </div>
+            <StatTile big label="Next due" value={nextDue ? shortDate(nextDue.dueDate) : '—'} sub={nextDue ? `${nextDue.institution.replace(/ Bank( Cards)?$/, '')}${nextDue.last4 ? ' ··' + nextDue.last4 : ''} · ${relDay(nextDue.dueDate).toLowerCase()}` : 'nothing due'} bg="#EAD67F" />
           </div>
           <SectionTitle action={<span>Outstanding</span>}>{cards.length} cards · due first</SectionTitle>
           <Ledger>
@@ -50,7 +42,6 @@ export function Money() {
               );
             })}
           </Ledger>
-          <div className="mx-3 h-1.5 overflow-hidden rounded-full bg-[#191714]/8"><div className="h-full rounded-full bg-[#191714]" style={{ width: `${Math.min(100, util * 100)}%` }} /></div>
         </>
       )}
       {open && (
@@ -59,8 +50,7 @@ export function Money() {
           rows={[
             ['Outstanding', <Amt inline amount={open.outstanding} currency={open.currency} />], ['Minimum due', <Amt inline amount={open.minDue} currency={open.currency} />],
             ['Due date', <span>{shortDate(open.dueDate)} <Pill tone={dueTone(daysUntil(open.dueDate)) as any}>{relDay(open.dueDate)}</Pill></span>],
-            ['Statement date', shortDate(open.statementDate)], ['Credit limit', <Amt inline amount={open.limit} currency={open.currency} />],
-            ['Available', open.limit ? <Amt inline amount={open.limit - (open.outstanding ?? 0)} currency={open.currency} /> : '—']
+            ['Statement date', shortDate(open.statementDate)]
           ]}
           source={open.source}
           move={{ type: 'card', id: open.id, current: 'money' }}

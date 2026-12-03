@@ -78,7 +78,7 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
           case 'person': need('name', 'Name'); d.people.push({ ...base(), name: f.name, relation: f.relation, ...(f.occasion === 'anniversary' ? { anniversary: f.date } : { birthday: f.date }) }); break;
           case 'bill': need('payee', 'Payee'); d.bills.push({ ...base(), payee: f.payee, amount: num('amount'), currency: f.currency ?? 'INR', dueDate: f.date, category: f.category as any, recurring: (f.recurring as any) || 'monthly' }); break;
           case 'subscription': need('merchant', 'Name'); d.subscriptions.push({ ...base(), merchant: f.merchant, amount: num('amount'), currency: f.currency ?? 'INR', cycle: f.cycle as any, renewsOn: f.date, validTill: f.date, autoRenew: true, store: 'direct', active: true }); break;
-          case 'card': need('institution', 'Bank'); d.cards.push({ ...base(), kind: 'credit_card', institution: f.institution, last4: f.last4, currency: f.currency ?? 'INR', outstanding: num('amount'), minDue: num('minDue'), dueDate: f.date, limit: num('limit') }); break;
+          case 'card': need('institution', 'Bank'); d.cards.push({ ...base(), kind: 'credit_card', institution: f.institution, last4: f.last4, currency: f.currency ?? 'INR', outstanding: num('amount'), minDue: num('minDue'), dueDate: f.date }); break;
           case 'holding': need('name', 'Name'); d.holdings.push({ ...base(), assetClass: f.assetClass as any, name: f.name, isin: f.isin?.toUpperCase() || undefined, platform: f.platform, units: num('units') ?? 0, invested: num('invested') ?? 0, price: num('price'), pricedAt: todayIso(), transactions: num('invested') ? [{ date: f.date, amount: -(num('invested') ?? 0) }] : [] }); break;
           case 'trip': need('title', 'Title'); d.trips.push({ ...base(), mode: f.mode as any, title: f.title, pnr: f.pnr, number: f.number, carrier: f.carrier, start: f.time ? `${f.date}T${f.time}:00` : f.date, from: f.from?.toUpperCase(), to: f.to?.toUpperCase() }); break;
         }
@@ -123,7 +123,7 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
       {kind === 'card' && <>
         <div className="grid grid-cols-2 gap-3"><Field label="Bank"><input className="field" value={f.institution ?? ''} onChange={set('institution')} autoFocus /></Field><Field label="Last 4 digits"><input className="field" inputMode="numeric" maxLength={4} value={f.last4 ?? ''} onChange={set('last4')} /></Field></div>
         <div className="grid grid-cols-2 gap-3">{amount('Outstanding')}<Field label="Minimum due (₹)"><input className="field" inputMode="decimal" value={f.minDue ?? ''} onChange={set('minDue')} /></Field></div>
-        <div className="grid grid-cols-2 gap-3">{date('Due date')}<Field label="Credit limit (₹)"><input className="field" inputMode="decimal" value={f.limit ?? ''} onChange={set('limit')} /></Field></div>
+        {date('Due date')}
       </>}
       {kind === 'holding' && <>
         <Field label="Fund / stock name"><input className="field" value={f.name ?? ''} onChange={set('name')} autoFocus /></Field>
