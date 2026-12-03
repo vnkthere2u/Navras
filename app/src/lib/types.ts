@@ -201,6 +201,7 @@ export interface PendingItem {
   confidence: number;
   entity: { type: EntityType; data: any };
   missing?: string[];         // fields we could not find; user fills them in Review
+  docText?: string;           // text read from the attached PDF (kept only while in Review, to check what was read)
   note?: string;              // what happened while reading (e.g. the attached PDF couldn't be read)
   locked?: { blobId: string; filename: string; sender: string; rule?: string; ruleJson?: string; tried?: number }; // password-protected PDF waiting for the user
 }

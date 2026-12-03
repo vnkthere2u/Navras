@@ -144,7 +144,7 @@ function commit(d: VaultData, p: PendingItem) {
 /** Keep ignored items for 90 days (max 100) so they can be restored from Review → Ignored. */
 function parkIgnored(d: VaultData, items: PendingItem[]) {
   const cutoff = new Date(Date.now() - 90 * 864e5).toISOString();
-  d.ignored = [...items.filter(p => !p.locked), ...(d.ignored ?? [])].filter(p => (p.source.receivedAt ?? '') >= cutoff || !p.source.receivedAt).slice(0, 100);
+  d.ignored = [...items.filter(p => !p.locked).map(({ docText: _, ...p }) => p), ...(d.ignored ?? [])].filter(p => (p.source.receivedAt ?? '') >= cutoff || !p.source.receivedAt).slice(0, 100);
 }
 
 function applyResult(d: VaultData, r: IngestResult, mailboxId?: string) {

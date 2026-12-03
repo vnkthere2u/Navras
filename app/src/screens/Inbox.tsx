@@ -7,7 +7,7 @@ import { senderDomain, senderName } from '../lib/ingest/extract';
 import { convertEntity } from '../lib/convert';
 import { fmtMoney } from '../lib/money';
 import { useApproxInr } from '../components/Amt';
-import { Screen, Card, IconTile, Pill, Empty, SourceChip, Segmented } from '../components/ui';
+import { Screen, Card, IconTile, Pill, Empty, SourceChip, Segmented, CopyButton } from '../components/ui';
 import { relDay, longDate } from '../lib/format';
 import type { PendingItem, SectionId } from '../lib/types';
 
@@ -97,6 +97,14 @@ function ReviewCard({ p }: { p: PendingItem }) {
       </div>
 
       {p.note && <div className="mt-3 flex gap-2 rounded-2xl bg-[#F6F1EC] p-3 text-[12.5px] leading-snug text-[#3d352f]"><Info size={15} className="mt-0.5 shrink-0" />{p.note}</div>}
+      {p.docText && (
+        <details className="mt-2 rounded-2xl bg-[#191714]/[.03] px-3 py-2">
+          <summary className="cursor-pointer text-[12.5px] font-semibold text-[#6E675D]">See what Navras read from the PDF</summary>
+          <p className="mt-2 text-[11.5px] text-[#6E675D]">This text stays on your phone. If the amount or date is wrong, copy it and send it to whoever maintains Navras so the reader can learn this layout (you can blank out names and numbers you don’t want to share).</p>
+          <pre className="mt-2 max-h-[40vh] overflow-auto rounded-xl bg-white p-2 text-[10.5px] leading-snug whitespace-pre-wrap">{p.docText}</pre>
+          <div className="mt-2"><CopyButton text={p.docText} label="Copy the text" /></div>
+        </details>
+      )}
       {isHolding ? (
         <div className="mt-3 grid grid-cols-3 gap-2 rounded-2xl bg-slate-50 p-3 text-[12px]">
           <div><div className="text-slate-400">Units</div><div className="num font-bold">{Number(data.units).toLocaleString('en-IN', { maximumFractionDigits: 3 })}</div></div>

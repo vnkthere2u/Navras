@@ -106,3 +106,10 @@ describe('CESC electricity bill', () => {
     expect(g.entity.data).toMatchObject({ amount: 5600, currency: 'INR', dueDate: '2026-11-12', category: 'utility' });
   });
 });
+
+describe('rupee glyph in bank PDFs', () => {
+  it('turns HDFC-style "C1,23,456.78" into ₹ amounts', async () => {
+    const { fixRupeeGlyph } = await import('../src/lib/ingest/pipeline');
+    expect(fixRupeeGlyph('TOTAL AMOUNT DUE\nC1,23,456.78   C 6,170.00\n`330.00 and CARD 4375')).toBe('TOTAL AMOUNT DUE\n₹1,23,456.78   ₹ 6,170.00\n₹330.00 and CARD 4375');
+  });
+});

@@ -138,6 +138,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
       const before = drafts.length;
       ingestDocumentText(pdf.text, m.from, m.subject, push, m.date, forced);
       for (const d of drafts.slice(before)) {
+        if (['card', 'bill', 'subscription'].includes(d.entity.type)) d.docText = pdf.text.slice(0, 8000);
         if (d.missing?.length) d.note = `Opened ${a.filename}${pdf.usedPassword ? ' (password worked)' : ''}, but couldn’t find ${d.missing.map(x => ({ outstanding: 'the amount due', dueDate: 'the due date', amount: 'the amount', validTill: 'the end date' } as Record<string, string>)[x] ?? x).join(' or ')} in it.`;
       }
       if (drafts.length === before) pdfNotes.push(`Opened ${a.filename} but found nothing to track in it.`);
@@ -207,7 +208,13 @@ const flightSummary = (t: ReturnType<typeof bookingToTrip>) =>
   `${t.title} · ${t.legs!.map(l => l.number ?? `${l.from}→${l.to}`).join(', ')}${t.pnr ? ' · PNR ' + t.pnr : ''}${t.status === 'cancelled' ? ' · cancelled' : t.status === 'changed' ? ' · schedule change' : ''}`;
 
 /** Text of a statement/invoice PDF (or any document) → drafts. */
-export function ingestDocumentText(text: string, from: string | undefined, subject: string, push: Push, receivedAt?: string, forced?: SectionId) {
+/** Some banks (e.g. HDFC) print ₹ in a private font that comes out of the PDF as "C" or "`". */
+export function fixRupeeGlyph(text: string): string {
+  return text.replace(/(^|[\s(:|])[C`¢](\s?)(?=\d{1,3}(?:,\d{2,3})*\.\d{2}\b)/gm, '$1₹$2');
+}
+
+export function ingestDocumentText(rawText: string, from: string | undefined, subject: string, push: Push, receivedAt?: string, forced?: SectionId) {
+  const text = fixRupeeGlyph(rawText);
   const inv = parseInvestmentStatement(text);
   if (inv.holdings.length && (!forced || forced === 'investments')) {
     const platform = senderName(from);
@@ -230,7 +237,7 @@ export async function unlockPdf(bytes: Uint8Array, password: string, identity: I
   if (pdf.locked) return { ok: false, drafts: [] };
   const drafts: PendingItem[] = [];
   ingestDocumentText(pdf.text, source.sender, source.subject ?? '', (section, summary, confidence, type, data, extra) =>
-    drafts.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra }), source.receivedAt, forced);
+    drafts.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra, docText: ['card', 'bill', 'subscription'].includes(type) ? pdf.text.slice(0, 8000) : undefined }), source.receivedAt, forced);
   return { ok: true, drafts };
 }
 
