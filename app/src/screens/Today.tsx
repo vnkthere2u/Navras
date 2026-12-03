@@ -4,7 +4,7 @@ import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck } from 'l
 import { useStore, type Route } from '../lib/store';
 import { buildTimeline, snapshot } from '../lib/timeline';
 import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, addDays, ampm, ticketTime, pct } from '../lib/format';
-import { SECTIONS, section } from '../lib/sections';
+import { SECTIONS, section, SUBTEXT } from '../lib/sections';
 import { Card, SectionTitle, SampleTag, LedgerRow, Ledger, Sparkline } from '../components/ui';
 import { Art, NavrasMark, type ArtName } from '../components/Art';
 import { fmtMoney } from '../lib/money';
@@ -211,6 +211,7 @@ export function Today() {
           {SECTIONS.filter(s => s.id !== 'today').map((s, i) => (
             <button key={s.id} onClick={() => go({ name: s.id } as Route)} className={clsx('pressable rise relative flex min-h-[96px] min-w-0 flex-col overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
               <span className="display truncate text-[13.5px] font-bold">{s.label}</span>
+              {SUBTEXT[s.id] && <span className="text-[10.5px] leading-tight font-semibold text-[#191714]/70">{SUBTEXT[s.id]}</span>}
               <span className="mt-auto flex justify-end"><Art name={s.art} size={36} /></span>
             </button>
           ))}

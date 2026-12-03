@@ -18,6 +18,12 @@ export interface SectionMeta {
 const S = (id: SectionId, label: string, blurb: string, icon: LucideIcon, art: ArtName, pastel: string, deep: string, color: string): SectionMeta =>
   ({ id, label, blurb, icon, art, pastel, deep, color, soft: pastel, grad: pastel });
 
+/** What's inside sections that hold more than their name says (shown under the name on tiles). */
+export const SUBTEXT: Partial<Record<SectionId, string>> = {
+  investments: 'Stocks, MF, Deposits & Loan tracker',
+  notes: 'Notes, IDs, Insurance'
+};
+
 export const SECTIONS: SectionMeta[] = [
   S('today', 'Today', 'Your daily brief', Sun, 'sun', '#F3D9A4', '#E2BE72', '#8A5A12'),
   S('money', 'Cards', 'Cards & dues', CreditCard, 'card', '#BEC5F4', '#9EA8EE', '#3B4290'),
