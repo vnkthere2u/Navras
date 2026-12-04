@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import clsx from 'clsx';
-import { Pin, FileWarning, NotebookPen, Bell } from 'lucide-react';
+import { Pin, FileWarning, NotebookPen, Bell, Repeat } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
-import { daysUntil, relDay, shortDate, longDate, timeOf } from '../lib/format';
-import { REPEAT_LABEL } from '../lib/repeat';
-import { Screen, Card, Pill, Empty, SourceChip, Segmented } from '../components/ui';
+import { daysUntil, relDay, shortDate, longDate, timeOf, todayIso } from '../lib/format';
+import { REPEAT_LABEL, nextOccurrence } from '../lib/repeat';
+import { Screen, Card, Pill, Empty, Segmented } from '../components/ui';
 import { IdsPanel } from './Ids';
 import { ShareButton } from '../components/ShareButton';
 import { notePackage } from '../lib/sharebuild';
@@ -44,21 +44,21 @@ export function Notes() {
       {notes.length === 0 ? (
         <Empty icon={<NotebookPen size={26} />} title="No notes yet" body="Use the + button to save notes, reminders and document expiry dates such as passport, licence or insurance." />
       ) : (
-        <div className="columns-2 gap-3 [&>*]:mb-3">
-          {ordered.map((n, i) => (
-            <div key={n.id} onClick={() => setOpen(n)} className={clsx('card pressable rise cursor-pointer break-inside-avoid p-4', `rise-${Math.min(6, i + 1)}`, n.done && 'opacity-50')} style={{ background: NOTE_COLORS[n.color ?? 'plain'] }}>
-              <div className="flex items-start justify-between gap-2">
-                <div className={clsx('text-[14.5px] leading-snug font-semibold', n.done && 'line-through')}>{n.title}</div>
-                {n.pinned && <Pin size={13} className="shrink-0 text-slate-400" />}
-              </div>
-              {n.body && <p className="mt-1.5 line-clamp-5 text-[12.5px] leading-relaxed text-slate-600">{n.body}</p>}
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                {n.remindAt && <Pill tone="indigo"><Bell size={10} /> {relDay(n.remindAt)}</Pill>}
-                {n.expiry && <Pill tone="amber">Exp {shortDate(n.expiry)}</Pill>}
-                <SourceChip source={n.source} />
-              </div>
-            </div>
-          ))}
+        <div className="overflow-hidden rounded-[22px] bg-white shadow-[0_0_0_1px_rgba(25,23,20,.04)]">
+          {ordered.map(n => {
+            const next = n.remindAt ? nextOccurrence(n.remindAt.slice(0, 10), n.repeat, todayIso(), n.until) : undefined;
+            return (
+              <button key={n.id} onClick={() => setOpen(n)} className={clsx('pressable flex w-full items-center gap-3 border-b border-[#EAE2D7] px-4 py-2.5 text-left last:border-0', n.done && 'opacity-50')}>
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[#191714]/15" style={{ background: NOTE_COLORS[n.color ?? 'plain'] }} />
+                <span className="min-w-0 flex-1">
+                  <span className={clsx('flex items-center gap-1.5 text-[14.5px] font-semibold', n.done && 'line-through')}><span className="truncate">{n.title}</span>{n.pinned && <Pin size={12} className="shrink-0 text-slate-400" />}{n.repeat && n.repeat !== 'none' && <Repeat size={12} className="shrink-0 text-slate-400" />}</span>
+                  {n.body && n.body !== n.title && <span className="block truncate text-[12.5px] text-[#6E675D]">{n.body}</span>}
+                </span>
+                {next ? <span className="shrink-0 text-[11.5px] font-semibold text-[#4F3F9A]"><Bell size={10} className="mr-0.5 inline" />{relDay(next)}</span>
+                  : n.expiry ? <span className="shrink-0 text-[11.5px] font-semibold text-[#8A5A12]">by {shortDate(n.expiry)}</span> : null}
+              </button>
+            );
+          })}
         </div>
       )}
       </>)}

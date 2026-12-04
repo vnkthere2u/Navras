@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
@@ -45,7 +45,12 @@ export function Today() {
 
   const meds = data.medicines.flatMap(m => medDueOn(m, t) ? dosesOf(m, data.settings.mealTimes).map(d => ({ m, time: d.time, label: d.slot ? d.label : ampm(d.time), done: !!m.taken[t]?.includes(d.time) })) : [])
     .sort((a, b) => a.time.localeCompare(b.time));
-  const medsLeft = meds.filter(x => !x.done);
+  // Medicines appear only once their time has come and they aren't marked taken
+  // (the reminder rings at the time); future doses stay out of the way.
+  const [clock, setClock] = useState(() => new Date());
+  useEffect(() => { const i = setInterval(() => setClock(new Date()), 60e3); return () => clearInterval(i); }, []);
+  const nowHM = `${String(clock.getHours()).padStart(2, '0')}:${String(clock.getMinutes()).padStart(2, '0')}`;
+  const medsLeft = meds.filter(x => !x.done && x.time <= nowHM);
 
   const toggleMed = (id: string, time: string) => update(d => {
     const m = d.medicines.find(x => x.id === id)!;
@@ -72,7 +77,7 @@ export function Today() {
       const age = ageOn(p.birthday ?? p.anniversary, nd!);
       out.push({ key: `p${p.id}`, section: 'people', art: 'gift', title: p.birthday ? `${p.name.split(' ')[0]} turns ${age ?? ''}`.trim() : `${p.name} anniversary`, sub: `${relDay(nd).toLowerCase()} · send a wish`, onTap: () => setWishId(p.id) });
     }
-    if (medsLeft.length) out.push({ key: 'meds', section: 'health', art: 'pill', title: `${medsLeft.length} medicine${medsLeft.length > 1 ? 's' : ''} left`, sub: medsLeft.slice(0, 2).map(x => x.label.toLowerCase().replace(/^after |^before /, '')).join(' · '), onTap: goS('health') });
+
     for (const tr of data.trips) if (tr.mode !== 'hotel' && soon(tr.start, 2) && tr.start.slice(0, 10) >= t)
       out.push({ key: `t${tr.id}`, section: 'travel', art: 'plane', title: `${tr.mode === 'train' ? 'Train' : 'Fly'} ${tr.title}`, sub: `${relDay(tr.start).toLowerCase()}${ticketTime(tr.start) ? ' · ' + ticketTime(tr.start) : ''}`, onTap: goS('travel') });
     for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions') }); }
@@ -81,7 +86,7 @@ export function Today() {
     for (const n of data.notes) if (!n.done && n.remindAt && n.remindAt.slice(0, 10) <= addDays(t, 0) && n.remindAt.slice(0, 10) >= addDays(t, -1))
       out.push({ key: `n${n.id}`, section: 'notes', art: 'notebook', title: n.title, sub: 'reminder · today', onTap: goS('notes') });
     return out;
-  }, [data, medsLeft.length, t]); // eslint-disable-line
+  }, [data, t]); // eslint-disable-line
 
   const shown = actions.slice(0, 6);
   const empty = !data.mailboxes.length && !data.cards.length && !data.holdings.length && !data.notes.length;
@@ -126,6 +131,19 @@ export function Today() {
         )}
 
         <TellBar onOpen={() => setTell(true)} />
+
+        {/* Medicines that are due now (time passed, not yet taken) */}
+        {medsLeft.length > 0 && (
+          <div className="rise space-y-2">
+            {medsLeft.map(({ m, time, label }) => (
+              <div key={m.id + time} className="flex items-center gap-3 rounded-[22px] bg-[#FFD9C8] p-3.5">
+                <Art name="pill" size={34} className="shrink-0" />
+                <div className="min-w-0 flex-1"><div className="truncate text-[14.5px] font-bold">Take {m.name}</div><div className="num text-[12px] text-[#6E675D]">due {ampm(time)}{label !== ampm(time) ? ` · ${label.toLowerCase()}` : ''}</div></div>
+                <button onClick={() => toggleMed(m.id, time)} className="pressable inline-flex h-10 shrink-0 items-center gap-1.5 rounded-2xl bg-[#191714] px-3.5 text-[13px] font-semibold text-white"><Check size={15} strokeWidth={3} /> Taken</button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {/* Action tiles */}
         {shown.length > 0 ? (
@@ -181,20 +199,7 @@ export function Today() {
           </Card>
         )}
 
-        {/* Medicines quick-check */}
-        {meds.length > 0 && (
-          <>
-            <SectionTitle action={<button onClick={() => go({ name: 'health' })}>Health →</button>}>Medicines today</SectionTitle>
-            <div className="no-scrollbar -mx-3 flex gap-2 overflow-x-auto px-3 pb-1">
-              {meds.map(({ m, time, label, done }) => (
-                <button key={m.id + time} onClick={() => toggleMed(m.id, time)} className={clsx('pressable flex min-w-[148px] items-center gap-2.5 rounded-[20px] p-3 text-left', done ? 'bg-white opacity-60' : 'bg-[#FFD9C8]')}>
-                  <div className={clsx('grid h-8 w-8 shrink-0 place-items-center rounded-full border-[1.6px] border-[#191714]', done && 'bg-[#191714] text-white')}>{done && <Check size={15} strokeWidth={3} />}</div>
-                  <div className="min-w-0"><div className={clsx('truncate text-[13.5px] font-semibold', done && 'line-through')}>{m.name}</div><div className="num text-[11px] text-[#6E675D]">{ampm(time)}{label !== ampm(time) ? ` · ${label.toLowerCase()}` : ''}</div></div>
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+
 
         {/* This week — ledger */}
         <SectionTitle action={<button onClick={() => go({ name: 'timeline' } as Route)}>See all days →</button>}>Next 5 days</SectionTitle>

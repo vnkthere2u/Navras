@@ -65,7 +65,7 @@ export async function pushStatus(env: PushEnv & { BLOBS: R2Bucket }, deviceId: s
 }
 
 /** Replace a device's whole schedule. */
-export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string, body: { endpoint: string; items: { id: string; at: number; body: string; urgent?: boolean }[] }): Promise<number> {
+export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string, body: { endpoint: string; items: { id: string; at: number; body: string; urgent?: boolean; ttl?: number }[] }): Promise<number> {
   let host: string;
   try { const u = new URL(body.endpoint); if (u.protocol !== 'https:') throw 0; host = u.hostname; } catch { throw new Error('bad_endpoint'); }
   if (!PUSH_HOSTS.some(re => re.test(host))) throw new Error('unsupported_push_service');
@@ -76,7 +76,8 @@ export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: 
   for (const it of items) {
     const s = slot(it.at);
     const key = `push/${s.hour}/${s.minute}/${deviceId}/${String(it.id).replace(/[^\w-]/g, '').slice(0, 40)}`;
-    await env.BLOBS.put(key, JSON.stringify({ endpoint: body.endpoint, body: it.body, at: it.at, urgent: !!it.urgent }));
+    // ttl: how long the push service keeps it if the phone is offline (default 1 h, max 24 h).
+    await env.BLOBS.put(key, JSON.stringify({ endpoint: body.endpoint, body: it.body, at: it.at, urgent: !!it.urgent, ttl: Math.max(60, Math.min(86400, Math.round(it.ttl ?? 3600))) }));
     keys.push(key);
   }
   await env.BLOBS.put(`pushidx/${deviceId}`, JSON.stringify(keys));
@@ -148,7 +149,7 @@ export async function sendDue(env: PushEnv): Promise<{ sent: number; failed: num
       const obj = await env.BLOBS.get(o.key);
       await env.BLOBS.delete(o.key);
       if (!obj) continue;
-      const job = await obj.json<{ endpoint: string; body: string; urgent: boolean }>();
+      const job = await obj.json<{ endpoint: string; body: string; urgent: boolean; ttl?: number }>();
       if (now - due > 60 * 60e3) continue; // stale
       try {
         const aud = new URL(job.endpoint).origin;
@@ -157,7 +158,7 @@ export async function sendDue(env: PushEnv): Promise<{ sent: number; failed: num
           headers: {
             authorization: `vapid t=${await vapidJwt(env, aud)}, k=${env.VAPID_PUBLIC}`,
             'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream',
-            ttl: '3600', urgency: 'high'
+            ttl: String(job.ttl ?? 3600), urgency: 'high'
           },
           body: fromB64(job.body)
         });

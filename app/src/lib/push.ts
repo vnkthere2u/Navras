@@ -91,7 +91,10 @@ export async function syncPushSchedule(v: VaultData, extra: { id: string; at: Da
   for (const p of plan) {
     const urgent = p.title.startsWith('💊');
     const body = await encryptPush(JSON.stringify({ title: p.title, body: p.body, tag: p.id, urgent }), p256dh, auth);
-    items.push({ id: p.id, at: +p.at, body: b64u(body), urgent });
+    // If the phone is offline when it's due, keep it waiting until it reconnects:
+    // medicines 3 h, flight alerts 3 h, everything else (brief, dues, renewals) 12 h.
+    const ttl = urgent || p.title.startsWith('✈') ? 3 * 3600 : 12 * 3600;
+    items.push({ id: p.id, at: +p.at, body: b64u(body), urgent, ttl });
   }
   const r = await fetch(`${base(v.settings.relayUrl)}/v1/push/${push.deviceId}/schedule`, {
     method: 'PUT', headers: { authorization: `Bearer ${push.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint, items })
