@@ -14,23 +14,35 @@ const FOOD = /swiggy|zomato|eatsure|domino|pizza\s?hut|mcdonald|kfc|faasos|box8|
 const GROCERY = /blinkit|zepto|instamart|bigbasket|dunzo|jiomart|dmart|amazon\s?fresh|flipkart\s?minutes|swiggy\s?instamart|country\s?delight|milkbasket/i;
 const COURIERS = ['Delhivery', 'Blue Dart', 'BlueDart', 'Ekart', 'DTDC', 'Shadowfax', 'XpressBees', 'Ecom Express', 'India Post', 'Speed Post', 'Amazon Logistics', 'Amazon Shipping', 'Shiprocket', 'Gati', 'FedEx', 'DHL', 'UPS', 'Aramex', 'Professional Couriers', 'Valmo', 'Smartr'];
 
-export function detectStatus(subject: string, text: string): OrderStatus | undefined {
-  const s = subject.toLowerCase();
-  const all = `${subject}\n${text.slice(0, 3000)}`.toLowerCase();
-  const test = (re: RegExp) => re.test(s) || re.test(all);
-  if (/refund (?:has been |was )?(?:initiated|processed|issued|credited)|refund of/.test(all) && /refund/.test(s)) return 'refunded';
-  if (test(/(?:order|item|shipment)s? (?:has been |was |is )?cancel(?:l)?ed|cancellation (?:confirmed|successful)/)) return 'cancelled';
-  if (test(/return (?:has been |was )?(?:picked up|received|completed)|return(?:ed)? successfully/)) return 'returned';
+// Progress trackers print every stage ("Ordered · Shipped · Out for delivery · Delivered") whatever the
+// current one is, so a run of 3+ stage names is layout, not status.
+const STAGE = String.raw`(?:order(?:ed| placed| confirmed)?|placed|confirmed|packed|shipped|dispatched|in transit|out\s+for\s+delivery|arriving|delivered)`;
+const TRACKER = new RegExp(String.raw`(?:\b${STAGE}\b[\s|·•>✓✔→\-–—]*){3,}`, 'gi');
+export const stripTracker = (t: string) => t.replace(TRACKER, ' ');
+
+function statusIn(t: string, scope: 'subject' | 'body'): OrderStatus | undefined {
+  const test = (re: RegExp) => re.test(t);
+  if (/refund (?:has been |was )?(?:initiated|processed|issued|credited)|refund of/.test(t) && (scope === 'subject' ? /refund/.test(t) : false)) return 'refunded';
+  if (test(/(?:order|item|shipment)s? (?:has been |was |is )?cancel(?:l)?ed|cancellation (?:confirmed|successful)|^cancel(?:l)?ed\s*:/)) return 'cancelled';
+  if (test(/return (?:has been |was )?(?:picked up|received|completed)|return(?:ed)? successfully|^returned\s*:/)) return 'returned';
   if (test(/(?:has been|was|got|is) delivered|delivered successfully|successfully delivered|^delivered\b|delivered:|order delivered|enjoy your (?:meal|order|food)/)) return 'delivered';
   if (test(/out for delivery|arriving today|will be delivered today|is on (?:the|its) way to you today/)) return 'out_for_delivery';
-  // Plain "… delivered" (subject or body), but not future tense ("will be delivered by Fri").
+  // Plain "… delivered", but not future tense ("will be delivered by Fri").
   const future = /(?:will|to|can|should|shall) be delivered|being delivered|expected[^.\n]{0,25}delivered|delivered (?:by|on|within|between|in \d)/;
-  if (/\bdelivered\b/.test(s) && !future.test(s)) return 'delivered';
-  if (/\bdelivered\b/.test(all) && !future.test(all) && /order|package|parcel|item|shipment|food/.test(all)) return 'delivered';
-  if (test(/delay(?:ed)?|running late|rescheduled/) && /deliver|ship|order/.test(all)) return 'delayed';
+  if (/\bdelivered\b/.test(t) && !future.test(t) && (scope === 'subject' || /order|package|parcel|item|shipment|food/.test(t))) return 'delivered';
+  if (test(/delay(?:ed)?|running late|rescheduled/) && /deliver|ship|order/.test(t)) return 'delayed';
   if (test(/shipped|dispatched|in transit|on (?:its|the) way|shipment (?:is |has )?(?:on|in|been|picked|created|booked)|handed (?:over )?to (?:the )?courier|picked up by|shipment update/)) return 'shipped';
-  if (test(/order (?:placed|confirmed|received|successful|is confirmed|has been placed)|thank(?:s| you) for (?:your )?(?:order|shopping|purchase)|we(?:'ve| have) received your order|order confirmation|your order (?:#|no|id|with)|purchase confirmation/)) return 'ordered';
+  if (test(/^ordered\b|order (?:placed|confirmed|received|successful|is confirmed|has been placed)|thank(?:s| you) for (?:your )?(?:order|shopping|purchase)|we(?:'ve| have) received your order|order confirmation|your order (?:#|no|id|with)|purchase confirmation/)) return 'ordered';
   return undefined;
+}
+
+/** The subject states the stage the mail is about ("Ordered: …", "Shipped: …"), so it wins; the body is
+ *  read only when the subject is silent, with progress-tracker labels removed. */
+export function detectStatus(subject: string, text: string): OrderStatus | undefined {
+  const s = subject.toLowerCase().trim();
+  const body = stripTracker(text.slice(0, 3000)).toLowerCase();
+  if (/refund/.test(s) && /refund (?:has been |was )?(?:initiated|processed|issued|credited)|refund of/.test(`${s}\n${body}`)) return 'refunded';
+  return statusIn(stripTracker(s), 'subject') ?? statusIn(body, 'body');
 }
 
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
@@ -75,7 +87,7 @@ export function tracking(text: string): { courier?: string; trackingNo?: string;
 export function itemsFrom(subject: string, text: string): string | undefined {
   const q = subject.match(/[“"'‘]([^”"'’]{3,80})[”"'’]/)?.[1];
   if (q) return q;
-  const m = subject.match(/(?:shipped|delivered|dispatched|arriving|out for delivery)\s*[:\-]\s*(.{3,80})$/i)?.[1]
+  const m = subject.match(/(?:ordered|shipped|delivered|dispatched|arriving|out for delivery)\s*[:\-]\s*(.{3,80})$/i)?.[1]
     ?? subject.match(/your\s+(.{3,60}?)\s+(?:order|package|parcel|shipment)\s+(?:has|is|was|will)\b/i)?.[1]
     ?? subject.match(/your (?:order|package) (?:of|for)\s+(.{3,70}?)(?:\s+(?:has|is|was|will)\b|$)/i)?.[1];
   if (m) return m.replace(/\.{3}$/, '').trim();

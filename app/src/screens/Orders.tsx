@@ -90,6 +90,15 @@ export function Orders() {
           actions={<>
             {open.trackingNo && <div className="flex justify-center"><CopyButton text={open.trackingNo} label="Copy tracking number" /></div>}
             {open.trackUrl && <Button full variant="secondary" onClick={() => window.open(open.trackUrl, '_blank')}><ExternalLink size={16} /> Track on courier site</Button>}
+            <div className="rounded-2xl border border-[#DED5C7] p-3">
+              <div className="mb-2 text-[12px] font-semibold text-slate-500">Wrong status? Set it</div>
+              <div className="flex flex-wrap gap-1.5">
+                {(['ordered', 'shipped', 'out_for_delivery', 'delivered', 'cancelled'] as OrderStatus[]).map(st => (
+                  <button key={st} onClick={() => { update(d => { const o = d.orders!.find(x => x.id === open.id)!; if (o.status === st) return; const at = new Date().toISOString(); o.status = st; o.statusAt = at; o.history = o.history.filter(h => h.note !== 'Fixed by you' || h.status === st); o.history.push({ status: st, at, note: 'Fixed by you' }); }); setOpen(null); }}
+                    className={clsx('rounded-full border px-3 py-1.5 text-[12.5px] font-semibold', open.status === st ? 'border-[#1F6B5C] bg-[#1F6B5C] text-white' : 'border-[#DED5C7] text-slate-600')}>{STATUS_LABEL[st]}</button>
+                ))}
+              </div>
+            </div>
             {isActive(open) && <Button full onClick={() => { update(d => { const o = d.orders!.find(x => x.id === open.id)!; const at = new Date().toISOString(); o.status = 'delivered'; o.statusAt = at; o.history.push({ status: 'delivered', at, note: 'Marked by you' }); }); setOpen(null); }}><CheckCircle2 size={17} /> Mark as delivered</Button>}
           </>}
           onDelete={() => update(d => { d.orders = (d.orders ?? []).filter(x => x.id !== open.id); })} />

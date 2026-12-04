@@ -41,3 +41,13 @@ describe('orders', () => {
     expect(r.items[0].entity.type).toBe('order');
   });
 });
+
+describe('progress tracker is not the status', () => {
+  it('Amazon "Ordered:" mail with a 4-stage tracker stays Ordered', () => {
+    const body = 'Thanks for your order!\nOrdered\nShipped\nOut for\ndelivery\nDelivered\nArriving Wednesday\nOrder # 404-0000000-1111111\nTotal ₹954.00';
+    expect(detectStatus('Ordered: "Vastu Vardan Combo of Vastu..."', body)).toBe('ordered');
+    expect(detectStatus('Your Amazon.in order', 'Ordered Shipped Out for delivery Delivered\nThanks for your order')).toBe('ordered');
+    expect(detectStatus('Shipped: "Kettle"', 'Ordered Shipped Out for delivery Delivered')).toBe('shipped');
+    expect(detectStatus('Out for delivery: "Kettle"', 'Ordered Shipped Out for delivery Delivered')).toBe('out_for_delivery');
+  });
+});
