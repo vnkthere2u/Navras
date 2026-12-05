@@ -72,3 +72,16 @@ export const clearPendingShare = () => sessionStorage.removeItem(PENDING);
 export function whatsappShare(text: string) {
   window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
 }
+
+/** Running as the installed (home-screen) app rather than a browser tab. */
+export const isStandalone = () => matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
+/** A Navras share link inside any text (e.g. pasted from WhatsApp). */
+export function parseShareLink(text: string): { id: string; key: string } | undefined {
+  const m = text.match(/[?&]s=([a-z0-9]{10,40})[^\s#]*#k=([A-Za-z0-9_-]{20,})/);
+  return m ? { id: m[1], key: m[2] } : undefined;
+}
+export const shareUrlOf = (p: { id: string; key: string }) => `${location.origin}/?s=${p.id}#k=${p.key}`;
+/** Chrome on Android can tell a page whether its own home-screen app is installed. */
+export async function appInstalled(): Promise<boolean> {
+  try { return ((await (navigator as any).getInstalledRelatedApps?.()) ?? []).length > 0; } catch { return false; }
+}

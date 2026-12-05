@@ -36,6 +36,10 @@ export default defineConfig({
           { name: 'Cards & dues', short_name: 'Cards', url: '/?go=money', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
           { name: 'Notes & IDs', short_name: 'Notes', url: '/?go=notes', icons: [{ src: '/icon-192.png', sizes: '192x192' }] }
         ],
+        // Open navras.org links in the installed app where the phone allows it, and reuse the open window.
+        handle_links: 'preferred',
+        launch_handler: { client_mode: ['navigate-existing', 'auto'] },
+        related_applications: [{ platform: 'webapp', url: 'https://navras.org/manifest.webmanifest' }],
         share_target: {
           action: '/share-target',
           method: 'POST',

@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { MessageSquareText, ReceiptText, Bell, NotebookPen, Check, Repeat, Search, ChevronRight } from 'lucide-react';
 import { searchVault, focusOn } from '../lib/search';
+import { parseShareLink } from '../lib/sharelink';
+import { receiveShare } from '../lib/receive';
 import { section } from '../lib/sections';
 import { shortDate } from '../lib/format';
 import type { Route } from '../lib/store';
@@ -39,10 +41,11 @@ export const exampleNow = (offset = 0) => EXAMPLES[(hourIndex() + offset) % EXAM
 /** "Tell Navras": type (or share from WhatsApp) plain instructions; see what was understood; save. */
 export function QuickTell({ initial = '', shared = false, onClose }: { initial?: string; shared?: boolean; onClose: () => void }) {
   const [text, setText] = useState(initial);
-  const items = useMemo(() => parseQuick(text), [text]);
+  const shareLink = useMemo(() => parseShareLink(text), [text]);
+  const items = useMemo(() => (shareLink ? [] : parseQuick(text)), [text, shareLink]);
   const data = useStore(s => s.data);
   // Search uses the text when it is a single short line.
-  const query = !text.includes('\n') && text.trim().length >= 2 && text.trim().length <= 60 ? text.trim() : '';
+  const query = !shareLink && !text.includes('\n') && text.trim().length >= 2 && text.trim().length <= 60 ? text.trim() : '';
   const hits = useMemo(() => (query ? searchVault(data, query) : []), [data, query]);
   const plainNote = items.length === 1 && items[0].type !== 'bill' && !items[0].data.remindAt && !items[0].data.expiry;
   const open = (h: ReturnType<typeof searchVault>[number]) => { focusOn(h); onClose(); useStore.getState().go({ name: h.section } as Route); };
@@ -56,6 +59,13 @@ export function QuickTell({ initial = '', shared = false, onClose }: { initial?:
     <Sheet open onClose={onClose} title={shared ? 'Shared to Navras' : 'Tell Navras'}>
       <p className="mb-2 text-[12.5px] text-[#6E675D]"><b>Add</b> one thing per line, e.g. “{exampleNow(1)}”, “{exampleNow(5)}”. <b>Search</b> anything you have: “{searchExampleNow()}”, “{searchExampleNow(3)}”, a name or a number.</p>
       <textarea autoFocus className="field min-h-[96px] text-[15px]" placeholder="Add or search… (or use the mic on your keyboard)" value={text} onChange={e => setText(e.target.value)} />
+      {shareLink && (
+        <div className="mt-3 rounded-2xl bg-[#CBE4DD] p-3">
+          <div className="text-[13.5px] font-bold">A shared Navras link</div>
+          <div className="mt-0.5 text-[12px] text-[#3d352f]">Open it here to view it and add it to your Navras with reminders.</div>
+          <Button full className="mt-2" onClick={async () => { if (await receiveShare(shareLink)) onClose(); }}>Open shared item</Button>
+        </div>
+      )}
       {query && (
         <div className="mt-3">
           <div className="mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-[#6E675D]"><Search size={13} /> {hits.length ? `${hits.length}${hits.length === 40 ? '+' : ''} found` : 'Nothing found'}</div>
@@ -100,7 +110,7 @@ export function QuickTell({ initial = '', shared = false, onClose }: { initial?:
           })}
         </div>
       )}
-      {plainNote && hits.length ? (
+      {shareLink ? null : plainNote && hits.length ? (
         <button onClick={save} className="mt-3 w-full text-center text-[12.5px] font-semibold text-[#6E675D] underline">Save “{text.trim()}” as a note instead</button>
       ) : (
         <Button full className="mt-4" disabled={!items.length} onClick={save}><Check size={16} /> Save {items.length > 1 ? `all ${items.length}` : ''}</Button>

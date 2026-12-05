@@ -5,6 +5,8 @@ import { deleteBlob } from '../lib/vault';
 import { Screen, Empty, Sheet, Button } from '../components/ui';
 import { CopyLine, DocFiles, dmy } from '../components/Records';
 import type { SharedItem } from '../lib/types';
+import { parseShareLink } from '../lib/sharelink';
+import { receiveShare } from '../lib/receive';
 
 const KIND: Record<string, string> = { trip: 'Trip', id: 'ID', policy: 'Insurance', note: 'Note', bill: 'Bill', deposit: 'Deposit', loan: 'Loan' };
 const ADOPT: Record<string, string> = { trip: 'Travel', id: 'IDs', policy: 'Insurance', note: 'Notes', bill: 'Bills', deposit: 'Deposits', loan: 'Loans' };
@@ -16,6 +18,7 @@ export function Shared({ openId }: { openId?: string }) {
   const open = items.find(x => x.id === view);
   return (
     <Screen lead="Shared" title="with you" subtitle="Read-only. Copy any detail or open the documents.">
+      <PasteLink />
       {items.length === 0 ? <Empty icon={<InboxIcon size={26} />} title="Nothing shared yet" body="When someone sends you a Navras link on WhatsApp, it opens here." /> : (
         <div className="space-y-2.5">
           {items.map(x => (
@@ -31,6 +34,17 @@ export function Shared({ openId }: { openId?: string }) {
       )}
       {open && <SharedView item={open} onClose={() => setView(undefined)} />}
     </Screen>
+  );
+}
+
+function PasteLink() {
+  const [v, setV] = useState('');
+  const p = parseShareLink(v);
+  return (
+    <div className="flex gap-2">
+      <input className="field min-w-0 flex-1" placeholder="Paste a link someone sent you" value={v} onChange={e => setV(e.target.value)} />
+      <Button disabled={!p} onClick={() => p && receiveShare(p).then(ok => ok && setV(''))}>Open</Button>
+    </div>
   );
 }
 
