@@ -127,3 +127,16 @@ input, textarea, select { font: inherit; }
 @keyframes nv-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
 .nv-float { animation: nv-float 3.2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .nv-drop, .nv-float { animation: none; } }
+@keyframes nv-card { from { opacity: 0; transform: translateY(-14px) scale(.96); } to { opacity: 1; transform: none; } }
+.nv-card { animation: nv-card .5s var(--ease-spring) both; }
+@keyframes nv-word { from { opacity: 0; transform: translateY(60%) rotateX(-60deg); } to { opacity: 1; transform: none; } }
+.nv-word { animation: nv-word .45s var(--ease-spring) both; }
+@keyframes nv-orbit { to { transform: rotate(360deg); } }
+.nv-orbit { animation: nv-orbit 60s linear infinite; }
+@keyframes nv-bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -8px; } }
+.nv-bob { animation: nv-bob 4s ease-in-out infinite; }
+@keyframes nv-ping { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(2.1); opacity: 0; } }
+.nv-ping { animation: nv-ping 1.6s cubic-bezier(0,0,.2,1) infinite; }
+@keyframes nv-spin-slow { to { transform: rotate(360deg); } }
+.nv-spin-slow { animation: nv-spin-slow 14s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .nv-card, .nv-word, .nv-orbit, .nv-bob, .nv-ping, .nv-spin-slow { animation: none; } }
