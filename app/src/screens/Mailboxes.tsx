@@ -133,7 +133,7 @@ export function MailboxDetail({ id }: { id: string }) {
   const go = useStore(s => s.go);
   const [confirm, setConfirm] = useState(false);
   // While waiting for the provider's confirmation mail, check for it every 15 s.
-  const waiting = !!mb && !inboxReady(mb) && !mb.verification && !!relayUrl;
+  const waiting = !!mb && !inboxReady(mb) && !!relayUrl;
   useEffect(() => {
     if (!waiting) return;
     const t = setInterval(() => { if (!document.hidden) useStore.getState().syncAll(true).catch(() => {}); }, 15000);

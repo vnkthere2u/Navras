@@ -140,9 +140,6 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
   const s = useMailboxSetup(mb);
   const [platform, setP] = useState<Platform>(() => (localStorage.getItem(PKEY) as Platform) || (isIOS() ? 'ios' : 'android'));
   const setPlatform = (p: Platform) => { setP(p); localStorage.setItem(PKEY, p); };
-  // Confirmation is done by the store as soon as Gmail's email arrives (see autoConfirm).
-  const confirming = !!mb.verification?.link && mb.verification.link !== mb.confirmTried && mb.verification.link !== mb.confirmedLink;
-  const autoFailed = !!mb.confirmFailed && mb.verification?.link === mb.confirmTried;
   const g = providerGuide(mb.provider);
   const ios = platform === 'ios';
   const file = `navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-') || 'gmail'}.xml`;
@@ -202,7 +199,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
         actions: <Button variant="secondary" onClick={() => openInBrowser(g.settingsUrl!, ios)}><ExternalLink size={15} /> Open Gmail in {ios ? 'Safari' : 'Chrome'}</Button>
       },
       {
-        key: 'forward', title: 'Add your Navras address', done: confirmed, waiting: s.has('forward'), manual: !s.has('forward'), doneLabel: 'Next step',
+        key: 'forward', title: 'Add and confirm your Navras address', done: confirmed,
         mocks: [M.gmailAdd, M.gmailDialog],
         body: <>
           <ol className="space-y-2">
@@ -211,19 +208,14 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
             <Li n={3}>Paste your Navras address. <CopyButton text={mb.alias} label="Copy" /></Li>
             <Li n={4}>Tap <b>Next</b>.</Li>
             <Li n={5}>Tap <b>Proceed</b>, then <b>OK</b>.</Li>
+            <Li>Come back here and tap <b>Confirm on Google’s page</b>, then <b>Confirm</b> on that page.</Li>
+            <Li>Come back here and tap <b>Done, it’s confirmed</b>.</Li>
           </ol>
-          <div className="mt-3 rounded-xl bg-[#F3D9A4]/45 px-3 py-2.5 text-[12px] leading-relaxed text-[#5A3A00]">
-            <div className="flex items-center gap-2 font-semibold">{confirming || mb.verification ? <><Loader2 size={14} className="spin" /> Confirming with Gmail…</> : <><Loader2 size={14} className="spin" /> Verification going on</>}</div>
-            It can take up to 45 seconds. You can go to the next step now; this step is marked complete automatically once verification succeeds.
-          </div>
-          {autoFailed && mb.verification && (
-            <p className="mt-2">Couldn’t confirm automatically. {mb.verification.code ? <>Type <span className="num font-mono font-bold tracking-widest">{mb.verification.code}</span> <CopyButton text={mb.verification.code} /> in Gmail’s <b>Verify</b> box, or use the button below.</> : 'Use the button below.'}</p>
-          )}
         </>,
-        actions: autoFailed && mb.verification ? <>
-          {mb.verification.link && <Button onClick={() => openInBrowser(mb.verification!.link!, ios)}><ExternalLink size={15} /> Confirm on Google’s page</Button>}
-          <Button variant="ghost" onClick={() => useStore.getState().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m) { m.confirmedLink = m.verification?.link; m.confirmFailed = false; m.setup = [...new Set([...(m.setup ?? []), 'confirm'])]; } })}>Done, it’s verified</Button>
-        </> : undefined
+        actions: <>
+          <Button disabled={!(mb.verification?.link && mb.verification.link !== mb.confirmedLink)} onClick={() => openInBrowser(mb.verification!.link!, ios)}>{mb.verification?.link && mb.verification.link !== mb.confirmedLink ? <><ExternalLink size={15} /> Confirm on Google’s page</> : <><Loader2 size={15} className="spin" /> Waiting for Gmail’s email</>}</Button>
+          <Button variant="secondary" disabled={!mb.verification?.link} onClick={() => useStore.getState().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m) { m.confirmedLink = m.verification?.link; m.setup = [...new Set([...(m.setup ?? []), 'confirm'])]; } })}><CheckCircle2 size={15} /> Done, it’s confirmed</Button>
+        </>
       },
       {
         key: 'filter', title: 'Add the Navras filter', done: (s.has('filter') && confirmed) || !!mb.connected?.filter || received, manual: true, doneLabel: 'Done, filters created',
@@ -232,7 +224,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
         body: <>
           <ol className="space-y-2">
             <Li>Tap <b>Download filter file</b> below.</Li>
-            <Li>In Gmail, reload the page.</Li>
+            <Li>Tap <b>Open Gmail filters</b> below.</Li>
             <Li n={1}>Tap the <b>Filters and Blocked Addresses</b> tab.</Li>
             <Li n={2}>Tap <b>Import filters</b>.</Li>
             <Li n={3}>Tap <b>Choose File</b>{ios ? <> → <b>Browse</b> → <b>Downloads</b></> : <> → <b>Downloads</b></>} → <b>{file}</b>.</Li>
@@ -245,7 +237,10 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
             <div className="mt-2"><CopyButton text={gmailQuery(ignored)} label="Copy filter words" /></div>
           </details>
         </>,
-        actions: <Button variant="secondary" onClick={() => downloadText(file, gmailFilterXml(mb.alias, ignored))}><Download size={16} /> Download filter file</Button>
+        actions: <>
+          <Button variant="secondary" onClick={() => downloadText(file, gmailFilterXml(mb.alias, ignored))}><Download size={16} /> Download filter file</Button>
+          <Button variant="secondary" onClick={() => openInBrowser('https://mail.google.com/mail/u/0/#settings/filters', ios)}><ExternalLink size={15} /> Open Gmail filters</Button>
+        </>
       }
     ];
   } else {

@@ -13,7 +13,6 @@ import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
 import { lastStats, registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
-import { relayConfirm } from './gmail';
 import { senderDomain } from './ingest/extract';
 import { scheduleAll } from './notify';
 import { fetchNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
@@ -198,26 +197,6 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
   return ch;
 }
 
-/** Gmail sent a forwarding confirmation: confirm it straight away, from whatever screen is open.
- *  Only Google's own "confirmed" reply counts as success. */
-async function autoConfirm(get: () => State) {
-  const relay = get().data.settings.relayUrl;
-  if (!relay) return;
-  for (const mb of get().data.mailboxes) {
-    const link = mb.verification?.link;
-    if (!link || link === mb.confirmedLink || link === mb.confirmTried || mb.status === 'revoked') continue;
-    // Real mail has arrived since that confirmation: forwarding already works, nothing to confirm.
-    if (mb.lastItemAt && mb.verification && mb.lastItemAt > mb.verification.at && mb.itemCount > 0) continue;
-    const ok = await relayConfirm(relay, link).catch(() => false);
-    await get().update(d => {
-      const m = d.mailboxes.find(x => x.id === mb.id); if (!m) return;
-      m.confirmTried = link;
-      if (ok) { m.confirmedLink = link; m.confirmFailed = false; m.setup = [...new Set([...(m.setup ?? []), 'confirm'])]; addUpdate(d, { kind: 'changed', route: 'mailbox', itemId: m.id, title: `${m.label}: Gmail forwarding confirmed`, detail: m.address }); }
-      else { m.confirmFailed = true; addUpdate(d, { kind: 'review', route: 'mailbox', itemId: m.id, title: `${m.label}: confirm forwarding in Gmail`, detail: 'Tap to finish' }); }
-    });
-  }
-}
-
 /** A phone notification for each update (the last few, then one summary), replacing "New email". */
 async function notifyUpdates(list: UpdateEntry[]) {
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
@@ -261,7 +240,10 @@ function applyResult(d: VaultData, r: IngestResult, mailboxId?: string) {
       if (r.verification) {
         mb.verification = { ...r.verification, at: now };
         // A new confirmation email means Gmail does not consider the address verified (any more).
-        if (r.verification.link && r.verification.link !== mb.confirmedLink) { mb.setup = (mb.setup ?? []).filter(k => k !== 'confirm'); mb.confirmFailed = false; }
+        if (r.verification.link && r.verification.link !== mb.confirmedLink) {
+          mb.setup = (mb.setup ?? []).filter(k => k !== 'confirm');
+          addUpdate(d, { kind: 'review', route: 'mailbox', itemId: mb.id, title: `${mb.label}: confirm forwarding in Gmail`, detail: 'Tap to open the confirm step' });
+        }
       }
       const n = r.items.length + r.autoCommit.length;
       // Gmail's confirmation email is not real mail: it must not mark the inbox live or finish the setup.
@@ -800,7 +782,6 @@ export const useStore = create<State>((set, get) => ({
         healthCheck(d);
         for (const m of d.mailboxes) { const st = lastStats[m.alias]; if (st) m.relay = { received: st.received ?? 0, last: st.last, rejected: st.rejected, reason: st.reason, checkedAt: new Date().toISOString() }; }
       });
-      await autoConfirm(get);
       const fresh = (get().data.updates ?? []).filter(u => !u.seen && u.at >= startedAt);
       if (fresh.length) get().toast(fresh.length === 1 ? `Update: ${fresh[0].title}` : `${fresh.length} updates: ${fresh[0].title} and more`, 'ok');
       if (get().data.settings.newMailAlerts !== false) notifyUpdates(fresh).catch(() => {});
