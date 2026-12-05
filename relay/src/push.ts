@@ -65,7 +65,7 @@ export async function pushStatus(env: PushEnv & { BLOBS: R2Bucket }, deviceId: s
 }
 
 /** Replace a device's whole schedule. */
-export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string, body: { endpoint: string; items: { id: string; at: number; body: string; urgent?: boolean; ttl?: number }[] }): Promise<number> {
+export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string, body: { endpoint: string; items: { id: string; at: number; body: string; urgent?: boolean; ttl?: number }[]; watch?: { aliases?: string[]; body?: string } }): Promise<number> {
   let host: string;
   try { const u = new URL(body.endpoint); if (u.protocol !== 'https:') throw 0; host = u.hostname; } catch { throw new Error('bad_endpoint'); }
   if (!PUSH_HOSTS.some(re => re.test(host))) throw new Error('unsupported_push_service');
@@ -81,12 +81,14 @@ export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: 
     keys.push(key);
   }
   await env.BLOBS.put(`pushidx/${deviceId}`, JSON.stringify(keys));
+  if (body.watch) await setWatch(env, deviceId, body.endpoint, body.watch);
   await setStat(env, deviceId, { lastPut: now, scheduled: keys.length, gone: undefined });
   return keys.length;
 }
 
 export async function deleteDevice(env: PushEnv, deviceId: string) {
   await clearSchedule(env, deviceId);
+  await setWatch(env, deviceId, '', undefined).catch(() => {});
   await env.BLOBS.delete(`pushstat/${deviceId}`);
   await env.ALIASES.delete(`dev:${deviceId}`);
 }
@@ -176,4 +178,53 @@ export async function sendDue(env: PushEnv): Promise<{ sent: number; failed: num
     }
   }
   return { sent, failed };
+}
+
+
+// ---- "New email arrived" pushes ----
+// The phone uploads, with its schedule, the list of its Navras addresses and one notification it
+// has already encrypted to itself ("New email: open Navras"). When mail reaches one of those
+// addresses the relay sends that same opaque blob to the phone. The relay never learns what the
+// email says, only that one arrived.
+interface Watch { endpoint: string; body: string; aliases: string[] }
+const ALIAS_RE = /^[a-z0-9]{6,32}$/;
+
+export async function setWatch(env: PushEnv, deviceId: string, endpoint: string, w?: { aliases?: string[]; body?: string }) {
+  const prevObj = await env.BLOBS.get(`pushwatch/${deviceId}`);
+  const prev = prevObj ? await prevObj.json<Watch>() : undefined;
+  const aliases = w?.body && typeof w.body === 'string' && w.body.length < 4000 ? [...new Set((w.aliases ?? []).map(a => String(a).toLowerCase()).filter(a => ALIAS_RE.test(a)))].slice(0, 50) : [];
+  const gone = (prev?.aliases ?? []).filter(a => !aliases.includes(a));
+  for (const a of gone) {
+    const list = (await env.ALIASES.get<string[]>(`watch:${a}`, 'json')) ?? [];
+    const next = list.filter(d => d !== deviceId);
+    next.length ? await env.ALIASES.put(`watch:${a}`, JSON.stringify(next)) : await env.ALIASES.delete(`watch:${a}`);
+  }
+  for (const a of aliases) {
+    const list = (await env.ALIASES.get<string[]>(`watch:${a}`, 'json')) ?? [];
+    if (!list.includes(deviceId)) await env.ALIASES.put(`watch:${a}`, JSON.stringify([...list, deviceId].slice(-10)));
+  }
+  if (aliases.length) await env.BLOBS.put(`pushwatch/${deviceId}`, JSON.stringify({ endpoint, body: w!.body, aliases }));
+  else await env.BLOBS.delete(`pushwatch/${deviceId}`);
+}
+
+/** Mail arrived for `alias`: tell the phones watching it (at most once a minute per phone). */
+export async function notifyWatchers(env: PushEnv, alias: string): Promise<number> {
+  const devs = (await env.ALIASES.get<string[]>(`watch:${alias}`, 'json')) ?? [];
+  let n = 0;
+  for (const dev of devs) {
+    if (await env.ALIASES.get(`pwt:${dev}`)) continue;
+    const o = await env.BLOBS.get(`pushwatch/${dev}`);
+    if (!o) continue;
+    const w = await o.json<Watch>();
+    try {
+      const r = await fetch(w.endpoint, {
+        method: 'POST',
+        headers: { authorization: `vapid t=${await vapidJwt(env, new URL(w.endpoint).origin)}, k=${env.VAPID_PUBLIC}`, 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '43200', urgency: 'normal', topic: 'navras-mail' },
+        body: fromB64(w.body)
+      });
+      if (r.status === 404 || r.status === 410) await setStat(env as any, dev, { gone: Date.now(), lastStatus: r.status });
+      if (r.ok) { n++; await env.ALIASES.put(`pwt:${dev}`, '1', { expirationTtl: 60 }); }
+    } catch { /* best effort */ }
+  }
+  return n;
 }

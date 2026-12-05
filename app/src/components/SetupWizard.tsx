@@ -16,7 +16,7 @@ import type { Mailbox } from '../lib/types';
 type Platform = 'android' | 'ios';
 const PKEY = 'navras.platform';
 
-export interface WStep { key: string; title: string; done: boolean; body: ReactNode; mocks?: Mock[]; actions?: ReactNode; manual?: boolean; doneLabel?: string; waiting?: boolean /* user moved on; finishes by itself */ }
+export interface WStep { key: string; title: string; done: boolean; body: ReactNode; mocks?: Mock[]; actions?: ReactNode; manual?: boolean; doneLabel?: string; blocked?: string; waiting?: boolean /* user moved on; finishes by itself */ }
 
 /** Numbered instruction line; the number matches the orange marking on the sample picture. */
 export const Li = ({ n, children }: { n?: number | string; children: ReactNode }) => (
@@ -83,7 +83,7 @@ function Wizard({ steps, onUndo, platform, setPlatform, showPlatform }: { steps:
                   {(s.actions || (s.manual && !s.done)) && (
                     <div className="mt-3 flex flex-wrap gap-2">
                       {s.actions}
-                      {s.manual && !s.done && <StepDone label={s.doneLabel} k={s.key} />}
+                      {s.manual && !s.done && (s.blocked ? <Button disabled><Loader2 size={16} className="spin" /> {s.blocked}</Button> : <StepDone label={s.doneLabel} k={s.key} />)}
                     </div>
                   )}
                   {s.done && <button type="button" onClick={() => onUndo(s.key)} className="mt-3 inline-flex items-center gap-1 text-[11.5px] font-semibold text-[#6E675D] underline"><RotateCcw size={12} /> Mark as not done</button>}
@@ -239,9 +239,11 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
         </> : undefined
       },
       {
-        key: 'filter', title: 'Add the Navras filter', done: s.has('filter') || !!mb.connected?.filter || received, manual: true, doneLabel: 'Done, filters created',
+        key: 'filter', title: 'Add the Navras filter', done: (s.has('filter') && confirmed) || !!mb.connected?.filter || received, manual: true, doneLabel: 'Done, filters created',
+        blocked: confirmed ? undefined : 'Waiting for step 3 to be verified',
         mocks: [M.gmailImport, ios ? M.pickIOS : M.pickAndroid, M.gmailCreate],
         body: <>
+          {!confirmed && <div className="mb-2.5 rounded-xl bg-[#F6D3C8]/60 px-3 py-2 text-[12px] leading-relaxed text-[#7A2E12]"><b>Tap Create filters only after step 3 shows Done.</b> If the address isn’t verified yet, Gmail saves the filter without the forwarding part and no emails reach Navras.</div>}
           <ol className="space-y-2">
             <Li>Tap <b>Download filter file</b> below.</Li>
             <Li>In Gmail, reload the page.</Li>

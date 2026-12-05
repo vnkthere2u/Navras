@@ -336,6 +336,7 @@ export interface Settings {
   googleClientId?: string;    // OAuth client for one-tap Gmail setup (public value)
   mealTimes?: MealTimes;
   sosEnabled?: boolean;
+  newMailAlerts?: boolean;    // phone notification when email arrives and for each update (default on)
   tourDone?: boolean;
   ticker?: { on: boolean; ids: string[] };   // market strip on Today (off by default)
   tourReplay?: boolean;       // user asked to see the tour again         // the one-time guided tour was finished or skipped

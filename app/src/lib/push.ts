@@ -83,7 +83,9 @@ export async function syncPushSchedule(v: VaultData, extra: { id: string; at: Da
   const sub = await subscription(v.settings.relayUrl, false);
   if (!sub) return 0;
   const plan = [...planNotifications(v, 14, 140).map(p => ({ id: String(p.id), at: p.at, title: p.title, body: p.body })), ...extra];
-  const hash = JSON.stringify(plan.map(p => [p.id, +p.at, p.title, p.body])) + sub.endpoint;
+  // Addresses to be told about: "new email arrived" pushes for every inbox in this vault.
+  const aliases = v.mailboxes.filter(m => m.status !== 'revoked' && !m.sample && v.settings.newMailAlerts !== false).map(m => m.alias.split('@')[0].toLowerCase()).sort();
+  const hash = JSON.stringify(plan.map(p => [p.id, +p.at, p.title, p.body])) + sub.endpoint + aliases.join(',');
   if (!force && hash === lastHash) return plan.length;
   const p256dh = new Uint8Array(sub.getKey('p256dh')!);
   const auth = new Uint8Array(sub.getKey('auth')!);
@@ -97,7 +99,8 @@ export async function syncPushSchedule(v: VaultData, extra: { id: string; at: Da
     items.push({ id: p.id, at: +p.at, body: b64u(body), urgent, ttl });
   }
   const r = await fetch(`${base(v.settings.relayUrl)}/v1/push/${push.deviceId}/schedule`, {
-    method: 'PUT', headers: { authorization: `Bearer ${push.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint, items })
+    method: 'PUT', headers: { authorization: `Bearer ${push.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ endpoint: sub.endpoint, items, watch: { aliases, body: b64u(await encryptPush(JSON.stringify({ title: '📬 New email for Navras', body: 'Open Navras to see what changed.', tag: 'navras-mail', kind: 'mail' }), p256dh, auth)) } })
   });
   if (!r.ok) throw new Error(`Reminder sync failed (${r.status})`);
   lastHash = hash;

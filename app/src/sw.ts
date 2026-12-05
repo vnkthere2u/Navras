@@ -30,7 +30,7 @@ self.addEventListener('fetch', (event: FetchEvent) => {
 
 // Reminders delivered by the relay (decrypted by the browser; the relay never saw the text).
 self.addEventListener('push', (event: PushEvent) => {
-  let msg: { title?: string; body?: string; tag?: string; urgent?: boolean } = {};
+  let msg: { title?: string; body?: string; tag?: string; urgent?: boolean; kind?: string } = {};
   try { msg = event.data?.json() ?? {}; } catch { msg = { title: 'Navras', body: event.data?.text() }; }
   event.waitUntil(self.registration.showNotification(msg.title ?? 'Navras reminder', {
     body: msg.body ?? '',
@@ -41,15 +41,19 @@ self.addEventListener('push', (event: PushEvent) => {
     requireInteraction: !!msg.urgent,
     vibrate: msg.urgent ? [400, 200, 400, 200, 800] : [200, 100, 200],
     timestamp: Date.now(),
-    data: { url: '/' }
+    data: { url: msg.kind === 'mail' ? '/?open=updates' : '/' }
   } as NotificationOptions));
 });
 
 self.addEventListener('notificationclick', (event: NotificationEvent) => {
   event.notification.close();
   event.waitUntil((async () => {
+    const url: string = (event.notification.data as any)?.url ?? '/';
     const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-    if (all[0]) return (all[0] as WindowClient).focus();
-    return self.clients.openWindow('/');
+    if (all[0]) {
+      if (url.includes('open=updates')) all[0].postMessage({ type: 'navras-open', route: 'updates' });
+      return (all[0] as WindowClient).focus();
+    }
+    return self.clients.openWindow(url);
   })());
 });

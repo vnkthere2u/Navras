@@ -197,6 +197,16 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
   return ch;
 }
 
+/** A phone notification for each update (the last few, then one summary), replacing "New email". */
+async function notifyUpdates(list: UpdateEntry[]) {
+  if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return;
+  const reg = await navigator.serviceWorker.ready;
+  for (const n of await reg.getNotifications({ tag: 'navras-mail' })) n.close();
+  const show = list.slice(0, 4);
+  for (const u of show) await reg.showNotification(u.title, { body: [u.detail, u.from ? `from ${u.from}` : ''].filter(Boolean).join(' · '), tag: `upd-${u.id}`, icon: '/icon-192.png', badge: '/badge-96.png', data: { url: '/?open=updates' } } as NotificationOptions);
+  if (list.length > show.length) await reg.showNotification(`${list.length - show.length} more updates`, { body: 'Open Navras → Updates to see them all.', tag: 'upd-more', icon: '/icon-192.png', badge: '/badge-96.png', data: { url: '/?open=updates' } } as NotificationOptions);
+}
+
 /** Add to the Updates history (newest first; 6 months, at most 500). */
 export function addUpdate(d: VaultData, c: Change, from?: string) {
   const cutoff = new Date(Date.now() - 183 * 864e5).toISOString();
@@ -767,6 +777,7 @@ export const useStore = create<State>((set, get) => ({
       });
       const fresh = (get().data.updates ?? []).filter(u => !u.seen && u.at >= startedAt);
       if (fresh.length) get().toast(fresh.length === 1 ? `Update: ${fresh[0].title}` : `${fresh.length} updates: ${fresh[0].title} and more`, 'ok');
+      if (get().data.settings.newMailAlerts !== false) notifyUpdates(fresh).catch(() => {});
       else if (total || !silent) get().toast(total ? `${total} new email${total > 1 ? 's' : ''} processed: nothing new to show` : 'All mailboxes up to date');
     } catch (e: any) {
       if (!silent) get().toast(`Sync failed: ${e.message}`, 'err');

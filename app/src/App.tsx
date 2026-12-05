@@ -11,6 +11,8 @@ import { captureShareFromUrl, pendingShare, clearPendingShare, openShareLink } f
 
 // A shared link opened from WhatsApp: keep it until the app is set up / unlocked.
 captureShareFromUrl();
+// Opened from an update notification: show the Updates screen once unlocked.
+if (new URLSearchParams(location.search).get('open') === 'updates') { sessionStorage.setItem('navras.open', 'updates'); history.replaceState(null, '', '/'); }
 captureLinkFromUrl();
 import { QuickTell } from './components/QuickTell';
 import { Backdrop } from './components/Backdrop';
@@ -60,6 +62,15 @@ export default function App() {
   };
 
   useEffect(() => { boot(); }, [boot]);
+  // Notification tapped while the app was already open.
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const on = (e: MessageEvent) => { if (e.data?.type === 'navras-open') { sessionStorage.setItem('navras.open', 'updates'); if (useStore.getState().phase === 'ready') { sessionStorage.removeItem('navras.open'); useStore.getState().go({ name: 'updates' }); } } };
+    navigator.serviceWorker.addEventListener('message', on);
+    return () => navigator.serviceWorker.removeEventListener('message', on);
+  }, []);
+  const phaseNow = useStore(s => s.phase);
+  useEffect(() => { if (phaseNow === 'ready' && sessionStorage.getItem('navras.open') === 'updates') { sessionStorage.removeItem('navras.open'); useStore.getState().go({ name: 'updates' }); } }, [phaseNow]);
   useEffect(() => { if (justUpdated()) setTimeout(() => useStore.getState().toast('Navras updated to the latest version'), 1500); }, []);
 
   // Auto-lock after 5 minutes in the background.

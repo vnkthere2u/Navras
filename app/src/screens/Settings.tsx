@@ -210,6 +210,10 @@ function PushCard() {
             {data.push?.note ? <div className="mt-1 text-amber-700">{data.push.note}</div> : null}
             <button className="mt-1.5 block font-semibold text-slate-900 underline" disabled={busy} onClick={async () => { setBusy(true); const r = await useStore.getState().repairPush(true); toast(r ?? 'Reminders are scheduled and healthy'); setBusy(false); }}>Check & repair now</button>
           </div>
+          <label className="mt-3 flex items-center gap-3 rounded-xl bg-slate-50 p-3">
+            <div className="flex-1 text-[12.5px] leading-snug text-slate-600"><b className="text-slate-900">New email alerts</b><br />A notification when an email reaches Navras, and one for each update it makes (new bill, due date changed, order shipped…). The server only knows that an email arrived, never what it says.</div>
+            <input type="checkbox" className="h-5 w-5 accent-emerald-600" checked={data.settings.newMailAlerts !== false} onChange={async e => { const v = e.target.checked; await useStore.getState().update(d => { d.settings.newMailAlerts = v; }); syncPushSchedule(useStore.getState().data, [], true).catch(() => {}); }} />
+          </label>
           <Button full variant="secondary" className="mt-3" disabled={busy} onClick={test}>{busy ? <Loader2 size={16} className="spin" /> : <Bell size={16} />} Send a test in 1 minute</Button>
           <Button full variant="ghost" className="mt-2" onClick={async () => {
             // Shows a notification straight from this phone: if this doesn't appear, the phone's settings are blocking Navras.

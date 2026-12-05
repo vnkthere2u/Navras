@@ -9,7 +9,7 @@
 // The relay never logs, inspects or persists plaintext. It has no user accounts.
 
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
-import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue } from './push';
+import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
 import { checkUsage, currentUsage, overLimit, addAdminSub, HARD_STOP_PCT } from './usage';
 
 export interface Env {
@@ -336,7 +336,7 @@ export default {
     return json({ error: 'not_found' }, 404);
   },
 
-  async email(message: ForwardableEmailMessage, env: Env): Promise<void> {
+  async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
     const local = message.to.split('@')[0].toLowerCase().split('+')[0];
     const rec = await env.ALIASES.get<AliasRecord>(`alias:${local}`, 'json');
     if (!rec) { message.setReject('Unknown recipient'); return; }
@@ -348,6 +348,7 @@ export default {
     const id = `${Date.now()}-${randomAlias(6)}`;
     await env.BLOBS.put(`inbox/${local}/${id}`, JSON.stringify(sealed), { httpMetadata: { contentType: 'application/json' } });
     await aliasStat(env, local, {});
+    ctx.waitUntil(notifyWatchers(env, local).catch(() => 0));
   },
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {

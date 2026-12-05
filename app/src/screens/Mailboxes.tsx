@@ -4,7 +4,7 @@ import { inboxReady, inboxStatus } from '../lib/setup';
 import clsx from 'clsx';
 import { Plus, ChevronRight, ShieldCheck, Loader2, Info, Trash2, ArrowRight } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { PROVIDERS, guessProvider } from '../lib/filters';
+import { PROVIDERS, guessProvider, gmailFilterXml } from '../lib/filters';
 import { shortDate, relDay } from '../lib/format';
 import { Screen, Card, Pill, SectionTitle, Button, CopyButton, ProviderBadge, Field, Segmented, SampleTag } from '../components/ui';
 import type { Mailbox, Provider } from '../lib/types';
@@ -43,7 +43,7 @@ export function Mailboxes() {
           <div key={m.id} onClick={() => go({ name: 'mailbox', id: m.id })} className={clsx('pressable flex cursor-pointer items-center gap-3 px-4 py-3.5 active:bg-slate-50', i && 'border-t border-slate-100')}>
             <ProviderBadge provider={m.provider} />
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2"><span className="truncate text-[14.5px] font-semibold">{m.label}</span><Pill tone={STATUS[inboxStatus(m)].tone}>{STATUS[inboxStatus(m)].label}</Pill>{m.sample && <SampleTag />}</div>
+              <div className="flex items-center gap-2"><span className="truncate text-[14.5px] font-semibold">{m.label}</span><Pill tone={inboxStatus(m) === 'live' && !m.itemCount ? 'amber' : STATUS[inboxStatus(m)].tone}>{inboxStatus(m) === 'live' && !m.itemCount ? 'Waiting for mail' : STATUS[inboxStatus(m)].label}</Pill>{m.sample && <SampleTag />}</div>
               <div className="truncate text-[12px] text-slate-500">{m.address} · {m.mode === 'manual' ? 'manual forwarding' : 'automatic'}</div>
             </div>
             <div className="text-right text-[11.5px] text-slate-400"><div className="num font-semibold text-slate-600">{m.itemCount}</div>{m.lastItemAt ? relDay(m.lastItemAt) : '—'}</div>
@@ -153,7 +153,7 @@ export function MailboxDetail({ id }: { id: string }) {
         <div className="relative">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-semibold text-white/75">Your private Navras address for this inbox</span>
-            <Pill className="bg-white/20 text-white">{STATUS[inboxStatus(mb)].label}</Pill>
+            <Pill className="bg-white/20 text-white">{inboxStatus(mb) === 'live' && !mb.itemCount ? 'Waiting for mail' : STATUS[inboxStatus(mb)].label}</Pill>
           </div>
           <div className="mt-2 font-mono text-[17px] font-semibold break-all">{mb.alias}</div>
           <div className="mt-3 flex gap-2">
@@ -191,8 +191,13 @@ export function MailboxDetail({ id }: { id: string }) {
 
 /** Did mail reach Navras, and what happened to it? Answers "why didn't my mail show up". */
 function DeliveryCard({ mb }: { mb: Mailbox }) {
+  const senders = useStore(s => s.data.senders);
   const r = mb.relay;
   const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
+  // The relay counts every email, including the provider's one-time confirmation: leave that out.
+  const real = r ? Math.max(0, r.received - (mb.verification ? 1 : 0)) : 0;
+  const gmail = mb.provider === 'gmail';
+  const file = `navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-') || 'gmail'}.xml`;
   return (
     <Card className="p-5">
       <div className="flex items-center justify-between gap-2">
@@ -201,17 +206,19 @@ function DeliveryCard({ mb }: { mb: Mailbox }) {
       </div>
       {!r ? (
         <p className="mt-1 text-[12.5px] text-slate-500">Tap Check now to see what has reached Navras.</p>
-      ) : r.received === 0 ? (
+      ) : real === 0 && mb.itemCount === 0 ? (
         <div className="mt-2 rounded-2xl bg-[#F3D9A4]/60 p-3 text-[12.5px] leading-relaxed text-[#5A3A00]">
-          <b>No email has reached Navras from this inbox yet</b>, so {mb.provider === 'gmail' ? 'Gmail' : 'your mail service'} isn’t forwarding. Check:
-          <ol className="mt-1 list-decimal space-y-0.5 pl-4">
-            {mb.provider === 'gmail' && <li>Gmail (desktop site) → Settings → <b>Filters and Blocked Addresses</b> has a filter that says <b>Forward to {mb.alias}</b>. If not, import the Navras filter file (steps below).</li>}
-            <li>Forwarding only applies to emails that arrive <b>after</b> the filter was made — send a new test.</li>
-            <li>The test email should look like a bill or booking (words like bill, invoice, statement, booking, itinerary, PNR).</li>
+          <b>{mb.verification ? (gmail ? 'Only Gmail’s confirmation email has reached Navras' : 'Only the confirmation email has reached Navras') : 'No email has reached Navras from this inbox yet'}</b>, so {gmail ? 'Gmail' : 'your mail service'} isn’t forwarding bills yet. Check, in this order:
+          <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+            {gmail && <li>Gmail (desktop view) → Settings → <b>Forwarding and POP/IMAP</b>: your Navras address must be listed <b>without</b> “unverified”.</li>}
+            {gmail && <li><b>Filters and Blocked Addresses</b>: there must be a Navras filter whose action says <b>Forward to {mb.alias}</b>. If it’s missing, or it doesn’t mention forwarding (it was created before the address was verified), delete it and import the file again.</li>}
+            <li>Send the test from a <b>different</b> email account. An email you send to yourself may not be forwarded.</li>
+            <li>Use bill-like words in the subject, e.g. <b>“Electricity bill due 10 Jan”</b>. Only emails that arrive after the filter exists are forwarded.</li>
           </ol>
+          {gmail && <button onClick={() => { const url = URL.createObjectURL(new Blob([gmailFilterXml(mb.alias, senders.filter(x => x.decision === 'ignore').map(x => x.sender))], { type: 'application/xml' })); const a = document.createElement('a'); a.href = url; a.download = file; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000); }} className="mt-2 text-[12.5px] font-semibold underline">Download the filter file again</button>}
         </div>
       ) : (
-        <p className="mt-1 text-[12.5px] text-slate-500">{r.received} email{r.received === 1 ? '' : 's'} reached Navras · last {when(r.last)}{r.rejected ? ` · ${r.rejected} refused (${r.reason === 'too_large' ? 'too large' : 'storage full'})` : ''}</p>
+        <p className="mt-1 text-[12.5px] text-slate-500">{real} email{real === 1 ? '' : 's'} reached Navras · last {when(r.last)}{r.rejected ? ` · ${r.rejected} refused (${r.reason === 'too_large' ? 'too large' : 'storage full'})` : ''}</p>
       )}
       {(mb.recent?.length ?? 0) > 0 && (
         <div className="mt-3 border-t border-[#EAE2D7] pt-2">
