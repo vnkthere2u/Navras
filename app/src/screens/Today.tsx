@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck } from 'lucide-react';
+import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck, CalendarDays } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
 import { buildTimeline, snapshot } from '../lib/timeline';
 import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, addDays, ampm, ticketTime, pct } from '../lib/format';
@@ -17,6 +17,7 @@ import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
 import { setupState } from '../lib/setup';
 import { DidYouKnow } from '../components/DidYouKnow';
+import { MarketStrip } from '../components/MarketStrip';
 import { QuickTell, TellBar } from '../components/QuickTell';
 import { Amt, TotalAmt, MoneyText, useApproxInr } from '../components/Amt';
 import { portfolioReturns, isoDay } from '../lib/market';
@@ -209,6 +210,8 @@ export function Today() {
           <button onClick={() => go({ name: 'subscriptions' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
         </div>
 
+        <MarketStrip />
+
         {!setup.done && !data.settings.demo && (
           <Card className="p-5">
             <div className="display text-[18px] font-extrabold">Finish setting up</div>
@@ -231,7 +234,10 @@ export function Today() {
 
 
         {/* This week — ledger */}
-        <SectionTitle action={<button onClick={() => go({ name: 'timeline' } as Route)}>See all days →</button>}>Next 5 days</SectionTitle>
+        <SectionTitle action={<span className="flex items-center gap-3">
+          <button onClick={() => go({ name: 'calendar' } as Route)} aria-label="Calendar" className="pressable grid h-8 w-8 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]"><CalendarDays size={16} /></button>
+          <button onClick={() => go({ name: 'timeline' } as Route)}>See all days →</button>
+        </span>}>Next 5 days</SectionTitle>
         {next5.length === 0 ? <div className="px-3 text-[13px] text-[#6E675D]">Nothing in the next 5 days.</div> : (
           <Ledger>
             {next5.map(it => {

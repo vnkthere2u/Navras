@@ -319,12 +319,15 @@ export interface IdentityProfile {
   customerIds?: string[];
 }
 
+export interface TickerItem { id: string; label: string; unit?: string; dp: number; price?: number; prev?: number; at?: string }
+
 export interface Settings {
   relayUrl?: string;
   googleClientId?: string;    // OAuth client for one-tap Gmail setup (public value)
   mealTimes?: MealTimes;
   sosEnabled?: boolean;
   tourDone?: boolean;
+  ticker?: { on: boolean; ids: string[] };   // market strip on Today (off by default)
   tourReplay?: boolean;       // user asked to see the tour again         // the one-time guided tour was finished or skipped
   theme?: string;
   relayDomain: string;
@@ -359,6 +362,7 @@ export interface VaultData {
   history: { date: string; value: number; invested: number }[]; // daily portfolio snapshots
   prices?: { day: string; at: string; nav?: string; eq?: string };   // market day last refreshed for (once a day, after close)
   fx?: { inrPer: Record<string, number>; at: string; source: 'live' | 'fallback' };
+  ticker?: { at: string; items: TickerItem[] };
   orders?: Order[];
   cycle?: CycleData;
   sos?: { contacts: SosContact[]; message?: string; lastUsed?: string };

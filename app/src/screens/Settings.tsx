@@ -11,6 +11,7 @@ import { shortDate, timeOf } from '../lib/format';
 import { Screen, Card, SectionTitle, Button, Field, Pill } from '../components/ui';
 import { PlatformGuide, Steps } from '../components/PlatformGuide';
 import type { IngestResult } from '../lib/ingest/pipeline';
+import { TICKER_OPTIONS, TICKER_DEFAULT } from '../components/MarketStrip';
 
 export function Settings() {
   const data = useStore(s => s.data);
@@ -55,6 +56,9 @@ export function Settings() {
         <Field label="Morning brief time"><input className="field" type="time" value={data.settings.morningBriefTime} onChange={e => update(d => { d.settings.morningBriefTime = e.target.value; })} /></Field>
         <div className="text-[11.5px] text-slate-400">Next: {planNotifications(data).slice(0, 3).map(p => `${p.title} (${shortDate(p.at.toISOString())} ${timeOf(p.at.toISOString())})`).join(' · ') || 'nothing scheduled'}</div>
       </Card>
+
+      <SectionTitle>Market strip</SectionTitle>
+      <TickerCard />
 
       {data.settings.demo || [data.cards, data.bills, data.subscriptions, data.holdings, data.trips, data.people, data.notes, data.medicines].some(l => (l as { source: { sample?: boolean } }[]).some(x => x.source?.sample)) ? (
         <>
@@ -398,6 +402,35 @@ function BioCard() {
         <div className="flex gap-2">
           <input className="field text-center tracking-[.3em]" type="password" inputMode="numeric" placeholder="Passcode" value={pass} onChange={e => setPass(e.target.value.replace(/\D/g, '').slice(0, 6))} />
           <Button disabled={busy || pass.length < 4} onClick={enable}>{busy ? <Loader2 size={16} className="spin" /> : 'Turn on'}</Button>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function TickerCard() {
+  const t = useStore(s => s.data.settings.ticker);
+  const update = useStore(s => s.update);
+  const on = !!t?.on;
+  const ids = t?.ids ?? TICKER_DEFAULT;
+  const set = (next: { on: boolean; ids: string[] }) => update(d => { d.settings.ticker = next; }).then(() => useStore.getState().refreshTicker(true));
+  return (
+    <Card className="space-y-3 p-5">
+      <label className="flex items-center justify-between gap-3">
+        <span className="min-w-0"><span className="block text-[14.5px] font-bold">Show prices on Today</span><span className="block text-[12px] text-[#6E675D]">A small strip under the totals. Change vs previous close, refreshed every 30 minutes.</span></span>
+        <input type="checkbox" className="h-5 w-5 shrink-0 accent-[#191714]" checked={on} onChange={e => set({ on: e.target.checked, ids })} />
+      </label>
+      {on && (
+        <div>
+          <div className="mb-1.5 text-[12px] font-semibold text-[#6E675D]">What to track ({ids.length})</div>
+          <div className="flex flex-wrap gap-1.5">
+            {TICKER_OPTIONS.map(o => {
+              const sel = ids.includes(o.id);
+              return <button key={o.id} onClick={() => set({ on, ids: sel ? ids.filter(x => x !== o.id) : [...ids, o.id] })}
+                className={clsx('rounded-full border px-3 py-1.5 text-[12.5px] font-semibold', sel ? 'border-[#191714] bg-[#191714] text-white' : 'border-[#DED5C7] text-[#6E675D]')}>{o.label}</button>;
+            })}
+          </div>
+          <div className="mt-2 text-[11px] text-[#9A9183]">Gold and silver are international spot prices converted to AED; shop rates add a small premium.</div>
         </div>
       )}
     </Card>

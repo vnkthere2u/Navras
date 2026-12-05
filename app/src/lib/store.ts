@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { sameTrip, mergeTrip } from './ingest/flights';
-import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order } from './types';
+import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem } from './types';
 import { STATUS_RANK } from './ingest/orders';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
 import { demoVault } from './demo';
@@ -21,7 +21,7 @@ export type Route =
   | { name: 'today' } | { name: 'money' } | { name: 'investments' } | { name: 'bills' } | { name: 'subscriptions' }
   | { name: 'travel' } | { name: 'health' } | { name: 'people' } | { name: 'notes' } | { name: 'more' }
   | { name: 'mailboxes' } | { name: 'addMailbox' } | { name: 'mailbox'; id: string } | { name: 'inbox' }
-  | { name: 'settings' } | { name: 'privacy' } | { name: 'lab' } | { name: 'profile' } | { name: 'orders' } | { name: 'timeline' } | { name: 'shared'; id?: string };
+  | { name: 'settings' } | { name: 'privacy' } | { name: 'lab' } | { name: 'profile' } | { name: 'orders' } | { name: 'timeline' } | { name: 'calendar' } | { name: 'shared'; id?: string };
 
 interface Toast { id: number; text: string; tone?: 'ok' | 'warn' | 'err' }
 
@@ -62,6 +62,7 @@ interface State {
   moveItem(type: EntityType, id: string, to: SectionId): Promise<void>;
   clearSample(): Promise<number>;
   refreshFx(force?: boolean): Promise<void>;
+  refreshTicker(force?: boolean): Promise<void>;
   syncAll(silent?: boolean): Promise<void>;
   refreshPrices(silent?: boolean): Promise<void>;
   /** Once a day after market close (8 pm IST), when the app is opened. */
@@ -544,6 +545,19 @@ export const useStore = create<State>((set, get) => ({
       d.settings.demo = false;
     });
     return n;
+  },
+
+  async refreshTicker(force) {
+    const { data } = get();
+    if (!data.settings.relayUrl || !data.settings.ticker?.on) return;
+    // The relay refreshes every 30 minutes; ask again only when ours is older than that.
+    if (!force && data.ticker?.at && Date.now() - new Date(data.ticker.at).getTime() < 30 * 60e3) return;
+    try {
+      const r = await fetch(`${data.settings.relayUrl.replace(/\/$/, '')}/v1/market/ticker`);
+      if (!r.ok) return;
+      const t = await r.json() as { at: string; items: TickerItem[] };
+      if (t?.at && Array.isArray(t.items)) await get().update(d => { d.ticker = { at: t.at, items: t.items }; });
+    } catch { /* offline — keep the last snapshot */ }
   },
 
   async refreshFx(force) {

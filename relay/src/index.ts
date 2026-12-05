@@ -28,10 +28,21 @@ export interface Env {
 
 interface AliasRecord { pub: JsonWebKey; tokenHash: string; createdAt: string }
 
+import { buildTicker, type Ticker } from './ticker';
 const AMFI_URL = 'https://www.amfiindia.com/spages/NAVAll.txt';
 const AMFI_KEY = 'market/amfi/NAVAll.txt';
 const EQ_KEY = 'market/equity/latest.csv';
 const FX_KEY = 'market/fx/latest.json';
+const TICKER_KEY = 'market/ticker.json';
+
+/** Refresh the ticker snapshot (all prices together). */
+async function refreshTicker(env: Env): Promise<string> {
+  const old = await env.BLOBS.get(TICKER_KEY);
+  const snap = await buildTicker(old ? await old.json<Ticker>() : undefined);
+  const body = JSON.stringify(snap);
+  await env.BLOBS.put(TICKER_KEY, body, { httpMetadata: { contentType: 'application/json' } });
+  return body;
+}
 const UA = { 'user-agent': 'Mozilla/5.0 (compatible; navras-relay/0.2)' };
 
 /** BSE end-of-day bhavcopy (includes ISIN) → compact "ISIN,SYMBOL,CLOSE,DATE,PREV" CSV (PREV = previous close, for the day's change). */
@@ -303,6 +314,12 @@ export default {
       if (!csv) return json({ error: 'unavailable' }, 503);
       return new Response(csv, { headers: { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'public, max-age=3600', ...cors } });
     }
+    // GET /v1/market/ticker — reference prices (FX, indices, gold), refreshed together every 30 minutes.
+    if (req.method === 'GET' && parts[1] === 'market' && parts[2] === 'ticker') {
+      const body = await cachedOr(env, TICKER_KEY, 0.75, refreshTicker);
+      if (!body) return json({ error: 'unavailable' }, 503);
+      return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300', ...cors } });
+    }
     // GET /v1/market/fx — INR-based reference rates.
     if (req.method === 'GET' && parts[1] === 'market' && parts[2] === 'fx') {
       const body = await cachedOr(env, FX_KEY, 20, refreshFx);
@@ -328,7 +345,11 @@ export default {
   },
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
-    if (controller.cron === '* * * * *') { await sendDue(env); return; }
+    if (controller.cron === '* * * * *') {
+      // Every 30 minutes: one ticker refresh for everyone.
+      if (new Date(controller.scheduledTime).getUTCMinutes() % 30 === 3) await refreshTicker(env).catch(() => {});
+      await sendDue(env); return;
+    }
     if (controller.cron === '17 * * * *') { await checkUsage(env); return; }
     // 8:00 pm IST on weekdays: the day's closing prices are out — refresh once for everyone.
     if (controller.cron === '30 14 * * 1-5') { await refreshEquity(env).catch(() => {}); await refreshFx(env).catch(() => {}); return; }
