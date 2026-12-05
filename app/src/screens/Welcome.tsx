@@ -6,12 +6,12 @@ import { Sheet } from '../components/ui';
 import { pendingLink, parseLink } from '../lib/sync';
 import { readSosCard, passcodeLength, lockoutLeft, recordFail, clearFails, type SosCard } from '../lib/vault';
 import { SosButton } from '../components/Sos';
-import { ShieldCheck, KeyRound, Smartphone, Sparkles, ArrowRight, Fingerprint, Clock } from 'lucide-react';
+import { ArrowRight, Fingerprint } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { NavrasMark } from '../components/Art';
 import { Keypad } from '../components/Keypad';
 import { Button } from '../components/ui';
-import { SECTIONS } from '../lib/sections';
+import { Landing } from '../components/Landing';
 
 export function Logo({ size = 44 }: { size?: number }) {
   return <div className="grid place-items-center bg-white shadow-[0_10px_26px_-14px_rgba(80,50,30,.5)]" style={{ width: size, height: size, borderRadius: size * 0.32 }}><NavrasMark size={size * 0.7} /></div>;
@@ -128,61 +128,12 @@ export function Welcome() {
   }
 
   return (
-    <div className="aurora relative min-h-dvh overflow-hidden px-6" style={{ paddingTop: 'calc(40px + var(--safe-top))', paddingBottom: 'calc(28px + var(--safe-bottom))' }}>
-      <div className="relative z-10 mx-auto flex min-h-[calc(100dvh-80px)] max-w-md flex-col">
-        <div className="rise flex items-center gap-3">
-          <Logo />
-          <div>
-            <div className="text-[20px] font-bold tracking-[-0.03em]">Navras</div>
-            <div className="text-[12px] font-medium text-slate-500">Your life, in one private view</div>
-          </div>
-        </div>
-
-        <div className="rise rise-1 mt-10">
-          <h1 className="display text-[38px] leading-[1.04]">
-            <span className="font-light">Every due, trip, fund and reminder.</span><br />
-            <span className="font-extrabold">One calm morning screen.</span>
-          </h1>
-        </div>
-
-        <div className="rise rise-2 mt-7 grid grid-cols-9 gap-1.5">
-          {SECTIONS.filter(s => s.id !== 'today').map(s => {
-            const Icon = s.icon;
-            return (
-              <div key={s.id} className="grid aspect-square place-items-center rounded-xl text-[#191714]" style={{ background: s.pastel }} title={s.label}>
-                <Icon size={16} strokeWidth={1.7} />
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="rise rise-3 mt-7 space-y-3.5">
-          {[
-            { icon: ShieldCheck, t: 'Lives only on your phone', d: 'Encrypted with your passcode. Our server stores only data it cannot read.' },
-            { icon: KeyRound, t: 'No passwords. No OTPs. No SMS.', d: 'Your email forwards only bills, statements and tickets. Login and OTP emails are deleted unread.' },
-            { icon: Smartphone, t: 'All your inboxes, one view', d: 'Link any mix of Gmail, Outlook, Yahoo and iCloud accounts. You can see which inbox each item came from.' },
-            { icon: Clock, t: 'About 100 hours a year back', d: 'The work people pay a personal assistant for (dues, renewals, trips, papers), done for you, free.' }
-          ].map(({ icon: Icon, t, d }) => (
-            <div key={t} className="flex gap-3">
-              <div className="mt-0.5 grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-white shadow-sm"><Icon size={18} strokeWidth={1.7} /></div>
-              <div>
-                <div className="text-[14.5px] font-semibold">{t}</div>
-                <div className="text-[12.5px] leading-snug text-slate-500">{d}</div>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        <div className="flex-1" />
-        <div className="rise rise-4 mt-8 space-y-2.5">
-          <Button full onClick={() => { setDemo(false); setStep('set'); }}>Get started <ArrowRight size={18} /></Button>
-          <Button full variant="secondary" onClick={() => { setDemo(true); setStep('set'); }}><Sparkles size={17} /> Explore with sample data</Button>
-          <button onClick={() => setStep('link')} className="block w-full pt-1 text-center text-[13px] font-semibold text-[#191714] underline">Already use Navras on another device? Link this one</button>
-          <button onClick={() => { const t = window.prompt('Paste the Navras link someone sent you'); const p = t ? parseShareLink(t) : undefined; if (p) { sessionStorage.setItem('navras.pendingShare', JSON.stringify(p)); setNewHere(true); setStep('intro'); } else if (t) alert('That isn’t a Navras share link.'); }} className="block w-full text-center text-[13px] font-semibold text-[#6E675D] underline">Someone sent you a Navras link? Paste it</button>
-          <p className="pt-1 text-center text-[11px] text-slate-400">Shows information only. No investment advice and no payments.</p>
-        </div>
-      </div>
-    </div>
+    <Landing
+      onStart={() => { setDemo(false); setStep('set'); }}
+      onDemo={() => { setDemo(true); setStep('set'); }}
+      onLink={() => setStep('link')}
+      onPasteShare={() => { const t = window.prompt('Paste the Navras link someone sent you'); const p = t ? parseShareLink(t) : undefined; if (p) { sessionStorage.setItem('navras.pendingShare', JSON.stringify(p)); setNewHere(true); setStep('intro'); } else if (t) alert('That isn’t a Navras share link.'); }}
+    />
   );
 }
 

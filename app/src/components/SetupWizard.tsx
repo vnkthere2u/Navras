@@ -212,7 +212,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
             <Li>Come back here and tap <b>Done, it’s confirmed</b>.</Li>
           </ol>
         </>,
-        actions: <>
+        actions: confirmed ? undefined : <>
           <Button disabled={!(mb.verification?.link && mb.verification.link !== mb.confirmedLink)} onClick={() => openInBrowser(mb.verification!.link!, ios)}>{mb.verification?.link && mb.verification.link !== mb.confirmedLink ? <><ExternalLink size={15} /> Confirm on Google’s page</> : <><Loader2 size={15} className="spin" /> Waiting for Gmail’s email</>}</Button>
           <Button variant="secondary" disabled={!mb.verification?.link} onClick={() => useStore.getState().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m) { m.confirmedLink = m.verification?.link; m.setup = [...new Set([...(m.setup ?? []), 'confirm'])]; } })}><CheckCircle2 size={15} /> Done, it’s confirmed</Button>
         </>

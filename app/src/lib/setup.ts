@@ -24,3 +24,10 @@ export function setupState(d: VaultData) {
   const pendingInbox = realInboxes.find(m => !ready(m));
   return { profile, inbox, pendingInbox, done: profile && inbox };
 }
+
+/** True during the first 7 days after the first real inbox was added: Navras is still learning senders. */
+export function learningPhase(mailboxes: MB[], now = Date.now()): boolean {
+  const starts = mailboxes.filter(m => !m.sample && m.createdAt).map(m => Date.parse(m.createdAt)).filter(Number.isFinite);
+  if (!starts.length) return false;
+  return now - Math.min(...starts) < 7 * 86400000;
+}

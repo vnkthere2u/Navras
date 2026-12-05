@@ -17,7 +17,7 @@ import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
-import { setupState, inboxStatus } from '../lib/setup';
+import { setupState, inboxStatus, learningPhase } from '../lib/setup';
 import { DidYouKnow } from '../components/DidYouKnow';
 import { MarketStrip } from '../components/MarketStrip';
 import { QuickTell, TellBar } from '../components/QuickTell';
@@ -115,7 +115,7 @@ export function Today() {
       out.push({ key: `id${x.id}`, section: 'notes', art: 'shield', title: `${x.type} ${x.validTo < t ? 'expired' : 'expires'}`, sub: `${x.validTo < t ? `on ${shortDate(x.validTo)}` : relDay(x.validTo).toLowerCase()} · renew it`, onTap: tab('notes', 'navras.notesTab', 'ids'), urgent: (daysUntil(x.validTo) ?? 9) <= 7 });
     for (const n of data.notes) if (!n.done && n.expiry && soon(n.expiry, 7) && n.expiry >= t)
       out.push({ key: `ne${n.id}`, section: 'notes', art: 'notebook', title: `${n.title} expires`, sub: relDay(n.expiry).toLowerCase(), onTap: tab('notes', 'navras.notesTab', 'notes'), urgent: n.expiry <= t });
-    if (data.pending.length) out.push({ key: 'review', section: 'notes', art: 'inbox', title: `${data.pending.length} item${data.pending.length > 1 ? 's' : ''} to review`, sub: 'new senders · one tap each', onTap: () => go({ name: 'inbox' }) });
+    if (data.pending.length) out.push({ key: 'review', section: 'notes', art: 'inbox', title: `${data.pending.length} item${data.pending.length > 1 ? 's' : ''} to review`, sub: learningPhase(data.mailboxes) ? 'Navras is learning your senders · one tap each' : 'new senders · one tap each', onTap: () => go({ name: 'inbox' }) });
     for (const m of data.mailboxes.filter(x => x.status === 'silent')) out.push({ key: `mb${m.id}`, section: 'notes', art: 'shield', title: `${m.label} went quiet`, sub: `nothing since ${shortDate(m.lastItemAt)}`, onTap: () => go({ name: 'mailbox', id: m.id }) });
     for (const n of data.notes) {
       if (n.done || !n.remindAt) continue;

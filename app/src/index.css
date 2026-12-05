@@ -120,3 +120,10 @@ input, textarea, select { font: inherit; }
 /* Older hero blocks → ink panels */
 .hero-gradient { background: #191714; }
 .grid-sheen { display: none; }
+
+/* landing page */
+@keyframes nv-drop { from { opacity: 0; transform: translateY(-8px) scale(.97); } to { opacity: 1; transform: none; } }
+.nv-drop { animation: nv-drop .45s var(--ease-spring) both; }
+@keyframes nv-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+.nv-float { animation: nv-float 3.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .nv-drop, .nv-float { animation: none; } }

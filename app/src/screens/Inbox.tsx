@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import clsx from 'clsx';
-import { Check, X, Inbox as InboxIcon, Lock, KeyRound, Loader2, AlertCircle, ChevronDown, Info } from 'lucide-react';
+import { Sparkles, Check, X, Inbox as InboxIcon, Lock, KeyRound, Loader2, AlertCircle, ChevronDown, Info } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { senderDomain, senderName } from '../lib/ingest/extract';
@@ -10,12 +10,14 @@ import { useApproxInr } from '../components/Amt';
 import { Screen, Card, IconTile, Pill, Empty, SourceChip, Segmented, CopyButton } from '../components/ui';
 import { relDay, longDate } from '../lib/format';
 import type { PendingItem, SectionId } from '../lib/types';
+import { learningPhase } from '../lib/setup';
 
 const CHOICES: SectionId[] = ['orders', 'money', 'bills', 'subscriptions', 'travel', 'health', 'notes'];
 const CURRENCIES = ['INR', 'USD', 'AED', 'EUR', 'GBP', 'SGD', 'SAR', 'QAR', 'AUD', 'CAD'];
 
 export function Inbox() {
   const pending = useStore(s => s.data.pending);
+  const learning = useStore(s => learningPhase(s.data.mailboxes));
   const ignoredCount = useStore(s => (s.data.ignored?.length ?? 0) + s.data.senders.length);
   const [tab, setTab] = useState<'review' | 'ignored'>('review');
   const locked = pending.filter(p => p.locked);
@@ -30,6 +32,15 @@ export function Inbox() {
     <Screen lead="New things to" title="review" subtitle="Confirm once, fix anything that’s wrong, and Navras remembers.">
       <Segmented value={tab} onChange={setTab} options={[{ value: 'review', label: `To review (${pending.length})` }, { value: 'ignored', label: `Ignored & senders${ignoredCount ? ` (${ignoredCount})` : ''}` }]} />
       {tab === 'ignored' ? <IgnoredPanel /> : (<>
+      {learning && pending.length > 0 && (
+        <div className="rise flex gap-3 rounded-2xl bg-[#DCD6F7] p-3.5">
+          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-white"><Sparkles size={16} /></div>
+          <div className="text-[12.5px] leading-snug text-[#2c2560]">
+            <div className="text-[13.5px] font-bold text-[#191714]">Your assistant is learning</div>
+            In the first few days Navras learns how each of your senders writes. Once it knows a pattern, it files those emails on its own and only asks you when it sees something new.
+          </div>
+        </div>
+      )}
       {pending.length === 0 && <Empty icon={<InboxIcon size={26} />} title="All caught up" body="Items from senders Navras hasn’t seen before, and locked statements, wait here for one tap." />}
 
       {locked.length > 0 && (
