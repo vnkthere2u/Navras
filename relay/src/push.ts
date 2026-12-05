@@ -223,6 +223,7 @@ export async function notifyWatchers(env: PushEnv, alias: string): Promise<numbe
         body: fromB64(w.body)
       });
       if (r.status === 404 || r.status === 410) await setStat(env as any, dev, { gone: Date.now(), lastStatus: r.status });
+      await setStat(env as any, dev, { lastMailPush: Date.now(), lastMailStatus: r.status } as any);
       if (r.ok) { n++; await env.ALIASES.put(`pwt:${dev}`, '1', { expirationTtl: 60 }); }
     } catch { /* best effort */ }
   }

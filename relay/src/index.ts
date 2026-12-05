@@ -73,14 +73,19 @@ async function refreshEquity(env: Env): Promise<string> {
 }
 
 /** Open Gmail's forwarding confirmation link and submit its "Confirm" form. */
-async function confirmGmailForwarding(u: URL): Promise<{ ok: boolean; step: string; status?: number }> {
+const CONFIRMED = /confirmation success|successfully (?:confirmed|verified)|has been (?:confirmed|verified)|you have (?:confirmed|verified)|can now (?:forward|send)|forwarding (?:was|has been) (?:confirmed|verified)/i;
+const titleOf = (html: string) => (html.match(/<title[^>]*>([^<]{0,80})/i)?.[1] ?? '').trim();
+
+/** Press "Confirm" on Gmail's verification page. Success only when Google's reply says so: a page
+ *  that merely loads (sign-in wall, expired link, error page) is NOT a confirmation. */
+async function confirmGmailForwarding(u: URL): Promise<{ ok: boolean; step: string; status?: number; title?: string }> {
   const H = { 'user-agent': 'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Mobile Safari/537.36', 'accept-language': 'en' };
   const page = await fetch(u.toString(), { headers: H, redirect: 'follow' }).catch(() => undefined);
   if (!page) return { ok: false, step: 'open' };
   const html = await page.text();
-  if (/has been (?:confirmed|verified)|confirmation (?:was )?successful|you have (?:confirmed|verified)/i.test(html)) return { ok: true, step: 'already', status: page.status };
+  if (CONFIRMED.test(html)) return { ok: true, step: 'already', status: page.status, title: titleOf(html) };
   const form = html.match(/<form[^>]*method=["']?post["']?[^>]*>([\s\S]*?)<\/form>/i) ?? html.match(/<form[^>]*>([\s\S]*?)<\/form>/i);
-  if (!form) return { ok: page.ok, step: 'no_form', status: page.status };
+  if (!form) return { ok: false, step: 'no_form', status: page.status, title: titleOf(html) };
   const action = form[0].match(/action=["']([^"']+)["']/i)?.[1]?.replace(/&amp;/g, '&');
   const body = new URLSearchParams();
   for (const inp of form[1].matchAll(/<input[^>]*>/gi)) {
@@ -91,7 +96,9 @@ async function confirmGmailForwarding(u: URL): Promise<{ ok: boolean; step: stri
   const target = new URL(action ?? u.toString(), page.url || u.toString());
   if (!/(^|\.)google\.com$/.test(target.hostname)) return { ok: false, step: 'bad_action' };
   const r = await fetch(target.toString(), { method: 'POST', headers: { ...H, 'content-type': 'application/x-www-form-urlencoded', referer: page.url || u.toString() }, body, redirect: 'follow' }).catch(() => undefined);
-  return { ok: !!r && r.ok, step: 'posted', status: r?.status };
+  if (!r) return { ok: false, step: 'post_failed' };
+  const out = await r.text();
+  return { ok: r.ok && CONFIRMED.test(out), step: 'posted', status: r.status, title: titleOf(out) };
 }
 
 /** Per-address delivery counter (no content, no sender): lets the phone tell "Gmail never forwarded" apart from "arrived". */
@@ -303,7 +310,11 @@ export default {
       let u: URL;
       try { u = new URL(link ?? ''); } catch { return json({ error: 'bad_link' }, 400); }
       if (u.protocol !== 'https:' || !/^(mail-settings|mail|isolated\.mail)\.google\.com$/.test(u.hostname)) return json({ error: 'bad_link' }, 400);
-      return json(await confirmGmailForwarding(u));
+      const res = await confirmGmailForwarding(u);
+      const logKey = 'diag/gconfirm.json';
+      const prev = await env.BLOBS.get(logKey).then(o => (o ? o.json<any[]>() : [])).catch(() => []);
+      await env.BLOBS.put(logKey, JSON.stringify([{ at: new Date().toISOString(), ...res }, ...(prev ?? [])].slice(0, 30))).catch(() => {});
+      return json(res);
     }
 
     // GET /v1/assets/ocr/<file> — the on-phone text reader (Tesseract) for scanning IDs.

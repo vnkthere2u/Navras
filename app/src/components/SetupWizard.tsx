@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { Check, CheckCircle2, ChevronDown, Copy, Download, ExternalLink, Loader2, PartyPopper, RotateCcw } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { relayConfirm } from '../lib/gmail';
+
 import { providerGuide, gmailFilterXml, gmailQuery, RULE_KEYWORDS, RULE_EXCEPTIONS, yahooSearch } from '../lib/filters';
 import { Button, Card, CopyButton, Segmented } from './ui';
 import { isIOS } from './PlatformGuide';
@@ -137,25 +137,12 @@ function AliasBox({ mb, onCopied }: { mb: Mailbox; onCopied?: () => void }) {
 }
 
 export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] }) {
-  const relayUrl = useStore(s => s.data.settings.relayUrl);
-  const toast = useStore(s => s.toast);
   const s = useMailboxSetup(mb);
   const [platform, setP] = useState<Platform>(() => (localStorage.getItem(PKEY) as Platform) || (isIOS() ? 'ios' : 'android'));
   const setPlatform = (p: Platform) => { setP(p); localStorage.setItem(PKEY, p); };
-  const [confirming, setConfirming] = useState(false);
-  const [autoFailed, setAutoFailed] = useState(false);
-  const tried = useRef('');
-  // Gmail's confirmation reached Navras: confirm it straight away, no tap needed.
-  const link = mb.provider === 'gmail' && !mb.setup?.includes('confirm') && !mb.connected && mb.itemCount === 0 ? mb.verification?.link : undefined;
-  useEffect(() => {
-    if (!link || !relayUrl || tried.current === link) return;
-    tried.current = link;
-    setConfirming(true);
-    relayConfirm(relayUrl, link).then(ok => {
-      setConfirming(false);
-      if (ok) { s.done('confirm'); toast('Gmail confirmed your Navras address', 'ok'); } else setAutoFailed(true);
-    }).catch(() => { setConfirming(false); setAutoFailed(true); });
-  }, [link, relayUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Confirmation is done by the store as soon as Gmail's email arrives (see autoConfirm).
+  const confirming = !!mb.verification?.link && mb.verification.link !== mb.confirmTried && mb.verification.link !== mb.confirmedLink;
+  const autoFailed = !!mb.confirmFailed && mb.verification?.link === mb.confirmTried;
   const g = providerGuide(mb.provider);
   const ios = platform === 'ios';
   const file = `navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-') || 'gmail'}.xml`;
@@ -235,7 +222,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
         </>,
         actions: autoFailed && mb.verification ? <>
           {mb.verification.link && <Button onClick={() => openInBrowser(mb.verification!.link!, ios)}><ExternalLink size={15} /> Confirm on Google’s page</Button>}
-          <Button variant="ghost" onClick={() => s.done('confirm')}>Done, it’s verified</Button>
+          <Button variant="ghost" onClick={() => useStore.getState().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m) { m.confirmedLink = m.verification?.link; m.confirmFailed = false; m.setup = [...new Set([...(m.setup ?? []), 'confirm'])]; } })}>Done, it’s verified</Button>
         </> : undefined
       },
       {
@@ -243,7 +230,6 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
         blocked: confirmed ? undefined : 'Waiting for step 3 to be verified',
         mocks: [M.gmailImport, ios ? M.pickIOS : M.pickAndroid, M.gmailCreate],
         body: <>
-          {!confirmed && <div className="mb-2.5 rounded-xl bg-[#F6D3C8]/60 px-3 py-2 text-[12px] leading-relaxed text-[#7A2E12]"><b>Tap Create filters only after step 3 shows Done.</b> If the address isn’t verified yet, Gmail saves the filter without the forwarding part and no emails reach Navras.</div>}
           <ol className="space-y-2">
             <Li>Tap <b>Download filter file</b> below.</Li>
             <Li>In Gmail, reload the page.</Li>

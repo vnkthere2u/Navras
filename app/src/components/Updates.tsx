@@ -36,7 +36,7 @@ function openUpdate(u: UpdateEntry) {
   markSeen([u.id]);
   if (u.tab) sessionStorage.setItem(u.tab[0], u.tab[1]);
   if (u.itemId) sessionStorage.setItem('navras.focus', u.itemId);
-  useStore.getState().go({ name: u.route } as Route);
+  useStore.getState().go((u.route === 'mailbox' ? { name: 'mailbox', id: u.itemId } : { name: u.route }) as Route);
 }
 
 function Row({ u, onDismiss, compact }: { u: UpdateEntry; onDismiss?: () => void; compact?: boolean }) {
@@ -57,30 +57,6 @@ function Row({ u, onDismiss, compact }: { u: UpdateEntry; onDismiss?: () => void
         {!onDismiss && <ChevronRight size={16} className="mt-2.5 shrink-0 text-[#B9B0A4]" />}
       </button>
       {onDismiss && <button onClick={onDismiss} aria-label="Dismiss" className="pressable grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#191714]/[.05] text-[#6E675D]"><X size={14} /></button>}
-    </div>
-  );
-}
-
-/** Today: updates not dismissed yet. */
-export function UpdatesCard() {
-  const updates = useStore(s => s.data.updates);
-  const go = useStore(s => s.go);
-  const [more, setMore] = useState(false);
-  const fresh = (updates ?? []).filter(u => !u.seen);
-  if (!fresh.length) return null;
-  const shown = more ? fresh : fresh.slice(0, 3);
-  return (
-    <div className="rise rounded-[26px] bg-white px-4 pb-2 pt-3.5 shadow-[0_6px_20px_-14px_rgba(80,50,30,.5)]">
-      <div className="flex items-center gap-2">
-        <Bell size={16} className="text-[#B4441C]" />
-        <span className="flex-1 text-[14.5px] font-bold">Latest updates <span className="ml-1 rounded-full bg-[#B4441C] px-1.5 py-0.5 text-[10.5px] font-bold text-white">{fresh.length}</span></span>
-        <button onClick={() => markSeen('all')} className="text-[12px] font-semibold text-[#6E675D] underline">Clear</button>
-        <button onClick={() => go({ name: 'updates' } as Route)} className="text-[12px] font-semibold underline">History</button>
-      </div>
-      <div className="mt-1 divide-y divide-[#EFE8DF]">
-        {shown.map(u => <Row key={u.id} u={u} compact onDismiss={() => markSeen([u.id])} />)}
-      </div>
-      {fresh.length > 3 && <button onClick={() => setMore(v => !v)} className="kicker block w-full py-2 text-center">{more ? 'Show fewer' : `+ ${fresh.length - 3} more`}</button>}
     </div>
   );
 }

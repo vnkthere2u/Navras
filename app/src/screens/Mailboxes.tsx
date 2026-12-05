@@ -4,7 +4,7 @@ import { inboxReady, inboxStatus } from '../lib/setup';
 import clsx from 'clsx';
 import { Plus, ChevronRight, ShieldCheck, Loader2, Info, Trash2, ArrowRight } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { PROVIDERS, guessProvider, gmailFilterXml } from '../lib/filters';
+import { PROVIDERS, guessProvider } from '../lib/filters';
 import { shortDate, relDay } from '../lib/format';
 import { Screen, Card, Pill, SectionTitle, Button, CopyButton, ProviderBadge, Field, Segmented, SampleTag } from '../components/ui';
 import type { Mailbox, Provider } from '../lib/types';
@@ -191,13 +191,10 @@ export function MailboxDetail({ id }: { id: string }) {
 
 /** Did mail reach Navras, and what happened to it? Answers "why didn't my mail show up". */
 function DeliveryCard({ mb }: { mb: Mailbox }) {
-  const senders = useStore(s => s.data.senders);
   const r = mb.relay;
   const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
   // The relay counts every email, including the provider's one-time confirmation: leave that out.
   const real = r ? Math.max(0, r.received - (mb.verification ? 1 : 0)) : 0;
-  const gmail = mb.provider === 'gmail';
-  const file = `navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-') || 'gmail'}.xml`;
   return (
     <Card className="p-5">
       <div className="flex items-center justify-between gap-2">
@@ -207,16 +204,7 @@ function DeliveryCard({ mb }: { mb: Mailbox }) {
       {!r ? (
         <p className="mt-1 text-[12.5px] text-slate-500">Tap Check now to see what has reached Navras.</p>
       ) : real === 0 && mb.itemCount === 0 ? (
-        <div className="mt-2 rounded-2xl bg-[#F3D9A4]/60 p-3 text-[12.5px] leading-relaxed text-[#5A3A00]">
-          <b>{mb.verification ? (gmail ? 'Only Gmail’s confirmation email has reached Navras' : 'Only the confirmation email has reached Navras') : 'No email has reached Navras from this inbox yet'}</b>, so {gmail ? 'Gmail' : 'your mail service'} isn’t forwarding bills yet. Check, in this order:
-          <ol className="mt-1.5 list-decimal space-y-1 pl-4">
-            {gmail && <li>Gmail (desktop view) → Settings → <b>Forwarding and POP/IMAP</b>: your Navras address must be listed <b>without</b> “unverified”.</li>}
-            {gmail && <li><b>Filters and Blocked Addresses</b>: there must be a Navras filter whose action says <b>Forward to {mb.alias}</b>. If it’s missing, or it doesn’t mention forwarding (it was created before the address was verified), delete it and import the file again.</li>}
-            <li>Send the test from a <b>different</b> email account. An email you send to yourself may not be forwarded.</li>
-            <li>Use bill-like words in the subject, e.g. <b>“Electricity bill due 10 Jan”</b>. Only emails that arrive after the filter exists are forwarded.</li>
-          </ol>
-          {gmail && <button onClick={() => { const url = URL.createObjectURL(new Blob([gmailFilterXml(mb.alias, senders.filter(x => x.decision === 'ignore').map(x => x.sender))], { type: 'application/xml' })); const a = document.createElement('a'); a.href = url; a.download = file; a.click(); setTimeout(() => URL.revokeObjectURL(url), 2000); }} className="mt-2 text-[12.5px] font-semibold underline">Download the filter file again</button>}
-        </div>
+        <p className="mt-1 text-[12.5px] text-slate-500">No emails yet{mb.verification ? ' (apart from the confirmation)' : ''}.</p>
       ) : (
         <p className="mt-1 text-[12.5px] text-slate-500">{real} email{real === 1 ? '' : 's'} reached Navras · last {when(r.last)}{r.rejected ? ` · ${r.rejected} refused (${r.reason === 'too_large' ? 'too large' : 'storage full'})` : ''}</p>
       )}

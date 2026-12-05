@@ -20,7 +20,6 @@ import { arrivingToday } from './Orders';
 import { setupState, inboxStatus } from '../lib/setup';
 import { DidYouKnow } from '../components/DidYouKnow';
 import { MarketStrip } from '../components/MarketStrip';
-import { UpdatesCard } from '../components/Updates';
 import { QuickTell, TellBar } from '../components/QuickTell';
 import { Amt, TotalAmt, MoneyText, useApproxInr } from '../components/Amt';
 import { portfolioReturns, isoDay } from '../lib/market';
@@ -217,8 +216,6 @@ export function Today() {
           </div>
         )}
         {actions.length > 6 && <button onClick={() => setAllTiles(v => !v)} className="kicker pressable block w-full text-center">{allTiles ? 'Show fewer' : `+ ${actions.length - 6} more · show all`}</button>}
-
-        <UpdatesCard />
 
         {/* Key numbers strip */}
         <div className="rise grid grid-cols-3 rounded-[26px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">
