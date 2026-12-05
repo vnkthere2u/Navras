@@ -16,7 +16,7 @@ import type { Mailbox } from '../lib/types';
 type Platform = 'android' | 'ios';
 const PKEY = 'navras.platform';
 
-export interface WStep { key: string; title: string; done: boolean; body: ReactNode; mocks?: Mock[]; actions?: ReactNode; manual?: boolean; doneLabel?: string }
+export interface WStep { key: string; title: string; done: boolean; body: ReactNode; mocks?: Mock[]; actions?: ReactNode; manual?: boolean; doneLabel?: string; waiting?: boolean /* user moved on; finishes by itself */ }
 
 /** Numbered instruction line; the number matches the orange marking on the sample picture. */
 export const Li = ({ n, children }: { n?: number | string; children: ReactNode }) => (
@@ -36,7 +36,7 @@ export function useMailboxSetup(mb: Mailbox) {
 }
 
 function Wizard({ steps, onUndo, platform, setPlatform, showPlatform }: { steps: WStep[]; onUndo: (k: string) => void; platform: Platform; setPlatform: (p: Platform) => void; showPlatform: boolean }) {
-  const first = steps.findIndex(s => !s.done);
+  const first = steps.findIndex(s => !s.done && !s.waiting);
   const [peek, setPeek] = useState<string | null>(null);
   const activeKey = first >= 0 ? steps[first].key : null;
   const refs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -53,7 +53,7 @@ function Wizard({ steps, onUndo, platform, setPlatform, showPlatform }: { steps:
   return (
     <Card className="p-4">
       <div className="flex items-center justify-between gap-3">
-        <div className="text-[15px] font-bold tracking-[-0.01em]">{first < 0 ? 'All steps done' : `Step ${first + 1} of ${steps.length}`}</div>
+        <div className="text-[15px] font-bold tracking-[-0.01em]">{first < 0 ? (steps.every(x => x.done) ? 'All steps done' : 'Almost done: verifying…') : `Step ${first + 1} of ${steps.length}`}</div>
         <div className="text-[12px] font-semibold text-[#6E675D]">{doneCount}/{steps.length} done</div>
       </div>
       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#191714]/[.07]"><div className="h-full rounded-full bg-[#2F6B2A] transition-all duration-500" style={{ width: `${(doneCount / steps.length) * 100}%` }} /></div>
@@ -69,9 +69,9 @@ function Wizard({ steps, onUndo, platform, setPlatform, showPlatform }: { steps:
           return (
             <li key={s.key} ref={el => { refs.current[s.key] = el as unknown as HTMLDivElement; }} className={clsx('scroll-mt-20 border-t border-[#EAE2D7] first:border-0')} data-step={s.key} data-done={s.done ? '1' : '0'}>
               <button type="button" onClick={() => setPeek(open ? (s.key === activeKey ? 'none' : null) : s.key)} className="flex w-full items-center gap-3 py-3 text-left">
-                <span className={clsx('grid h-7 w-7 shrink-0 place-items-center rounded-full text-[12.5px] font-bold transition-colors', s.done ? 'bg-[#2F6B2A] text-white' : s.key === activeKey ? 'bg-[#191714] text-white' : 'bg-[#191714]/[.07] text-[#6E675D]')}>{s.done ? <Check size={15} strokeWidth={3} /> : i + 1}</span>
+                <span className={clsx('grid h-7 w-7 shrink-0 place-items-center rounded-full text-[12.5px] font-bold transition-colors', s.done ? 'bg-[#2F6B2A] text-white' : s.waiting ? 'bg-[#F3D9A4] text-[#5A3A00]' : s.key === activeKey ? 'bg-[#191714] text-white' : 'bg-[#191714]/[.07] text-[#6E675D]')}>{s.done ? <Check size={15} strokeWidth={3} /> : s.waiting ? <Loader2 size={15} className="spin" /> : i + 1}</span>
                 <span className={clsx('flex-1 text-[14px] font-semibold', s.done && 'text-[#6E675D]', !s.done && s.key !== activeKey && 'text-[#6E675D]')}>{s.title}</span>
-                {s.done && <span className="text-[11.5px] font-semibold text-[#2F6B2A]">Done</span>}
+                {s.done && <span className="text-[11.5px] font-semibold text-[#2F6B2A]">Done</span>}{s.waiting && !s.done && <span className="text-[11.5px] font-semibold text-[#8A5A00]">Verifying…</span>}
                 <ChevronDown size={16} className={clsx('text-[#9A9184] transition-transform', open && 'rotate-180')} />
               </button>
               {open && (
@@ -215,7 +215,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
         actions: <Button variant="secondary" onClick={() => openInBrowser(g.settingsUrl!, ios)}><ExternalLink size={15} /> Open Gmail in {ios ? 'Safari' : 'Chrome'}</Button>
       },
       {
-        key: 'forward', title: 'Add your Navras address', done: confirmed,
+        key: 'forward', title: 'Add your Navras address', done: confirmed, waiting: s.has('forward'), manual: !s.has('forward'), doneLabel: 'Next step',
         mocks: [M.gmailAdd, M.gmailDialog],
         body: <>
           <ol className="space-y-2">
@@ -225,10 +225,9 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
             <Li n={4}>Tap <b>Next</b>.</Li>
             <Li n={5}>Tap <b>Proceed</b>, then <b>OK</b>.</Li>
           </ol>
-          <div className="mt-3 flex items-center gap-2 rounded-xl bg-[#191714]/[.04] px-3 py-2 text-[12px] font-semibold">
-            {confirming ? <><Loader2 size={14} className="spin" /> Confirming with Gmail…</>
-              : mb.verification ? <><CheckCircle2 size={14} className="text-[#2F6B2A]" /> Gmail’s confirmation arrived</>
-              : <><Loader2 size={14} className="spin" /> Navras confirms it for you automatically</>}
+          <div className="mt-3 rounded-xl bg-[#F3D9A4]/45 px-3 py-2.5 text-[12px] leading-relaxed text-[#5A3A00]">
+            <div className="flex items-center gap-2 font-semibold">{confirming || mb.verification ? <><Loader2 size={14} className="spin" /> Confirming with Gmail…</> : <><Loader2 size={14} className="spin" /> Verification going on</>}</div>
+            It can take up to 45 seconds. You can go to the next step now; this step is marked complete automatically once verification succeeds.
           </div>
           {autoFailed && mb.verification && (
             <p className="mt-2">Couldn’t confirm automatically. {mb.verification.code ? <>Type <span className="num font-mono font-bold tracking-widest">{mb.verification.code}</span> <CopyButton text={mb.verification.code} /> in Gmail’s <b>Verify</b> box, or use the button below.</> : 'Use the button below.'}</p>
@@ -287,15 +286,20 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
     ];
   }
 
-  // The last step finished: back to the home screen with a success message.
-  doneFn = (k: string) => {
-    s.done(k);
-    if (steps.every(x => x.key === k || x.done)) {
-      toast(`Setup successful. ${mb.label} is connected: bills and bookings will appear here as they arrive.`, 'ok');
+  doneFn = s.done;
+  const allDone = steps.every(x => x.done);
+  // Every step just finished (by a tap, or by Gmail's verification arriving later): go Home and
+  // celebrate. App shows the message, then starts the tour.
+  const wasDone = useRef(allDone);
+  useEffect(() => {
+    if (allDone && !wasDone.current) {
+      const d = useStore.getState().data;
+      const first = !d.mailboxes.some(m => m.id !== mb.id && !m.sample && (m.itemCount > 0 || !!m.connected || !!m.setup?.includes('filter')));
+      window.dispatchEvent(new CustomEvent('navras:setup-success', { detail: { label: mb.label, address: mb.address, first } }));
       useStore.setState({ route: { name: 'today' }, history: [] });
     }
-  };
-  const allDone = steps.every(x => x.done);
+    wasDone.current = allDone;
+  }, [allDone]); // eslint-disable-line react-hooks/exhaustive-deps
   const [again, setAgain] = useState(false);
   if (allDone && !again) {
     return (

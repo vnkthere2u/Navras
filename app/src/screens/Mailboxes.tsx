@@ -142,7 +142,7 @@ export function MailboxDetail({ id }: { id: string }) {
   const ignored = senders.filter(s => s.decision === 'ignore').map(s => s.sender);
   const manual = mb.mode === 'manual';
 
-  const setupDone = !!mb.connected || mb.itemCount > 0 || !!mb.setup?.includes('test') || !!mb.setup?.includes('filter');
+  const setupDone = !!mb.connected || mb.itemCount > 0 || !!mb.setup?.includes('test') || (!!mb.setup?.includes('filter') && (mb.provider !== 'gmail' || !!mb.setup?.includes('confirm')));
 
   return (
     <Screen title={mb.label} subtitle={mb.address}>

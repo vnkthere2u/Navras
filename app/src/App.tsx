@@ -14,6 +14,7 @@ captureLinkFromUrl();
 import { QuickTell } from './components/QuickTell';
 import { Backdrop } from './components/Backdrop';
 import { Tour } from './components/Tour';
+import { SetupSuccess, type SetupSuccessInfo } from './components/SetupSuccess';
 import { setupState } from './lib/setup';
 import { Money } from './screens/Money';
 import { Investments } from './screens/Investments';
@@ -44,6 +45,18 @@ export default function App() {
   const boot = useStore(s => s.boot);
   const [adding, setAdding] = useState(false);
   const [sharedText, setSharedText] = useState<string | null>(null);
+  const [success, setSuccess] = useState<SetupSuccessInfo | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setSuccess((e as CustomEvent<SetupSuccessInfo>).detail);
+    window.addEventListener('navras:setup-success', on);
+    return () => window.removeEventListener('navras:setup-success', on);
+  }, []);
+  const closeSuccess = () => {
+    const first = success?.first;
+    setSuccess(null);
+    // First inbox connected: start the tour now, even if it was skipped earlier (e.g. it opened mid-setup).
+    if (first) useStore.getState().update(d => { d.settings.tourDone = false; d.settings.tourReplay = true; }).then(() => useStore.setState({ route: { name: 'today' }, history: [] }));
+  };
 
   useEffect(() => { boot(); }, [boot]);
   useEffect(() => { if (justUpdated()) setTimeout(() => useStore.getState().toast('Navras updated to the latest version'), 1500); }, []);
@@ -162,7 +175,8 @@ export default function App() {
       <Backdrop />
       <div key={route.name + ('id' in route ? route.id : '')} className="fade relative z-10">{screen}</div>
       <TabBar onAdd={() => setAdding(true)} />
-      {!data.settings.tourDone && !['mailbox', 'addMailbox'].includes(route.name) && (data.settings.tourReplay || (setupState(data).done && !data.settings.demo)) && <Tour />}
+      {success && <SetupSuccess info={success} onClose={closeSuccess} />}
+      {!success && !data.settings.tourDone && !['mailbox', 'addMailbox'].includes(route.name) && (data.settings.tourReplay || (setupState(data).done && !data.settings.demo)) && <Tour />}
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
       {sharedText != null && <QuickTell initial={sharedText} shared={!!sharedText} onClose={() => setSharedText(null)} />}
       <Toasts />
