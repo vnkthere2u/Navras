@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { sameTrip, mergeTrip } from './ingest/flights';
-import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem } from './types';
+import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem, UpdateEntry } from './types';
 import { STATUS_RANK } from './ingest/orders';
 import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice, clearBase, clearPendingLink, type SyncConfig } from './sync';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
@@ -9,7 +9,8 @@ import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, type IngestR
 import { convertEntity } from './convert';
 import { ruleCandidates } from './ingest/pwrule';
 import type { SectionId, EntityType } from './types';
-import { fxFromRates } from './money';
+import { fxFromRates, fmtMoney } from './money';
+import { shortDate } from './format';
 import { lastStats, registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain } from './ingest/extract';
@@ -22,7 +23,7 @@ export type Route =
   | { name: 'today' } | { name: 'money' } | { name: 'investments' } | { name: 'bills' } | { name: 'subscriptions' }
   | { name: 'travel' } | { name: 'health' } | { name: 'people' } | { name: 'notes' } | { name: 'more' }
   | { name: 'mailboxes' } | { name: 'addMailbox' } | { name: 'mailbox'; id: string } | { name: 'inbox' }
-  | { name: 'settings' } | { name: 'privacy' } | { name: 'lab' } | { name: 'profile' } | { name: 'orders' } | { name: 'timeline' } | { name: 'calendar' } | { name: 'shared'; id?: string };
+  | { name: 'settings' } | { name: 'privacy' } | { name: 'lab' } | { name: 'profile' } | { name: 'orders' } | { name: 'timeline' } | { name: 'calendar' } | { name: 'updates' } | { name: 'shared'; id?: string };
 
 interface Toast { id: number; text: string; tone?: 'ok' | 'warn' | 'err' }
 
@@ -81,15 +82,23 @@ interface State {
 
 const clone = <T,>(v: T): T => structuredClone(v);
 
-/** Pending draft → typed collection item. */
-function commit(d: VaultData, p: PendingItem) {
+type Change = Omit<UpdateEntry, 'id' | 'at' | 'from'>;
+const ORDER_LABEL: Record<string, string> = { ordered: 'Ordered', shipped: 'Shipped', out_for_delivery: 'Out for delivery', delivered: 'Delivered', cancelled: 'Cancelled', returned: 'Returned', refunded: 'Refunded', delayed: 'Delayed' };
+const amtDue = (amount?: number, cur?: string, due?: string, word = 'due') => [amount != null ? fmtMoney(amount, cur ?? 'INR') : '', due ? `${word} ${shortDate(due)}` : ''].filter(Boolean).join(' · ') || undefined;
+
+/** Pending draft → typed collection item. Returns what changed, for the Updates history. */
+export function commit(d: VaultData, p: PendingItem): Change | undefined {
   const base = { id: randomId(), source: p.source, createdAt: new Date().toISOString() };
   const e = p.entity.data;
+  let ch: Change | undefined;
+  const C = (kind: Change['kind'], route: string, itemId: string, title: string, detail?: string, tab?: [string, string]) => { ch = { kind, route, itemId, title, detail, tab }; };
   switch (p.entity.type) {
     case 'card': {
       const existing = d.cards.find(c => c.institution === e.institution && c.last4 && c.last4 === e.last4);
       if (existing) Object.assign(existing, Object.fromEntries(Object.entries(e).filter(([, v]) => v != null)), { source: p.source, paid: false });
       else d.cards.push({ ...base, kind: 'credit_card', ...e } as Card);
+      const c = existing ?? d.cards[d.cards.length - 1];
+      C(existing ? 'changed' : 'new', 'money', c.id, `${c.institution}${c.last4 ? ` ••${c.last4}` : ''} statement`, amtDue(c.outstanding, c.currency, c.dueDate));
       break;
     }
     case 'bill': {
@@ -99,20 +108,24 @@ function commit(d: VaultData, p: PendingItem) {
       // A payment confirmation settles the matching unpaid bill instead of adding a new one.
       if (e.paid) {
         const open = d.bills.filter(b => !b.paid && same(b)).sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))[0];
-        if (open) { open.paid = true; open.paidBy = 'mail'; break; }
+        if (open) { open.paid = true; open.paidBy = 'mail'; C('paid', 'bills', open.id, `${open.payee} bill paid`, amtDue(open.amount, open.currency)); break; }
       }
       // The same bill again (reminder, duplicate forward): update it rather than add a twin.
       const twin = d.bills.find(b => same(b) && (near(b.dueDate, e.dueDate) || (!e.dueDate && b.amount === e.amount)));
-      if (twin) { Object.assign(twin, Object.fromEntries(Object.entries(e).filter(([, v]) => v != null)), { source: p.source }); break; }
+      if (twin) { Object.assign(twin, Object.fromEntries(Object.entries(e).filter(([, v]) => v != null)), { source: p.source }); C('changed', 'bills', twin.id, `${twin.payee} bill updated`, amtDue(twin.amount, twin.currency, twin.dueDate)); break; }
       // A newer cycle of a repeating bill: the new one carries the repeat, so the old one stops projecting.
       for (const b of d.bills) if (same(b) && b.dueDate && e.dueDate && b.dueDate < e.dueDate && b.recurring && b.recurring !== 'none') b.recurring = 'none';
-      d.bills.push({ ...base, category: 'other', recurring: 'none', ...e } as Bill);
+      const nb = { ...base, category: 'other', recurring: 'none', ...e } as Bill;
+      d.bills.push(nb);
+      C(nb.paid ? 'paid' : 'new', 'bills', nb.id, nb.paid ? `${nb.payee} bill paid` : `New bill: ${nb.payee}`, amtDue(nb.amount, nb.currency, nb.paid ? undefined : nb.dueDate));
       break;
     }
     case 'subscription': {
       const existing = d.subscriptions.find(s => s.merchant.toLowerCase() === String(e.merchant).toLowerCase());
       if (existing) Object.assign(existing, Object.fromEntries(Object.entries(e).filter(([, v]) => v != null)));
       else d.subscriptions.push({ ...base, cycle: 'unknown', active: true, ...e } as Subscription);
+      const sb = existing ?? d.subscriptions[d.subscriptions.length - 1];
+      C(existing ? 'changed' : 'new', 'subscriptions', sb.id, existing ? `${sb.merchant} subscription updated` : `New subscription: ${sb.merchant}`, amtDue(sb.amount, sb.currency, sb.renewsOn, 'renews'));
       break;
     }
     case 'holding': {
@@ -125,15 +138,19 @@ function commit(d: VaultData, p: PendingItem) {
         if (!existing.costUnknown) existing.invested += fields.invested ?? 0;
         existing.transactions = [...(existing.transactions ?? []), ...(fields.transactions ?? [])];
         if (fields.price) { existing.price = fields.price; existing.pricedAt = fields.pricedAt ?? existing.pricedAt; }
+        C('changed', 'investments', existing.id, `${existing.name}: new transaction`, fields.units ? `${fields.units > 0 ? '+' : ''}${fields.units} units` : undefined, ['navras.investTab', 'holdings']);
       } else if (existing) {
         // Statement: absolute position as of the statement date.
         if (!existing.asOf || !fields.asOf || fields.asOf >= existing.asOf) {
           Object.assign(existing, Object.fromEntries(Object.entries(fields).filter(([k, v]) => v != null && !(k === 'invested' && fields.costUnknown))), { source: p.source });
           if (!fields.costUnknown) existing.costUnknown = false;
           if (fields.transactions?.length) existing.transactions = fields.transactions;
+          C('changed', 'investments', existing.id, `${existing.name} updated from statement`, `${existing.units} units`, ['navras.investTab', 'holdings']);
         }
       } else if ((fields.units ?? 0) > 0) {
-        d.holdings.push({ ...base, ...fields } as Holding);
+        const nh = { ...base, ...fields } as Holding;
+        d.holdings.push(nh);
+        C('new', 'investments', nh.id, `New holding: ${nh.name}`, `${nh.units} units`, ['navras.investTab', 'holdings']);
       }
       break;
     }
@@ -144,12 +161,15 @@ function commit(d: VaultData, p: PendingItem) {
         if (e.legs?.length || e.status === 'cancelled') { mergeTrip(existing, e, p.source.receivedAt ?? new Date().toISOString()); existing.source = p.source; }
         else for (const [k, v] of Object.entries(e)) if (v != null && (existing as any)[k] == null) (existing as any)[k] = v;
         if (e.status === 'cancelled') existing.status = 'cancelled';
+        if (e.status === 'cancelled') C('cancelled', 'travel', existing.id, `Trip cancelled: ${existing.title}`);
+        else if (e.legs?.length) C('changed', 'travel', existing.id, `Trip updated: ${existing.title}`, existing.legs?.[0]?.depart ? shortDate(existing.legs[0].depart) : undefined);
         break;
       }
-      d.trips.push({ ...base, ...e } as Trip); break;
+      { const nt = { ...base, ...e } as Trip; d.trips.push(nt); C('new', 'travel', nt.id, `Trip booked: ${nt.title}`, nt.legs?.[0]?.depart ? shortDate(nt.legs[0].depart) : undefined); }
+      break;
     }
-    case 'person': d.people.push({ ...base, ...e } as Person); break;
-    case 'note': d.notes.push({ ...base, body: '', ...e } as Note); break;
+    case 'person': { const np = { ...base, ...e } as Person; d.people.push(np); C('new', 'people', np.id, `Added ${np.name}`); break; }
+    case 'note': { const nn = { ...base, body: '', ...e } as Note; d.notes.push(nn); C('new', 'notes', nn.id, `Note: ${nn.title}`, undefined, ['navras.notesTab', 'notes']); break; }
     case 'order': {
       d.orders ??= [];
       const at = p.source.receivedAt ?? new Date().toISOString();
@@ -160,16 +180,27 @@ function commit(d: VaultData, p: PendingItem) {
         const newer = at >= existing.statusAt || STATUS_RANK[e.status as Order['status']] > STATUS_RANK[existing.status];
         for (const k of ['expected', 'courier', 'trackingNo', 'trackUrl', 'amount', 'currency', 'orderId'] as const) if (e[k] != null && (newer || existing[k] == null)) (existing as any)[k] = e[k];
         if (existing.items.length < 4 || /^(order|your order)/i.test(existing.items)) existing.items = e.items;
+        const was = existing.status;
         if (newer) { existing.status = e.status; existing.statusAt = at; }
+        if (existing.status !== was) C('status', 'orders', existing.id, `${ORDER_LABEL[existing.status] ?? existing.status}: ${existing.items}`, [existing.merchant, existing.expected && !['delivered', 'cancelled', 'refunded', 'returned'].includes(existing.status) ? `arriving ${shortDate(existing.expected)}` : ''].filter(Boolean).join(' · '));
         if (!existing.history.some(h => h.status === e.status)) existing.history = [...existing.history, { status: e.status, at }].sort((a, b) => a.at.localeCompare(b.at));
         existing.source = p.source;
       } else {
-        d.orders.push({ ...base, ...e, statusAt: at, history: [{ status: e.status, at }] } as Order);
+        const no = { ...base, ...e, statusAt: at, history: [{ status: e.status, at }] } as Order;
+        d.orders.push(no);
+        C(no.status === 'ordered' ? 'new' : 'status', 'orders', no.id, `${ORDER_LABEL[no.status] ?? 'Order'}: ${no.items}`, [no.merchant, no.expected ? `arriving ${shortDate(no.expected)}` : ''].filter(Boolean).join(' · '));
       }
       break;
     }
     case 'locked': break;
   }
+  return ch;
+}
+
+/** Add to the Updates history (newest first; 6 months, at most 500). */
+export function addUpdate(d: VaultData, c: Change, from?: string) {
+  const cutoff = new Date(Date.now() - 183 * 864e5).toISOString();
+  d.updates = [{ id: randomId(), at: new Date().toISOString(), from, ...c }, ...(d.updates ?? [])].filter(u => u.at >= cutoff).slice(0, 500);
 }
 
 /** Keep ignored items for 90 days (max 100) so they can be restored from Review → Ignored. */
@@ -179,11 +210,14 @@ function parkIgnored(d: VaultData, items: PendingItem[]) {
 }
 
 function applyResult(d: VaultData, r: IngestResult, mailboxId?: string) {
-  r.autoCommit.forEach(p => commit(d, p));
+  for (const p of r.autoCommit) { const c = commit(d, p); if (c) addUpdate(d, c, p.source.sender); }
   if (r.ignoredItems?.length) parkIgnored(d, r.ignoredItems);
   // New senders (and share-sheet files) wait in the review tray until the user confirms.
   for (const p of r.items) {
-    if (!d.pending.some(x => x.source.messageId && x.source.messageId === p.source.messageId && x.summary === p.summary)) d.pending.unshift(p);
+    if (!d.pending.some(x => x.source.messageId && x.source.messageId === p.source.messageId && x.summary === p.summary)) {
+      d.pending.unshift(p);
+      if (!p.locked) addUpdate(d, { kind: 'review', route: 'inbox', title: `Waiting for you in Review: ${p.summary}`, detail: 'New sender: tap to keep or ignore' }, p.source.sender);
+    }
   }
   if (r.learnedPassword?.pattern) {
     const s = d.senders.find(x => x.sender === r.learnedPassword!.sender);
@@ -672,7 +706,7 @@ export const useStore = create<State>((set, get) => ({
       const sampleMb = d.mailboxes.filter(m => (m as any).sample);
       n += sampleMb.length;
       d.mailboxes = d.mailboxes.filter(m => !(m as any).sample);
-      if (d.settings.demo) { d.history = []; d.senders = d.senders.filter(s => !(s as any).sample); d.log = []; }
+      if (d.settings.demo) { d.history = []; d.senders = d.senders.filter(s => !(s as any).sample); d.log = []; d.updates = []; }
       // The sample profile (Aarav Kapoor) must not be used to open your real statements.
       if (d.identity.pan === 'ABCPK1234F' || d.identity.fullName === 'Aarav Kapoor') d.identity = { gender: undefined };
       d.settings.demo = false;
@@ -716,6 +750,7 @@ export const useStore = create<State>((set, get) => ({
     }
     set({ syncing: true });
     let total = 0;
+    const startedAt = new Date().toISOString();
     try {
       for (const mb of data.mailboxes) {
         if (!mb.relayToken || !mb.privateKeyJwk || mb.status === 'revoked') continue;
@@ -730,7 +765,9 @@ export const useStore = create<State>((set, get) => ({
         healthCheck(d);
         for (const m of d.mailboxes) { const st = lastStats[m.alias]; if (st) m.relay = { received: st.received ?? 0, last: st.last, rejected: st.rejected, reason: st.reason, checkedAt: new Date().toISOString() }; }
       });
-      if (total || !silent) get().toast(total ? `${total} new email${total > 1 ? 's' : ''} processed on this phone` : 'All mailboxes up to date');
+      const fresh = (get().data.updates ?? []).filter(u => !u.seen && u.at >= startedAt);
+      if (fresh.length) get().toast(fresh.length === 1 ? `Update: ${fresh[0].title}` : `${fresh.length} updates: ${fresh[0].title} and more`, 'ok');
+      else if (total || !silent) get().toast(total ? `${total} new email${total > 1 ? 's' : ''} processed: nothing new to show` : 'All mailboxes up to date');
     } catch (e: any) {
       if (!silent) get().toast(`Sync failed: ${e.message}`, 'err');
     } finally {

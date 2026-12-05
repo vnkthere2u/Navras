@@ -346,6 +346,20 @@ export interface Settings {
   demo: boolean;
 }
 
+/** Something an email added or changed, kept as a history the user can look back on. */
+export interface UpdateEntry {
+  id: string;
+  at: string;                                 // when Navras processed it
+  kind: 'new' | 'changed' | 'paid' | 'status' | 'cancelled' | 'review';
+  route: string;                              // screen to open (a section id, or 'inbox' for Review)
+  itemId?: string;                            // item to bring into view on that screen
+  tab?: [string, string];                     // sessionStorage key/value for the screen's tab
+  title: string;
+  detail?: string;
+  from?: string;                              // sender / inbox it came from
+  seen?: boolean;                             // dismissed from Today (still kept in the history)
+}
+
 export interface VaultData {
   version: 1;
   mailboxes: Mailbox[];
@@ -369,6 +383,7 @@ export interface VaultData {
   identity: IdentityProfile;
   settings: Settings;
   log: { at: string; text: string; kind: 'info' | 'blocked' | 'error' }[];
+  updates?: UpdateEntry[];
   history: { date: string; value: number; invested: number }[]; // daily portfolio snapshots
   prices?: { day: string; at: string; nav?: string; eq?: string };   // market day last refreshed for (once a day, after close)
   fx?: { inrPer: Record<string, number>; at: string; source: 'live' | 'fallback' };

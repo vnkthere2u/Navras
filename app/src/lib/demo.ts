@@ -129,6 +129,15 @@ export function demoVault(): VaultData {
     { id: 'o3', merchant: 'Swiggy', items: 'Dinner from Meghana Foods', status: 'delivered', statusAt: `${at(-1)}T15:30:00Z`, expected: at(-1), amount: 642, currency: 'INR', kind: 'food', history: [{ status: 'ordered', at: `${at(-1)}T14:50:00Z` }, { status: 'delivered', at: `${at(-1)}T15:30:00Z` }], createdAt: now, source: src('m1', 'Swiggy <noreply@swiggy.in>', 'Your Swiggy order was delivered', -1) },
     { id: 'o4', merchant: 'IKEA', orderId: 'IK99812', items: 'MALM bed frame', status: 'ordered', statusAt: `${at(-1)}T10:00:00Z`, expected: at(6), amount: 15990, currency: 'INR', kind: 'shopping', history: [{ status: 'ordered', at: `${at(-1)}T10:00:00Z` }], createdAt: now, source: src('m3', 'IKEA <noreply@ikea.in>', 'Order confirmation IK99812', -1) }
   ];
+  // A few sample entries for Today's "Latest updates" and the Updates history.
+  const ago = (min: number) => new Date(Date.now() - min * 60000).toISOString();
+  v.updates = [
+    { id: 'u1', at: ago(12), kind: 'status', route: 'orders', itemId: 'o1', title: 'Out for delivery: boAt Airdopes 141', detail: 'Amazon', from: 'Amazon.in' },
+    { id: 'u2', at: ago(95), kind: 'changed', route: 'travel', itemId: 't1', title: 'Trip updated: Bengaluru → Delhi · return', detail: 'new departure time', from: 'IndiGo' },
+    { id: 'u3', at: ago(60 * 20), kind: 'status', route: 'orders', itemId: 'o2', title: 'Shipped: Levi’s 511 Slim Jeans', detail: 'Myntra', from: 'Myntra' },
+    { id: 'u4', at: ago(60 * 26), kind: 'new', route: 'bills', itemId: 'b1', title: 'New bill: BESCOM Electricity', detail: '₹3,240 · due in 2 days', from: 'BESCOM', seen: true },
+    { id: 'u5', at: ago(60 * 50), kind: 'paid', route: 'bills', itemId: 'b2', title: 'ACT Fibernet bill paid', detail: '₹1,179', from: 'ACT', seen: true }
+  ];
   v.identity.gender = 'male';
   // Every sample record carries a SAMPLE tag so it is never confused with real data.
   for (const s of v.subscriptions) { s.validTill = s.renewsOn; s.autoRenew = true; }

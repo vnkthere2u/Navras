@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck, CalendarDays } from 'lucide-react';
+import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck, CalendarDays, Bell } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
 import { buildTimeline, snapshot } from '../lib/timeline';
 import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, addDays, ampm, ticketTime, pct } from '../lib/format';
@@ -20,6 +20,7 @@ import { arrivingToday } from './Orders';
 import { setupState, inboxStatus } from '../lib/setup';
 import { DidYouKnow } from '../components/DidYouKnow';
 import { MarketStrip } from '../components/MarketStrip';
+import { UpdatesCard } from '../components/Updates';
 import { QuickTell, TellBar } from '../components/QuickTell';
 import { Amt, TotalAmt, MoneyText, useApproxInr } from '../components/Amt';
 import { portfolioReturns, isoDay } from '../lib/market';
@@ -128,6 +129,7 @@ export function Today() {
 
   const [allTiles, setAllTiles] = useState(false);
   const shown = allTiles ? actions : actions.slice(0, 6);
+  const unseen = (data.updates ?? []).filter(u => !u.seen).length;
   const empty = !data.mailboxes.length && !data.cards.length && !data.holdings.length && !data.notes.length;
 
   return (
@@ -136,12 +138,16 @@ export function Today() {
       <div className="flex items-center justify-between gap-2 px-5 pt-3">
         <div className="flex min-w-0 items-center gap-2.5">
           <NavrasMark size={30} />
-          <span className="serif truncate text-[25px] leading-none max-[340px]:hidden">Navras</span>
+          <span className="serif truncate text-[25px] leading-none max-[440px]:hidden">Navras</span>
           {data.settings.demo && <SampleTag />}
         </div>
         <div className="flex shrink-0 gap-2">
           {sos.visible && !sos.senior && <SosButton compact />}
           <button onClick={() => go({ name: 'profile' })} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Profile"><UserRound size={18} /></button>
+          <button onClick={() => go({ name: 'updates' })} className="pressable relative grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Updates">
+            <Bell size={18} />
+            {unseen > 0 && <span className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-[#B4441C] px-1 text-[10.5px] font-bold text-white ring-2 ring-[#F6F1EC]">{unseen}</span>}
+          </button>
           <button onClick={() => go({ name: 'inbox' })} className="pressable relative grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="New sources">
             <Inbox size={18} />
             {data.pending.length > 0 && <span className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-[#B4441C] px-1 text-[10.5px] font-bold text-white ring-2 ring-[#F6F1EC]">{data.pending.length}</span>}
@@ -211,6 +217,8 @@ export function Today() {
           </div>
         )}
         {actions.length > 6 && <button onClick={() => setAllTiles(v => !v)} className="kicker pressable block w-full text-center">{allTiles ? 'Show fewer' : `+ ${actions.length - 6} more · show all`}</button>}
+
+        <UpdatesCard />
 
         {/* Key numbers strip */}
         <div className="rise grid grid-cols-3 rounded-[26px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">
