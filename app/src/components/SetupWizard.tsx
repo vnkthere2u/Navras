@@ -9,6 +9,7 @@ import { relayConfirm } from '../lib/gmail';
 import { providerGuide, gmailFilterXml, gmailQuery, RULE_KEYWORDS, RULE_EXCEPTIONS, yahooSearch } from '../lib/filters';
 import { Button, Card, CopyButton, Segmented } from './ui';
 import { isIOS } from './PlatformGuide';
+import { isStandalone } from '../lib/sharelink';
 import { MockThumb, N, mocks, type Mock } from './SetupMocks';
 import type { Mailbox } from '../lib/types';
 
@@ -100,6 +101,21 @@ function Wizard({ steps, onUndo, platform, setPlatform, showPlatform }: { steps:
 let doneFn: (k: string) => void = () => {};
 const StepDone = ({ k, label }: { k: string; label?: string }) => <Button onClick={() => doneFn(k)}><CheckCircle2 size={16} /> {label ?? 'Done — next step'}</Button>;
 
+/** Open a page in the phone's real browser, not the installed app's built-in window, so the user can
+ *  switch between Navras (the steps) and the browser (Gmail) without losing their place. */
+export function openInBrowser(url: string, ios: boolean) {
+  const viaLink = (href: string) => { const a = document.createElement('a'); a.href = href; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); };
+  if (!isStandalone()) { window.open(url, '_blank', 'noopener'); return; }
+  if (ios) {
+    // iOS 17+: x-safari-https:// hands the page to the Safari app. Older iOS ignores it, so fall back.
+    viaLink('x-safari-' + url);
+    setTimeout(() => { if (document.visibilityState === 'visible') window.open(url, '_blank'); }, 1500);
+  } else {
+    const u = new URL(url);
+    viaLink(`intent://${u.host}${u.pathname}${u.search}${u.hash}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(url)};end`);
+  }
+}
+
 function downloadText(name: string, text: string, type = 'application/xml') {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement('a');
@@ -131,7 +147,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
   const g = providerGuide(mb.provider);
   const ios = platform === 'ios';
   const file = `navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-') || 'gmail'}.xml`;
-  const M = mocks(mb.alias, file);
+  const M = mocks(mb.alias, file, ios ? 4 : 3);
   const received = mb.itemCount > 0 || (mb.relay?.received ?? 0) > 0;
   const live = mb.status === 'live' || !!mb.connected || received;
   const manual = mb.mode === 'manual';
@@ -159,28 +175,37 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
 
   let steps: WStep[];
   if (mb.provider === 'gmail') {
-    const openGmail = <Button variant="secondary" onClick={() => window.open(g.settingsUrl, '_blank')}><ExternalLink size={15} /> Open Gmail</Button>;
+    const openGmail = <>
+      <Button variant="secondary" onClick={() => openInBrowser(g.settingsUrl!, ios)}><ExternalLink size={15} /> Open Gmail in {ios ? 'Safari' : 'Chrome'}</Button>
+      <CopyButton text={g.settingsUrl!} label="Copy Gmail link" />
+    </>;
     steps = [
       copyStep,
       {
         key: 'desktop', title: 'Open Gmail in desktop view', done: s.has('desktop') || s.has('forward') || live || !!mb.verification, manual: true, doneLabel: 'Done, I see Gmail settings',
-        mocks: ios ? [M.iosPopups, M.safariDesktop] : [M.chromeDesktop],
+        mocks: ios ? [M.iosPopups, M.safariDesktop, M.gmailGear] : [M.chromeDesktop, M.gmailGear],
         body: <>
           <p className="mb-2">The Gmail app has no forwarding settings, so this is done once in the browser.</p>
           {ios ? (
             <ol className="space-y-2">
               <Li n={1}>One time only: open the iPhone <b>Settings</b> app → <b>Apps</b> → <b>Safari</b> → switch <b>Block Pop-ups</b> off. Gmail needs a pop-up to confirm it’s you.</Li>
-              <Li>Come back here and tap <b>Open Gmail</b> below. It opens in Safari. Sign in to <b>{mb.address}</b> if asked.</Li>
+              <Li>Come back here and tap <b>Open Gmail in Safari</b> below. Sign in to <b>{mb.address}</b> if asked.</Li>
               <Li n={2}>Tap <b>aA</b> in the address bar (on newer iPhones, tap <b>⋯</b> first).</Li>
-              <Li n={3}>Tap <b>Request Desktop Website</b>. Gmail’s settings page opens. It looks small: pinch to zoom.</Li>
+              <Li n={3}>Tap <b>Request Desktop Website</b>. Gmail now looks like it does on a computer. It looks small: pinch to zoom.</Li>
+              <Li n={4}>If you see your inbox instead of Settings, tap the <b>⚙ gear</b> at the top right.</Li>
+              <Li n={5}>Tap <b>See all settings</b>.</Li>
             </ol>
           ) : (
             <ol className="space-y-2">
-              <Li>Tap <b>Open Gmail</b> below. It opens in Chrome. Sign in to <b>{mb.address}</b> if asked. (If the Gmail app opens instead, open <b>Chrome</b> and type <b>mail.google.com</b>.)</Li>
+              <Li>Tap <b>Open Gmail in Chrome</b> below. Sign in to <b>{mb.address}</b> if asked. (If the Gmail app opens instead, open <b>Chrome</b> yourself, tap the address bar and paste the Gmail link: <b>Copy Gmail link</b> below.)</Li>
               <Li n={1}>Tap <b>⋮</b> at the top right of Chrome.</Li>
-              <Li n={2}>Tick <b>Desktop site</b>. Gmail’s settings page opens. It looks small: pinch to zoom.</Li>
+              <Li n={2}>Tick <b>Desktop site</b>. Gmail now looks like it does on a computer. It looks small: pinch to zoom.</Li>
+              <Li n={3}>If you see your inbox instead of Settings, tap the <b>⚙ gear</b> at the top right.</Li>
+              <Li n={4}>Tap <b>See all settings</b>.</Li>
             </ol>
           )}
+          <div className="mt-2.5 rounded-xl bg-[#DDE8F6]/70 px-3 py-2 text-[12px] leading-relaxed text-[#1D3A5F]"><b>Keep both open.</b> Gmail opens in {ios ? 'Safari' : 'Chrome'}, separate from Navras. To read the next step, switch back to Navras ({ios ? 'swipe up from the bottom edge and pause, or tap “◀ Navras” at the top left' : 'tap the square/recent-apps button, or swipe up and hold'}), then switch back to {ios ? 'Safari' : 'Chrome'}. Both stay exactly where you left them, and Navras remembers your ticks.
+            {ios && <> If Gmail opened inside a window over Navras instead, tap <b>Copy Gmail link</b>, open the <b>Safari</b> app and paste it into the address bar.</>}</div>
           <Note>The sign-in page is Google’s own. Navras never asks for or sees your password.</Note>
           {ios && <p className="mt-2 text-[11.5px] text-[#6E675D]">Using Chrome on iPhone? Tap <b>⋯</b> → <b>Request Desktop Site</b>.</p>}
         </>,
@@ -201,7 +226,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
           {ios && <Note>A <b>blank page</b> after Proceed usually means it worked. Close that tab and come back to Navras.</Note>}
           <p className="mt-2 text-[11.5px] text-[#6E675D]">This step ticks itself when Gmail’s confirmation reaches Navras.</p>
         </>,
-        actions: <Button variant="secondary" onClick={() => window.open(g.settingsUrl, '_blank')}><ExternalLink size={15} /> Open Gmail forwarding settings</Button>
+        actions: <Button variant="secondary" onClick={() => openInBrowser(g.settingsUrl!, ios)}><ExternalLink size={15} /> Open Gmail forwarding settings</Button>
       },
       {
         key: 'confirm', title: 'Confirm the address', done: s.has('confirm') || live,
@@ -279,7 +304,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
           {/Navras address/i.test(text) && !/Yahoo search/i.test(text) && <div className="mt-2"><CopyButton text={mb.alias} label="Copy Navras address" /></div>}
           {/code appears here/i.test(text) && mb.verification?.code && <p className="mt-2">Code: <span className="num font-mono text-[15px] font-bold tracking-widest">{mb.verification.code}</span> <CopyButton text={mb.verification.code} /></p>}
         </>,
-        actions: i === 0 && g.settingsUrl ? <Button variant="secondary" onClick={() => window.open(g.settingsUrl, '_blank')}><ExternalLink size={15} /> Open {g.name}</Button> : undefined
+        actions: i === 0 && g.settingsUrl ? <Button variant="secondary" onClick={() => openInBrowser(g.settingsUrl!, isIOS())}><ExternalLink size={15} /> Open {g.name}</Button> : undefined
       })),
       testStep
     ];

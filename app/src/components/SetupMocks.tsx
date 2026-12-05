@@ -96,7 +96,7 @@ const GHead = () => (
 );
 const Btn = ({ children, blue }: { children: ReactNode; blue?: boolean }) => <span className={`inline-block rounded px-2 py-1 text-[10px] font-semibold ${blue ? 'bg-[#1a73e8] text-white' : 'border border-[#dadce0] bg-white text-[#3c4043]'}`}>{children}</span>;
 
-export const mocks = (alias: string, file: string) => {
+export const mocks = (alias: string, file: string, gear = 3) => {
   const short = alias.length > 26 ? alias.slice(0, 24) + '…' : alias;
   return {
     chromeDesktop: {
@@ -144,6 +144,30 @@ export const mocks = (alias: string, file: string) => {
               <div className="flex justify-between px-3 py-2"><span>Downloads</span><span className="text-[#8e8e93]">›</span></div>
             </div>
             <div className="mx-3 mt-2 text-[9.5px] text-[#8e8e93]">Switch Block Pop-ups OFF (grey).</div>
+          </div>
+        </Frame>
+      )
+    },
+    gmailGear: {
+      title: 'Gmail (desktop view): ⚙ → See all settings', h: 330,
+      render: () => (
+        <Frame h={330}>
+          <div className="flex items-center gap-2 border-b border-[#e0e0e0] px-2 py-1.5">
+            <span className="text-[12px]">☰</span><span className="text-[13px] font-bold text-[#d93025]">M</span><span className="text-[11px]">Gmail</span>
+            <span className="flex-1 truncate rounded-full bg-[#eaf1fb] px-2 py-0.5 text-[9px] text-[#5f6368]">Search mail</span>
+            <Mark n={gear}><span className="px-0.5 text-[13px]">⚙</span></Mark>
+            <span className="h-4 w-4 rounded-full bg-[#1a73e8]" />
+          </div>
+          <div className="flex">
+            <div className="w-[68px] space-y-1.5 p-2 text-[9px] text-[#5f6368]"><div className="rounded-full bg-[#c2e7ff] px-1.5 py-0.5 font-bold text-[#202124]">Inbox</div><div>Starred</div><div>Sent</div><div>Drafts</div></div>
+            <div className="flex-1 opacity-50"><Lines n={6} /></div>
+          </div>
+          <div className="absolute right-1.5 top-9 w-[150px] rounded-lg bg-white p-2 text-[10px] shadow-[0_4px_18px_rgba(0,0,0,.3)]">
+            <div className="font-bold">Quick settings</div>
+            <div className="mt-1.5"><Mark n={gear + 1} block><span className="block rounded bg-[#eaf1fb] px-2 py-1 text-center font-semibold text-[#0b57d0]">See all settings</span></Mark></div>
+            <div className="mt-2 text-[9px] text-[#5f6368]">Density</div>
+            <div className="text-[9px] text-[#5f6368]">○ Default ○ Comfortable</div>
+            <div className="mt-1 text-[9px] text-[#5f6368]">Theme</div>
           </div>
         </Frame>
       )
