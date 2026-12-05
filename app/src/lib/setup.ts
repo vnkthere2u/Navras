@@ -1,12 +1,25 @@
 import type { VaultData } from './types';
 
+type MB = VaultData['mailboxes'][number];
+
+/** One answer, used everywhere, to "is this inbox set up?": mail has arrived, or the user finished
+ *  every setup step (for Gmail that includes the verified forwarding address). */
+export const inboxReady = (m: MB) => m.itemCount > 0 || !!m.connected || (!!m.setup?.includes('filter') && (m.provider !== 'gmail' || !!m.setup?.includes('confirm'))) || !!m.setup?.includes('test');
+
+/** The status to show for an inbox, consistent with inboxReady. */
+export function inboxStatus(m: MB): 'live' | 'silent' | 'pending' | 'revoked' {
+  if (m.status === 'revoked') return 'revoked';
+  if (!inboxReady(m)) return 'pending';
+  return m.status === 'silent' ? 'silent' : 'live';
+}
+
 /** The two things a new user must finish: their profile, and one linked inbox. */
 export function setupState(d: VaultData) {
   const profile = !!(d.identity.fullName?.trim() && (d.identity.dob || d.identity.gender));
   const realInboxes = d.mailboxes.filter(m => !m.sample && m.status !== 'revoked');
   // An inbox counts as set up once mail arrives or the user finishes the setup steps, not when
   // Gmail's confirmation lands half-way through (that used to pop the tour up mid-setup).
-  const ready = (m: VaultData['mailboxes'][number]) => m.itemCount > 0 || !!m.connected || (!!m.setup?.includes('filter') && (m.provider !== 'gmail' || !!m.setup?.includes('confirm'))) || !!m.setup?.includes('test');
+  const ready = inboxReady;
   const inbox = realInboxes.some(ready);
   const pendingInbox = realInboxes.find(m => !ready(m));
   return { profile, inbox, pendingInbox, done: profile && inbox };

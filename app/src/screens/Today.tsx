@@ -17,7 +17,7 @@ import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
-import { setupState } from '../lib/setup';
+import { setupState, inboxStatus } from '../lib/setup';
 import { DidYouKnow } from '../components/DidYouKnow';
 import { MarketStrip } from '../components/MarketStrip';
 import { QuickTell, TellBar } from '../components/QuickTell';
@@ -289,7 +289,7 @@ export function Today() {
         <div className="flex items-center justify-center gap-1.5 pt-2 text-[11.5px] text-[#6E675D]">
           <ShieldCheck size={13} /> Read on this phone · {data.mailboxes.length} inbox{data.mailboxes.length === 1 ? '' : 'es'} linked
         </div>
-        {data.mailboxes.filter(m => m.status === 'pending').map(m => (
+        {data.mailboxes.filter(m => !m.sample && inboxStatus(m) === 'pending').map(m => (
           <button key={m.id} onClick={() => go({ name: 'mailbox', id: m.id })} className="kicker block w-full text-center !text-[#B4441C]">Finish setting up {m.label} →</button>
         ))}
       </div>

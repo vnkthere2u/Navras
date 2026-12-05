@@ -292,6 +292,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
   // celebrate. App shows the message, then starts the tour.
   const wasDone = useRef(allDone);
   useEffect(() => {
+    if (allDone && mb.status === 'pending') useStore.getState().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m && m.status === 'pending') m.status = 'live'; });
     if (allDone && !wasDone.current) {
       const d = useStore.getState().data;
       const first = !d.mailboxes.some(m => m.id !== mb.id && !m.sample && (m.itemCount > 0 || !!m.connected || !!m.setup?.includes('filter')));

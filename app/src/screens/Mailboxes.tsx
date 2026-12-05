@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { MailboxWizard } from '../components/SetupWizard';
+import { inboxReady, inboxStatus } from '../lib/setup';
 import clsx from 'clsx';
 import { Plus, ChevronRight, ShieldCheck, Loader2, Info, Trash2, ArrowRight } from 'lucide-react';
 import { useStore } from '../lib/store';
@@ -42,7 +43,7 @@ export function Mailboxes() {
           <div key={m.id} onClick={() => go({ name: 'mailbox', id: m.id })} className={clsx('pressable flex cursor-pointer items-center gap-3 px-4 py-3.5 active:bg-slate-50', i && 'border-t border-slate-100')}>
             <ProviderBadge provider={m.provider} />
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2"><span className="truncate text-[14.5px] font-semibold">{m.label}</span><Pill tone={STATUS[m.status].tone}>{STATUS[m.status].label}</Pill>{m.sample && <SampleTag />}</div>
+              <div className="flex items-center gap-2"><span className="truncate text-[14.5px] font-semibold">{m.label}</span><Pill tone={STATUS[inboxStatus(m)].tone}>{STATUS[inboxStatus(m)].label}</Pill>{m.sample && <SampleTag />}</div>
               <div className="truncate text-[12px] text-slate-500">{m.address} · {m.mode === 'manual' ? 'manual forwarding' : 'automatic'}</div>
             </div>
             <div className="text-right text-[11.5px] text-slate-400"><div className="num font-semibold text-slate-600">{m.itemCount}</div>{m.lastItemAt ? relDay(m.lastItemAt) : '—'}</div>
@@ -132,7 +133,7 @@ export function MailboxDetail({ id }: { id: string }) {
   const go = useStore(s => s.go);
   const [confirm, setConfirm] = useState(false);
   // While waiting for the provider's confirmation mail, check for it every 15 s.
-  const waiting = !!mb && mb.status === 'pending' && !mb.verification && !!relayUrl;
+  const waiting = !!mb && !inboxReady(mb) && !mb.verification && !!relayUrl;
   useEffect(() => {
     if (!waiting) return;
     const t = setInterval(() => { if (!document.hidden) useStore.getState().syncAll(true).catch(() => {}); }, 15000);
@@ -142,7 +143,7 @@ export function MailboxDetail({ id }: { id: string }) {
   const ignored = senders.filter(s => s.decision === 'ignore').map(s => s.sender);
   const manual = mb.mode === 'manual';
 
-  const setupDone = !!mb.connected || mb.itemCount > 0 || !!mb.setup?.includes('test') || (!!mb.setup?.includes('filter') && (mb.provider !== 'gmail' || !!mb.setup?.includes('confirm')));
+  const setupDone = inboxReady(mb);
 
   return (
     <Screen title={mb.label} subtitle={mb.address}>
@@ -152,7 +153,7 @@ export function MailboxDetail({ id }: { id: string }) {
         <div className="relative">
           <div className="flex items-center justify-between">
             <span className="text-[12px] font-semibold text-white/75">Your private Navras address for this inbox</span>
-            <Pill className="bg-white/20 text-white">{STATUS[mb.status].label}</Pill>
+            <Pill className="bg-white/20 text-white">{STATUS[inboxStatus(mb)].label}</Pill>
           </div>
           <div className="mt-2 font-mono text-[17px] font-semibold break-all">{mb.alias}</div>
           <div className="mt-3 flex gap-2">
