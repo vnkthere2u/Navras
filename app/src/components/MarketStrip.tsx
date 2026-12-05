@@ -14,18 +14,17 @@ export const TICKER_DEFAULT = ['aedinr', 'nifty', 'sensex', 'gold_aed'];
 
 const num = (v: number, dp: number) => v.toLocaleString('en-IN', { minimumFractionDigits: dp, maximumFractionDigits: dp });
 
-function Row({ it }: { it: TickerItem }) {
-  if (it.price == null) return <div className="flex items-baseline justify-between gap-2"><span className="truncate">{it.label}</span><span className="text-[#9A9183]">—</span></div>;
-  const ch = it.prev ? it.price - it.prev : 0;
-  const pc = it.prev ? (ch / it.prev) * 100 : 0;
+function Cell({ it }: { it: TickerItem }) {
+  const has = it.price != null;
+  const ch = has && it.prev ? it.price! - it.prev : 0;
+  const pc = has && it.prev ? (ch / it.prev) * 100 : 0;
   const tone = ch > 0 ? 'text-[#2F6B2A]' : ch < 0 ? 'text-[#B4441C]' : 'text-[#6E675D]';
+  const sign = ch >= 0 ? '+' : '−';
   return (
-    <div className="flex min-w-0 items-baseline justify-between gap-2">
-      <span className="min-w-0 truncate font-semibold text-[#191714]">{it.label}{it.unit && it.unit !== '₹' ? <span className="font-normal text-[#9A9183]"> {it.unit}</span> : ''}</span>
-      <span className="num shrink-0 text-right">
-        <span className="text-[#191714]">{it.unit === '₹' ? '₹' : ''}{num(it.price, it.dp)}</span>{' '}
-        <span className={tone}>{ch >= 0 ? '+' : '−'}{num(Math.abs(ch), it.dp)} ({ch >= 0 ? '+' : '−'}{Math.abs(pc).toFixed(2)}%)</span>
-      </span>
+    <div className="min-w-0 text-center">
+      <div className="truncate text-[10.5px] font-semibold text-[#6E675D]">{it.label}{it.unit && it.unit !== '₹' ? <span className="font-normal text-[#9A9183]"> {it.unit}</span> : ''}</div>
+      <div className="num truncate text-[13px] font-extrabold text-[#191714]">{has ? `${it.unit === '₹' ? '₹' : ''}${num(it.price!, it.dp)}` : '—'}</div>
+      {has && <div className={clsx('num truncate text-[10px] leading-tight', tone)}>{sign}{num(Math.abs(ch), it.dp)}<br />({sign}{Math.abs(pc).toFixed(2)}%)</div>}
     </div>
   );
 }
@@ -51,10 +50,10 @@ export function MarketStrip() {
   const at = snap?.at ? new Date(snap.at) : undefined;
   return (
     <div className="px-2">
-      <div className={clsx('grid gap-x-4 gap-y-1 text-[11.5px] leading-snug text-[#6E675D]', items.length > 1 && 'min-[400px]:grid-cols-2')}>
-        {items.map(it => <Row key={it.id} it={it} />)}
+      <div className="grid gap-x-1.5 gap-y-2 leading-snug" style={{ gridTemplateColumns: `repeat(${Math.min(4, items.length)}, minmax(0, 1fr))` }}>
+        {items.map(it => <Cell key={it.id} it={it} />)}
       </div>
-      <div className="mt-1 text-right text-[9.5px] text-[#9A9183]">
+      <div className="mt-1.5 text-center text-[9.5px] text-[#9A9183]">
         {at ? `Refreshed ${at.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, ${at.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true })} · change vs previous close` : 'Fetching prices…'}
       </div>
     </div>
