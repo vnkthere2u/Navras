@@ -10,6 +10,7 @@ import { medDueOn } from '../lib/notify';
 import { dosesOf, daysLabel } from '../lib/meds';
 import { status as cycleStatus, dayKind, logStart, logEnd, removePeriodAt, skipExpected, PHASE_META, cycleLength, variability } from '../lib/cycle';
 import type { Medicine } from '../lib/types';
+import { takeFocus } from '../lib/search';
 
 export function Health() {
   const gender = useStore(s => s.data.identity.gender);
@@ -27,7 +28,7 @@ export function Health() {
 function Medicines() {
   const data = useStore(s => s.data);
   const update = useStore(s => s.update);
-  const [open, setOpen] = useState<Medicine | null>(null);
+  const [open, setOpen] = useState<Medicine | null>(() => takeFocus(useStore.getState().data.medicines));
   const [editing, setEditing] = useState(false);
   const meds = data.medicines;
   const notes = useMemo(() => data.notes.filter(n => n.color === 'rose'), [data.notes]);

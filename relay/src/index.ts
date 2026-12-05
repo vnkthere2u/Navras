@@ -29,6 +29,7 @@ export interface Env {
 interface AliasRecord { pub: JsonWebKey; tokenHash: string; createdAt: string }
 
 import { buildTicker, type Ticker } from './ticker';
+import { handleSync } from './sync';
 const AMFI_URL = 'https://www.amfiindia.com/spages/NAVAll.txt';
 const AMFI_KEY = 'market/amfi/NAVAll.txt';
 const EQ_KEY = 'market/equity/latest.csv';
@@ -122,7 +123,8 @@ async function cachedOr(env: Env, key: string, maxAgeH: number, refresh: (e: Env
 const cors = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
-  'access-control-allow-headers': 'authorization,content-type',
+  'access-control-allow-headers': 'authorization,content-type,x-base-rev',
+  'access-control-expose-headers': 'x-rev',
   'access-control-max-age': '86400'
 };
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}) =>
@@ -271,6 +273,10 @@ export default {
 
     // Shared items: the phone uploads an already-encrypted package; the key never reaches the
     // server (it travels in the link's #fragment). Kept 30 days, max 20 MB.
+    // /v1/sync/... — end-to-end encrypted copies for linking more devices (see sync.ts).
+    const synced = await handleSync(req, env, parts, cors, { rateLimited: (b, n) => rateLimited(env, req, b, n), overLimit: () => overLimit(env) });
+    if (synced) return synced;
+
     if (parts[1] === 'share' && req.method === 'POST' && !parts[2]) {
       if (await rateLimited(env, req, 'share', 30)) return json({ error: 'rate_limited' }, 429);
       if (await overLimit(env)) return json({ error: 'storage_full' }, 507);

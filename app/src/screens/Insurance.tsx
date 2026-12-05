@@ -10,6 +10,7 @@ import { ShareButton } from '../components/ShareButton';
 import { policyPackage } from '../lib/sharebuild';
 import { RecordView, RecordEditor, dmy, type FieldSpec } from '../components/Records';
 import type { Policy } from '../lib/types';
+import { takeFocus } from '../lib/search';
 
 const KINDS: [Policy['kind'], string][] = [['health', 'Health'], ['life', 'Life'], ['term', 'Term life'], ['motor', 'Motor'], ['home', 'Home'], ['travel', 'Travel'], ['other', 'Other']];
 const FIELDS: FieldSpec[] = [
@@ -54,7 +55,7 @@ export function InsurancePanel() {
   const policies = useStore(s => s.data.policies) ?? [];
   const update = useStore(s => s.update);
   const [edit, setEdit] = useState<Partial<Policy> | null>(null);
-  const [view, setView] = useState<string | null>(null);
+  const [view, setView] = useState<string | null>(() => takeFocus(useStore.getState().data.policies ?? [])?.id ?? null);
   const open = policies.find(p => p.id === view);
   const sorted = [...policies].sort((a, b) => (a.renewal ?? '9').localeCompare(b.renewal ?? '9'));
 

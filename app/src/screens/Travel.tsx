@@ -13,6 +13,7 @@ import { DocFiles } from '../components/Records';
 import { ShareButton } from '../components/ShareButton';
 import { tripPackage } from '../lib/sharebuild';
 import type { FlightLeg, Trip } from '../lib/types';
+import { takeFocus } from '../lib/search';
 
 
 const nowLocal = () => { const d = new Date(); return `${localIso(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
@@ -139,7 +140,7 @@ function TripCard({ t, onOpen }: { t: Trip; onOpen: () => void }) {
 export function Travel() {
   const trips = useStore(s => s.data.trips);
   const update = useStore(s => s.update);
-  const [openId, setOpenId] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<string | null>(() => takeFocus(useStore.getState().data.trips)?.id ?? null);
   const open = trips.find(x => x.id === openId) ?? null;
   const meta = section('travel');
   const t = todayIso();

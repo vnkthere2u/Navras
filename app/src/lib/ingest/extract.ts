@@ -447,7 +447,7 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
     const money = hints.totalDue ?? ((smart.amountScore ?? 0) >= 8 ? smart.amount : undefined) ?? labeled.totalDue(all, cur) ?? smart.amount ?? labeled.amountPaid(all, cur) ?? largestMoney(all, cur);
     const data = {
       payee: who, category, amount: money?.amount, currency: money?.currency ?? cur, dueDate: hints.dueDate ?? labeled.dueDate(all) ?? smart.dueDate,
-      paid: /payment\s+(?:received|successful)|thank\s+you\s+for\s+(?:your\s+)?payment|has\s+been\s+paid/i.test(all),
+      paid: billPaid(subject, text, hints.dueDate ?? labeled.dueDate(all) ?? smart.dueDate, receivedAt),
       recurring: /month/i.test(all) ? 'monthly' : /annual|yearly/i.test(all) ? 'yearly' : 'none',
       reference: all.match(/(?:account|consumer|policy|customer|CA|loan)\s*(?:no|number|id)\.?\s*[:\-]?\s*([A-Z0-9\-/]{5,20})/i)?.[1]
     };
@@ -461,6 +461,19 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
   }
   if (section === 'investments') return undefined; // handled by the investments extractor
   return { section: 'notes', confidence: 0.2, entity: { type: 'note', data: { title: subject || 'Email', body: text.slice(0, 800) } }, summary: subject || 'Unclassified email' };
+}
+
+/** Is this mail a payment confirmation (rather than a new bill)? Statements routinely print
+ *  "Last payment received", "Thank you for your payment of …" for the previous cycle, so body wording
+ *  only counts when the mail carries no due date still ahead of it. */
+export function billPaid(subject: string, text: string, dueDate?: string, receivedAt?: string): boolean {
+  const PAID = /payment\s+(?:received|successful|confirmation|confirmed)|thank\s+you\s+for\s+(?:your\s+)?payment|has\s+been\s+paid|paid\s+successfully|receipt\s+for\s+(?:your\s+)?payment/i;
+  if (PAID.test(subject)) return true;
+  if (/\b(?:bill|statement|invoice|due|reminder)\b/i.test(subject) && !/receipt|paid/i.test(subject) && dueDate) return false;
+  const body = text.replace(/(?:last|previous|prev\.?)\s+(?:month'?s?\s+)?payment[^\n]{0,60}/gi, ' ');
+  if (!PAID.test(body)) return false;
+  const day = (receivedAt ?? new Date().toISOString()).slice(0, 10);
+  return !(dueDate && dueDate >= day);
 }
 
 /** Classify, then build. Investment emails without parseable data return undefined. */

@@ -1,5 +1,9 @@
 import { useMemo, useState } from 'react';
-import { MessageSquareText, ReceiptText, Bell, NotebookPen, Check, Repeat } from 'lucide-react';
+import { MessageSquareText, ReceiptText, Bell, NotebookPen, Check, Repeat, Search, ChevronRight } from 'lucide-react';
+import { searchVault, focusOn } from '../lib/search';
+import { section } from '../lib/sections';
+import { shortDate } from '../lib/format';
+import type { Route } from '../lib/store';
 import { REPEAT_LABEL } from '../lib/repeat';
 import { useStore } from '../lib/store';
 import { parseQuick } from '../lib/ingest/quick';
@@ -25,6 +29,10 @@ export const EXAMPLES = [
   'Gas cylinder booking in 3 days',
   'Remind me to file taxes by 31 July'
 ];
+/** What people search for (shown alongside the add examples). */
+export const SEARCH_EXAMPLES = ['telecom bills', 'birthdays', 'passport', 'PNR', 'insurance', 'electricity', 'Amazon orders', 'home loan', 'FD'];
+export const searchExampleNow = (offset = 0) => SEARCH_EXAMPLES[(hourIndex() + offset) % SEARCH_EXAMPLES.length];
+
 const hourIndex = () => Math.floor(Date.now() / 3.6e6);
 export const exampleNow = (offset = 0) => EXAMPLES[(hourIndex() + offset) % EXAMPLES.length];
 
@@ -32,6 +40,12 @@ export const exampleNow = (offset = 0) => EXAMPLES[(hourIndex() + offset) % EXAM
 export function QuickTell({ initial = '', shared = false, onClose }: { initial?: string; shared?: boolean; onClose: () => void }) {
   const [text, setText] = useState(initial);
   const items = useMemo(() => parseQuick(text), [text]);
+  const data = useStore(s => s.data);
+  // Search uses the text when it is a single short line.
+  const query = !text.includes('\n') && text.trim().length >= 2 && text.trim().length <= 60 ? text.trim() : '';
+  const hits = useMemo(() => (query ? searchVault(data, query) : []), [data, query]);
+  const plainNote = items.length === 1 && items[0].type !== 'bill' && !items[0].data.remindAt && !items[0].data.expiry;
+  const open = (h: ReturnType<typeof searchVault>[number]) => { focusOn(h); onClose(); useStore.getState().go({ name: h.section } as Route); };
   const save = async () => {
     if (!items.length) return;
     await useStore.getState().addQuick(items, shared ? 'share' : 'manual');
@@ -40,11 +54,31 @@ export function QuickTell({ initial = '', shared = false, onClose }: { initial?:
   };
   return (
     <Sheet open onClose={onClose} title={shared ? 'Shared to Navras' : 'Tell Navras'}>
-      <p className="mb-2 text-[12.5px] text-[#6E675D]">One thing per line. E.g. “{exampleNow(1)}”, “{exampleNow(5)}”, “{exampleNow(9)}”.</p>
-      <textarea autoFocus className="field min-h-[110px] text-[15px]" placeholder="Type, or use the mic on your keyboard…" value={text} onChange={e => setText(e.target.value)} />
-      {items.length > 0 && (
+      <p className="mb-2 text-[12.5px] text-[#6E675D]"><b>Add</b> one thing per line, e.g. “{exampleNow(1)}”, “{exampleNow(5)}”. <b>Search</b> anything you have: “{searchExampleNow()}”, “{searchExampleNow(3)}”, a name or a number.</p>
+      <textarea autoFocus className="field min-h-[96px] text-[15px]" placeholder="Add or search… (or use the mic on your keyboard)" value={text} onChange={e => setText(e.target.value)} />
+      {query && (
+        <div className="mt-3">
+          <div className="mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-[#6E675D]"><Search size={13} /> {hits.length ? `${hits.length}${hits.length === 40 ? '+' : ''} found` : 'Nothing found'}</div>
+          {hits.length > 0 && (
+            <div className="max-h-[42vh] divide-y divide-[#EDE6DB] overflow-y-auto rounded-2xl bg-[#191714]/[.03]">
+              {hits.map(h => (
+                <button key={h.key} onClick={() => open(h)} className="pressable flex w-full items-center gap-3 px-3 py-2.5 text-left">
+                  <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl text-[10px] font-bold" style={{ background: section(h.section).pastel }}>{h.kind.slice(0, 3)}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[14px] font-bold">{h.title}</span>
+                    <span className="block truncate text-[11.5px] text-[#6E675D]">{section(h.section).label} · {h.kind}{h.sub ? ` · ${h.sub}` : ''}</span>
+                  </span>
+                  {h.when && <span className="shrink-0 text-[11.5px] text-[#6E675D]">{shortDate(h.when)}</span>}
+                  <ChevronRight size={15} className="shrink-0 text-[#9A9183]" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      {items.length > 0 && !(plainNote && hits.length) && (
         <div className="mt-3 space-y-2">
-          <div className="text-[12px] font-semibold text-[#6E675D]">Navras understood</div>
+          <div className="text-[12px] font-semibold text-[#6E675D]">{query && hits.length ? 'Or add this' : 'Navras understood'}</div>
           {items.map((it, i) => {
             const Icon = it.type === 'bill' ? ReceiptText : it.data.remindAt ? Bell : NotebookPen;
             const when = it.type === 'bill' ? it.data.dueDate : it.data.expiry ?? it.data.remindAt;
@@ -66,7 +100,11 @@ export function QuickTell({ initial = '', shared = false, onClose }: { initial?:
           })}
         </div>
       )}
-      <Button full className="mt-4" disabled={!items.length} onClick={save}><Check size={16} /> Save {items.length > 1 ? `all ${items.length}` : ''}</Button>
+      {plainNote && hits.length ? (
+        <button onClick={save} className="mt-3 w-full text-center text-[12.5px] font-semibold text-[#6E675D] underline">Save “{text.trim()}” as a note instead</button>
+      ) : (
+        <Button full className="mt-4" disabled={!items.length} onClick={save}><Check size={16} /> Save {items.length > 1 ? `all ${items.length}` : ''}</Button>
+      )}
     </Sheet>
   );
 }
@@ -75,7 +113,8 @@ export function TellBar({ onOpen }: { onOpen: () => void }) {
   return (
     <button onClick={onOpen} className="pressable flex w-full items-center gap-3 rounded-[22px] bg-white px-4 py-3.5 text-left shadow-[0_10px_28px_-20px_rgba(80,50,30,.35)]">
       <MessageSquareText size={19} strokeWidth={1.7} />
-      <span className="min-w-0 flex-1 truncate text-[14px] text-[#6E675D]">Tell Navras… “{exampleNow()}”</span>
+      <span className="min-w-0 flex-1 truncate text-[14px] text-[#6E675D]">Add or search… “{hourIndex() % 2 ? exampleNow() : searchExampleNow()}”</span>
+      <Search size={16} strokeWidth={1.8} className="shrink-0 text-[#9A9183]" />
     </button>
   );
 }

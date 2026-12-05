@@ -10,6 +10,7 @@ import { Sheet, Field, Button, Empty } from '../components/ui';
 import { ShareButton } from '../components/ShareButton';
 import { idPackage } from '../lib/sharebuild';
 import type { IdDoc } from '../lib/types';
+import { takeFocus } from '../lib/search';
 
 const dmy = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
 const SUGGEST = ['Passport', 'Aadhaar', 'PAN', 'Emirates ID', 'Driving licence', 'Voter ID', 'Visa', 'Residence permit', 'Insurance card', 'Employee ID'];
@@ -29,7 +30,7 @@ function CopyRow({ label, value }: { label: string; value?: string }) {
 export function IdsPanel() {
   const ids = useStore(s => s.data.ids) ?? [];
   const [edit, setEdit] = useState<Partial<IdDoc> | null>(null);
-  const [view, setView] = useState<string | null>(null);
+  const [view, setView] = useState<string | null>(() => takeFocus(useStore.getState().data.ids ?? [])?.id ?? null);
   const open = ids.find(x => x.id === view);
   const sorted = [...ids].sort((a, b) => (a.validTo ?? '9').localeCompare(b.validTo ?? '9'));
   return (

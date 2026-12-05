@@ -12,6 +12,9 @@ import { Screen, Card, SectionTitle, Button, Field, Pill } from '../components/u
 import { PlatformGuide, Steps } from '../components/PlatformGuide';
 import type { IngestResult } from '../lib/ingest/pipeline';
 import { TICKER_OPTIONS, TICKER_DEFAULT } from '../components/MarketStrip';
+import { APP_VERSION } from '../lib/update';
+import { linkUrl, linkCode, pendingLink } from '../lib/sync';
+import QRCode from 'qrcode';
 
 export function Settings() {
   const data = useStore(s => s.data);
@@ -45,6 +48,9 @@ export function Settings() {
           <Button onClick={saveIdentity}><KeyRound size={16} /> Save</Button>
         </div>
       </Card>
+
+      <SectionTitle>Your devices</SectionTitle>
+      <DevicesCard />
 
       <SectionTitle>Passcode</SectionTitle>
       <PasscodeCard />
@@ -99,7 +105,7 @@ export function Settings() {
         <Button variant="secondary" onClick={lock}><Lock size={16} /> Lock now</Button>
         <Button variant="danger" onClick={() => (confirmWipe ? wipe() : setConfirmWipe(true))}><Trash2 size={16} /> {confirmWipe ? 'Tap to erase' : 'Erase all'}</Button>
       </div>
-      <p className="text-center text-[11px] text-slate-400">Navras v0.1 · information only, no advice or payments</p>
+      <p className="text-center text-[11px] text-slate-400">Navras · version {APP_VERSION} · updates itself automatically<br />Information only, no advice or payments</p>
     </Screen>
   );
 }
@@ -432,6 +438,71 @@ function TickerCard() {
           </div>
           <div className="mt-2 text-[11px] text-[#9A9183]">Gold and silver are international spot prices converted to AED; shop rates add a small premium.</div>
         </div>
+      )}
+    </Card>
+  );
+}
+
+function DevicesCard() {
+  const sync = useStore(s => s.data.sync);
+  const st = useStore.getState;
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState(() => pendingLink() ?? '');
+  const [qr, setQr] = useState<string>();
+  const [show, setShow] = useState(false);
+  const [confirmOff, setConfirmOff] = useState(false);
+  useEffect(() => { if (sync && show) QRCode.toDataURL(linkUrl(sync as any), { margin: 1, width: 360 }).then(setQr).catch(() => setQr(undefined)); }, [sync, show]);
+  const run = async (f: () => Promise<unknown>) => { setBusy(true); try { await f(); } catch (e: any) { st().toast(e?.message ?? 'Failed', 'err'); } setBusy(false); };
+  const join = () => run(async () => { const err = await st().joinSync(code); if (err) st().toast(err, 'err'); else { setCode(''); st().toast('Linked. This device now shows the same data as your others.'); } });
+  const ago = (iso?: string) => { if (!iso) return 'never'; const m = Math.round((Date.now() - Date.parse(iso)) / 60e3); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+
+  return (
+    <Card className="space-y-3 p-5">
+      <div className="flex items-start gap-3">
+        <Smartphone size={20} className="mt-0.5 shrink-0" />
+        <div className="min-w-0 text-[13px] text-[#6E675D]">Use Navras on your phone, iPad and laptop with the same data. Everything is encrypted on your device before it is sent; the link holds the key, so only devices you link can read it. Each device keeps its own passcode.</div>
+      </div>
+      {sync ? (
+        <>
+          <div className={clsx('rounded-2xl px-3 py-2.5 text-[13px]', sync.error ? 'bg-[#FBE3DA] text-[#B4441C]' : 'bg-[#E3EEDF] text-[#2F6B2A]')}>
+            {sync.error ? sync.error : <>Linked · last synced {ago(sync.lastSync)}</>}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Button variant="secondary" disabled={busy} onClick={() => run(() => st().syncDevices(false))}>{busy ? <Loader2 size={16} className="spin" /> : <Cloud size={16} />} Sync now</Button>
+            <Button variant="secondary" onClick={() => setShow(v => !v)}><Smartphone size={16} /> {show ? 'Hide link' : 'Add a device'}</Button>
+          </div>
+          {show && (
+            <div className="space-y-2 rounded-2xl bg-[#191714]/[.04] p-3">
+              <div className="text-[13px] font-bold">On the other device</div>
+              <ol className="list-decimal space-y-0.5 pl-4 text-[12.5px] text-[#6E675D]">
+                <li>Scan this code with its camera, or open the link there.</li>
+                <li>Already has Navras installed? Open Navras → Settings → Your devices, and paste the code.</li>
+                <li>Set a passcode for that device. Your data appears in a few seconds.</li>
+              </ol>
+              {qr && <img src={qr} alt="Link code" className="mx-auto h-44 w-44 rounded-xl bg-white p-1" />}
+              <div className="grid grid-cols-2 gap-2">
+                <Button variant="secondary" onClick={() => navigator.clipboard.writeText(linkCode(sync as any)).then(() => st().toast('Code copied — paste it on the other device'))}>Copy code</Button>
+                {'share' in navigator ? <Button variant="secondary" onClick={() => navigator.share({ title: 'Link Navras', url: linkUrl(sync as any) }).catch(() => {})}>Share link</Button>
+                  : <Button variant="secondary" onClick={() => navigator.clipboard.writeText(linkUrl(sync as any)).then(() => st().toast('Link copied'))}>Copy link</Button>}
+              </div>
+              <div className="text-[11.5px] text-[#B4441C]">Treat this like a house key: anyone with it can see your Navras. Save it in a password manager — it also restores everything if you lose all your devices.</div>
+            </div>
+          )}
+          <div className="flex justify-between gap-3 pt-1 text-[12.5px] font-semibold">
+            <button className="text-[#6E675D] underline" onClick={() => run(() => st().disableSync(false)).then(() => st().toast('This device is unlinked; your other devices keep syncing'))}>Unlink this device</button>
+            <button className="text-[#B4441C] underline" onClick={() => (confirmOff ? run(() => st().disableSync(true)).then(() => { setConfirmOff(false); st().toast('Linking switched off and the encrypted copy erased'); }) : setConfirmOff(true))}>{confirmOff ? 'Tap again to switch off everywhere' : 'Switch off for all devices'}</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <Button full disabled={busy} onClick={() => run(async () => { await st().enableSync(); setShow(true); })}>{busy ? <Loader2 size={16} className="spin" /> : <Smartphone size={16} />} Link another device</Button>
+          <div className="text-center text-[12px] text-[#9A9183]">or, if another device gave you a code</div>
+          <div className="flex gap-2">
+            <input className="field min-w-0 flex-1" placeholder="Paste the code or link" value={code} onChange={e => setCode(e.target.value)} />
+            <Button disabled={busy || !code.trim()} onClick={join}>Link</Button>
+          </div>
+          <div className="text-[11.5px] text-[#9A9183]">Linking merges this device’s data with the other device’s — nothing is lost.</div>
+        </>
       )}
     </Card>
   );

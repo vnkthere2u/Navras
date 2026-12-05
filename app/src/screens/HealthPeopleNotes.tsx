@@ -12,13 +12,14 @@ import { notePackage } from '../lib/sharebuild';
 import { InsurancePanel } from './Insurance';
 import { DetailSheet } from '../components/Detail';
 import type { Note } from '../lib/types';
+import { takeFocus } from '../lib/search';
 
 const NOTE_COLORS: Record<NonNullable<Note['color']>, string> = { plain: '#FFFFFF', amber: '#FEF3C7', sky: '#E0F2FE', rose: '#FFE4E6', emerald: '#D1FAE5', violet: '#EDE9FE' };
 
 export function Notes() {
   const notes = useStore(s => s.data.notes);
   const update = useStore(s => s.update);
-  const [open, setOpen] = useState<Note | null>(null);
+  const [open, setOpen] = useState<Note | null>(() => takeFocus(useStore.getState().data.notes));
   const [q, setQ] = useState('');
   const [tab, setTab] = useState<'notes' | 'ids' | 'insurance'>(() => (sessionStorage.getItem('navras.notesTab') as any) || 'notes');
   const policyCount = useStore(s => s.data.policies?.length ?? 0);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { pendingShare, openShareLink } from '../lib/sharelink';
+import { pendingLink, parseLink } from '../lib/sync';
 import { readSosCard, passcodeLength, lockoutLeft, recordFail, clearFails, type SosCard } from '../lib/vault';
 import { SosButton } from '../components/Sos';
 import { ShieldCheck, KeyRound, Smartphone, Sparkles, ArrowRight, Fingerprint, Clock } from 'lucide-react';
@@ -15,7 +16,9 @@ export function Logo({ size = 44 }: { size?: number }) {
 
 export function Welcome() {
   const createVault = useStore(s => s.createVault);
-  const [step, setStep] = useState<'intro' | 'set' | 'confirm'>('intro');
+  const [step, setStep] = useState<'intro' | 'link' | 'set' | 'confirm'>(() => (pendingLink() ? 'link' : 'intro'));
+  const [link, setLink] = useState(() => pendingLink() ?? '');
+  const [linking, setLinking] = useState(false);
   const [demo, setDemo] = useState(false);
   const [first, setFirst] = useState('');
   const [err, setErr] = useState(false);
@@ -46,6 +49,23 @@ export function Welcome() {
     );
   }
 
+  if (step === 'link') {
+    return (
+      <div className="aurora relative flex min-h-dvh flex-col px-6" style={{ paddingTop: 'calc(48px + var(--safe-top))', paddingBottom: 'calc(28px + var(--safe-bottom))' }}>
+        <div className="relative z-10 mx-auto flex w-full max-w-md flex-1 flex-col">
+          <Logo />
+          <h1 className="display mt-6 text-[30px] leading-[1.08]"><span className="font-light">Link this device to</span><br /><span className="font-extrabold">your Navras</span></h1>
+          <p className="mt-2 text-[13.5px] text-[#6E675D]">On the device you already use: Settings → Your devices → Add a device. Scan its code with this device’s camera, or paste the code here.</p>
+          <label className="mt-6 block"><span className="text-[12.5px] font-semibold text-[#6E675D]">Code or link</span><textarea className="field mt-1 min-h-[84px] text-[13px]" value={link} onChange={e => setLink(e.target.value)} placeholder="Paste here" /></label>
+          {link.trim() && !parseLink(link) && <p className="mt-1 text-[12px] text-[#B4441C]">That doesn’t look like a Navras code. Copy it again from the other device.</p>}
+          <div className="flex-1" />
+          <Button full disabled={!parseLink(link)} onClick={() => { setLinking(true); setDemo(false); setStep('set'); }}>Continue <ArrowRight size={18} /></Button>
+          <button onClick={() => setStep('intro')} className="mt-4 text-[13px] font-semibold text-slate-400">Back</button>
+        </div>
+      </div>
+    );
+  }
+
   if (step !== 'intro') {
     return (
       <div className="aurora relative flex min-h-dvh flex-col items-center px-6" style={{ paddingTop: 'calc(56px + var(--safe-top))' }}>
@@ -64,11 +84,15 @@ export function Welcome() {
               if (code !== first) { setErr(true); setStep('set'); setFirst(''); return; }
               setBusy(true);
               await createVault(code, demo);
+              if (linking) {
+                const e = await useStore.getState().joinSync(link, true);
+                useStore.getState().toast(e ? `${e}. You can retry in Settings → Your devices.` : 'Linked — your data is here', e ? 'err' : 'ok');
+              }
               const nm = sessionStorage.getItem('navras.newName');
               if (nm) { sessionStorage.removeItem('navras.newName'); await useStore.getState().update(d => { d.identity.fullName = nm; }); }
             }}
           />
-          <button onClick={() => { setStep('intro'); setFirst(''); }} className="mt-8 text-[13px] font-semibold text-slate-400">Back</button>
+          <button onClick={() => { setStep(linking ? 'link' : 'intro'); setFirst(''); }} className="mt-8 text-[13px] font-semibold text-slate-400">Back</button>
         </div>
       </div>
     );
@@ -124,6 +148,7 @@ export function Welcome() {
         <div className="rise rise-4 mt-8 space-y-2.5">
           <Button full onClick={() => { setDemo(false); setStep('set'); }}>Get started <ArrowRight size={18} /></Button>
           <Button full variant="secondary" onClick={() => { setDemo(true); setStep('set'); }}><Sparkles size={17} /> Explore with sample data</Button>
+          <button onClick={() => setStep('link')} className="block w-full pt-1 text-center text-[13px] font-semibold text-[#191714] underline">Already use Navras on another device? Link this one</button>
           <p className="pt-1 text-center text-[11px] text-slate-400">Shows information only. No investment advice and no payments.</p>
         </div>
       </div>

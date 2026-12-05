@@ -34,19 +34,30 @@ export async function unlockVault(passcode: string): Promise<{ dek: CryptoKey; d
   if (!env) throw new Error('No vault');
   const dek = await unlockVaultKey(passcode, env); // throws on wrong passcode (GCM auth failure)
   const data = await openJson<VaultData>(dek, env.iv, env.ct);
-  const defaults = emptyVault().settings;
-  // A relay URL baked into this build fills in for vaults created before it existed.
-  const settings = { ...defaults, ...data.settings, relayUrl: data.settings?.relayUrl || defaults.relayUrl };
-  return { dek, data: { ...emptyVault(), ...data, settings } };
+  return { dek, data: normalise(data) };
 }
 
 /** Same as unlockVault, with the data key kept from a moment ago (see grace below). */
 export async function openVaultWithKey(dek: CryptoKey): Promise<VaultData> {
   const env = (await get(KEY)) as VaultEnvelope | undefined;
   if (!env) throw new Error('No vault');
-  const data = await openJson<VaultData>(dek, env.iv, env.ct);
+  return normalise(await openJson<VaultData>(dek, env.iv, env.ct));
+}
+
+/** Fill defaults and run one-time data repairs (each runs once per vault). */
+export function normalise(data: VaultData): VaultData {
   const defaults = emptyVault().settings;
-  return { ...emptyVault(), ...data, settings: { ...defaults, ...data.settings, relayUrl: data.settings?.relayUrl || defaults.relayUrl } };
+  // A relay URL baked into this build fills in for vaults created before it existed.
+  const v: VaultData = { ...emptyVault(), ...data, settings: { ...defaults, ...data.settings, relayUrl: data.settings?.relayUrl || defaults.relayUrl } };
+  const done = new Set(v.migrations ?? []);
+  if (!done.has('bill-paid-2026-12')) {
+    // Older builds read "last payment received" on a new statement as "this bill is paid".
+    const today = new Date().toISOString().slice(0, 10);
+    for (const b of v.bills) if (b.paid && b.source?.channel === 'email' && b.dueDate && b.dueDate >= today && !b.paidBy) b.paid = false;
+    done.add('bill-paid-2026-12');
+  }
+  v.migrations = [...done];
+  return v;
 }
 
 // ---------- 3-minute grace ----------
@@ -115,7 +126,8 @@ export async function wipeVault(): Promise<void> {
 
 // ---------- Encrypted blobs (locked statement PDFs waiting for a password) ----------
 
-const BLOB = (id: string) => `navras.blob.${id}`;
+export const BLOB = (id: string) => `navras.blob.${id}`;
+export const hasBlob = async (id: string) => (await get(BLOB(id))) != null;
 
 export async function saveBlob(dek: CryptoKey, id: string, bytes: Uint8Array): Promise<void> {
   const iv = crypto.getRandomValues(new Uint8Array(12));

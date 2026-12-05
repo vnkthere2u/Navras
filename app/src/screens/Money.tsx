@@ -8,11 +8,12 @@ import { Screen, Pill, SectionTitle, Empty, Button, dueTone, StatTile, Ledger, L
 import { DetailSheet } from '../components/Detail';
 import { Amt, TotalAmt } from '../components/Amt';
 import type { Card as CardT } from '../lib/types';
+import { takeFocus } from '../lib/search';
 
 export function Money() {
   const cards = useStore(s => s.data.cards);
   const update = useStore(s => s.update);
-  const [open, setOpen] = useState<CardT | null>(null);
+  const [open, setOpen] = useState<CardT | null>(() => takeFocus(useStore.getState().data.cards));
   const meta = section('money');
   const unpaid = cards.filter(c => !c.paid);
   const owed = unpaid.reduce((t, c) => addTotal(t, c.outstanding, c.currency), {} as Totals);

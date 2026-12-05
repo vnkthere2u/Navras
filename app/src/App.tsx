@@ -10,6 +10,7 @@ import { captureShareFromUrl, pendingShare, clearPendingShare, openShareLink } f
 
 // A shared link opened from WhatsApp: keep it until the app is set up / unlocked.
 captureShareFromUrl();
+captureLinkFromUrl();
 import { QuickTell } from './components/QuickTell';
 import { Backdrop } from './components/Backdrop';
 import { Tour } from './components/Tour';
@@ -31,6 +32,8 @@ import { TabBar } from './components/TabBar';
 import { QuickAdd } from './components/QuickAdd';
 import { Toasts } from './components/ui';
 import { takeSharedFiles } from './lib/share';
+import { justUpdated } from './lib/update';
+import { captureLinkFromUrl, pendingLink } from './lib/sync';
 
 const AUTO_LOCK_MS = 5 * 60 * 1000; // never less than the 3-minute grace
 
@@ -43,6 +46,7 @@ export default function App() {
   const [sharedText, setSharedText] = useState<string | null>(null);
 
   useEffect(() => { boot(); }, [boot]);
+  useEffect(() => { if (justUpdated()) setTimeout(() => useStore.getState().toast('Navras updated to the latest version'), 1500); }, []);
 
   // Auto-lock after 5 minutes in the background.
   useEffect(() => {
@@ -60,11 +64,20 @@ export default function App() {
       clearGrace().catch(() => {});
       if (hiddenAt && Date.now() - hiddenAt > AUTO_LOCK_MS && useStore.getState().phase === 'ready') useStore.getState().lock();
       else if (useStore.getState().phase === 'ready' && Date.now() - lastSync > 2 * 60e3) useStore.getState().syncAll(true).catch(() => {});
-      if (!document.hidden && useStore.getState().phase === 'ready') { useStore.getState().dailyPrices().catch(() => {}); useStore.getState().repairPush().catch(() => {}); }
+      if (!document.hidden && useStore.getState().phase === 'ready') { useStore.getState().dailyPrices().catch(() => {}); useStore.getState().repairPush().catch(() => {}); useStore.getState().syncDevices().catch(() => {}); }
     };
     document.addEventListener('visibilitychange', on);
     return () => document.removeEventListener('visibilitychange', on);
   }, []);
+
+  // Linked devices: pick up changes from the others every 3 minutes while open.
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const t = setInterval(() => { if (!document.hidden) useStore.getState().syncDevices().catch(() => {}); }, 3 * 60e3);
+    // A device link opened while this device already has Navras: take them to Settings → Your devices.
+    if (pendingLink()) useStore.setState({ route: { name: 'settings' }, history: [{ name: 'today' }] });
+    return () => clearInterval(t);
+  }, [phase]);
 
   // Open a shared item once the app is ready (after setup or unlock).
   useEffect(() => {

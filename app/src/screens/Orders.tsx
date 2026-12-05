@@ -10,6 +10,7 @@ import { Screen, Pill, Empty, Segmented, CopyButton, Button, StatTile, SectionTi
 import { DetailSheet } from '../components/Detail';
 import { Amt, useApproxInr } from '../components/Amt';
 import type { Order, OrderStatus } from '../lib/types';
+import { takeFocus } from '../lib/search';
 
 const STEPS: OrderStatus[] = ['ordered', 'shipped', 'out_for_delivery', 'delivered'];
 const CLOSED: OrderStatus[] = ['delivered', 'cancelled', 'returned', 'refunded'];
@@ -34,7 +35,7 @@ export function Orders() {
   const orders = useStore(s => s.data.orders) ?? [];
   const update = useStore(s => s.update);
   const [tab, setTab] = useState<'active' | 'done'>('active');
-  const [open, setOpen] = useState<Order | null>(null);
+  const [open, setOpen] = useState<Order | null>(() => takeFocus(useStore.getState().data.orders ?? []));
   const meta = section('orders');
   const approx = useApproxInr();
   const t = todayIso();

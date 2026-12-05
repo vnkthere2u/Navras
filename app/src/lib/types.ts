@@ -61,6 +61,7 @@ export interface Bill extends Base {
   amount?: number;
   dueDate?: string;
   paid?: boolean;
+  paidBy?: 'you' | 'mail';   // who marked it paid (repairs never undo your own taps)
   recurring?: Repeat;
   until?: string;             // repeating bill ends on (e.g. lease end)
   reference?: string;
@@ -363,6 +364,8 @@ export interface VaultData {
   prices?: { day: string; at: string; nav?: string; eq?: string };   // market day last refreshed for (once a day, after close)
   fx?: { inrPer: Record<string, number>; at: string; source: 'live' | 'fallback' };
   ticker?: { at: string; items: TickerItem[] };
+  migrations?: string[];      // one-time data repairs already applied
+  sync?: { id: string; token: string; key: string; rev?: string; lastSync?: string; error?: string };   // linked devices (this device's copy of the link)
   orders?: Order[];
   cycle?: CycleData;
   sos?: { contacts: SosContact[]; message?: string; lastUsed?: string };

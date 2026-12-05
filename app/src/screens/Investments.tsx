@@ -10,6 +10,7 @@ import { fmtMoney } from '../lib/money';
 import { DetailSheet } from '../components/Detail';
 import { DepositsPanel, LoansPanel } from './DepositsLoans';
 import type { Holding } from '../lib/types';
+import { takeFocus } from '../lib/search';
 
 const CLASS_META: Record<Holding['assetClass'], { label: string; color: string }> = {
   mutual_fund: { label: 'Mutual funds', color: '#BEC5F4' },
@@ -60,7 +61,7 @@ export function Investments() {
   const loans = data.loans?.length ?? 0;
   const update = useStore(s => s.update);
   const [view, setView] = useState<'class' | 'platform'>('class');
-  const [open, setOpen] = useState<Holding | null>(null);
+  const [open, setOpen] = useState<Holding | null>(() => takeFocus(useStore.getState().data.holdings));
   const [busy, setBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const meta = section('investments');

@@ -11,13 +11,14 @@ import { Amt, TotalAmt } from '../components/Amt';
 import { ShareButton } from '../components/ShareButton';
 import { billPackage } from '../lib/sharebuild';
 import type { Bill, Subscription } from '../lib/types';
+import { takeFocus } from '../lib/search';
 
 
 export function Bills() {
   const bills = useStore(s => s.data.bills);
   const update = useStore(s => s.update);
   const [tab, setTab] = useState<'due' | 'paid'>('due');
-  const [open, setOpen] = useState<Bill | null>(null);
+  const [open, setOpen] = useState<Bill | null>(() => takeFocus(useStore.getState().data.bills));
   const meta = section('bills');
   const due = bills.filter(b => !b.paid).sort((a, b) => (a.dueDate ?? '9').localeCompare(b.dueDate ?? '9'));
   const paid = bills.filter(b => b.paid);
@@ -72,7 +73,7 @@ export function Bills() {
           actions={<>
             <ShareButton build={() => billPackage(open)} />
             <DueDateEditor value={open.dueDate} onSave={v => { update(d => { d.bills.find(x => x.id === open.id)!.dueDate = v; }); setOpen(null); }} />
-            <Button full variant={open.paid ? 'secondary' : 'primary'} onClick={() => { update(d => { const b = d.bills.find(x => x.id === open.id)!; b.paid = !b.paid; }); setOpen(null); }}><CheckCircle2 size={17} /> {open.paid ? 'Mark as unpaid' : 'Mark as paid'}</Button>
+            <Button full variant={open.paid ? 'secondary' : 'primary'} onClick={() => { update(d => { const b = d.bills.find(x => x.id === open.id)!; b.paid = !b.paid; b.paidBy = 'you'; }); setOpen(null); }}><CheckCircle2 size={17} /> {open.paid ? 'Mark as unpaid' : 'Mark as paid'}</Button>
           </>}
           onDelete={() => update(d => { d.bills = d.bills.filter(x => x.id !== open.id); })} />
       )}
@@ -101,7 +102,7 @@ const until = (s: Subscription) => s.validTill ?? s.renewsOn;
 export function Subscriptions() {
   const subs = useStore(s => s.data.subscriptions);
   const update = useStore(s => s.update);
-  const [open, setOpen] = useState<Subscription | null>(null);
+  const [open, setOpen] = useState<Subscription | null>(() => takeFocus(useStore.getState().data.subscriptions));
   const meta = section('subscriptions');
   const t = todayIso();
   const isLive = (s: Subscription) => s.active && (!until(s) || until(s)! >= t);

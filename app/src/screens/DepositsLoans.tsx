@@ -10,6 +10,7 @@ import { ShareButton } from '../components/ShareButton';
 import { depositPackage, loanPackage } from '../lib/sharebuild';
 import { RecordView, RecordEditor, dmy, type FieldSpec } from '../components/Records';
 import type { Deposit, Loan } from '../lib/types';
+import { takeFocus } from '../lib/search';
 
 const CUR: [string, string][] = [['INR', 'INR'], ['AED', 'AED'], ['USD', 'USD'], ['EUR', 'EUR'], ['GBP', 'GBP']];
 /** Money deposited so far: the FD amount, or RD instalments paid till today. */
@@ -40,7 +41,7 @@ export function DepositsPanel() {
   const deps = useStore(s => s.data.deposits) ?? [];
   const update = useStore(s => s.update);
   const [edit, setEdit] = useState<Partial<Deposit> | null>(null);
-  const [view, setView] = useState<string | null>(null);
+  const [view, setView] = useState<string | null>(() => takeFocus(useStore.getState().data.deposits ?? [])?.id ?? null);
   const open = deps.find(d => d.id === view);
   const live = deps.filter(d => !d.closed && d.maturity >= todayIso()).sort((a, b) => a.maturity.localeCompare(b.maturity));
   const matured = deps.filter(d => d.closed || d.maturity < todayIso());
@@ -114,7 +115,7 @@ export function LoansPanel() {
   const loans = useStore(s => s.data.loans) ?? [];
   const update = useStore(s => s.update);
   const [edit, setEdit] = useState<Partial<Loan> | null>(null);
-  const [view, setView] = useState<string | null>(null);
+  const [view, setView] = useState<string | null>(() => takeFocus(useStore.getState().data.loans ?? [])?.id ?? null);
   const open = loans.find(l => l.id === view);
   const active = loans.filter(l => !l.closed && loanStatus(l).left > 0);
   const inr = active.filter(l => (l.currency ?? 'INR') === 'INR');

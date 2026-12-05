@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { sameTrip, mergeTrip } from './ingest/flights';
 import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem } from './types';
 import { STATUS_RANK } from './ingest/orders';
+import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice, clearBase, clearPendingLink, type SyncConfig } from './sync';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
 import { demoVault } from './demo';
 import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, type IngestResult, type IngestContext } from './ingest/pipeline';
@@ -63,6 +64,11 @@ interface State {
   clearSample(): Promise<number>;
   refreshFx(force?: boolean): Promise<void>;
   refreshTicker(force?: boolean): Promise<void>;
+  /** Linked devices: create a link, join one, sync now, unlink. */
+  enableSync(): Promise<void>;
+  joinSync(input: string, fresh?: boolean): Promise<string | undefined>;
+  syncDevices(silent?: boolean): Promise<void>;
+  disableSync(eraseCopy: boolean): Promise<void>;
   syncAll(silent?: boolean): Promise<void>;
   refreshPrices(silent?: boolean): Promise<void>;
   /** Once a day after market close (8 pm IST), when the app is opened. */
@@ -84,7 +90,23 @@ function commit(d: VaultData, p: PendingItem) {
       else d.cards.push({ ...base, kind: 'credit_card', ...e } as Card);
       break;
     }
-    case 'bill': d.bills.push({ ...base, category: 'other', recurring: 'none', ...e } as Bill); break;
+    case 'bill': {
+      const norm = (x?: string) => (x ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const same = (b: Bill) => (e.reference && b.reference && norm(b.reference) === norm(e.reference)) || norm(b.payee) === norm(e.payee);
+      const near = (a?: string, b?: string) => !!a && !!b && Math.abs(Date.parse(a) - Date.parse(b)) <= 10 * 864e5;
+      // A payment confirmation settles the matching unpaid bill instead of adding a new one.
+      if (e.paid) {
+        const open = d.bills.filter(b => !b.paid && same(b)).sort((a, b) => (a.dueDate ?? '').localeCompare(b.dueDate ?? ''))[0];
+        if (open) { open.paid = true; open.paidBy = 'mail'; break; }
+      }
+      // The same bill again (reminder, duplicate forward): update it rather than add a twin.
+      const twin = d.bills.find(b => same(b) && (near(b.dueDate, e.dueDate) || (!e.dueDate && b.amount === e.amount)));
+      if (twin) { Object.assign(twin, Object.fromEntries(Object.entries(e).filter(([, v]) => v != null)), { source: p.source }); break; }
+      // A newer cycle of a repeating bill: the new one carries the repeat, so the old one stops projecting.
+      for (const b of d.bills) if (same(b) && b.dueDate && e.dueDate && b.dueDate < e.dueDate && b.recurring && b.recurring !== 'none') b.recurring = 'none';
+      d.bills.push({ ...base, category: 'other', recurring: 'none', ...e } as Bill);
+      break;
+    }
     case 'subscription': {
       const existing = d.subscriptions.find(s => s.merchant.toLowerCase() === String(e.merchant).toLowerCase());
       if (existing) Object.assign(existing, Object.fromEntries(Object.entries(e).filter(([, v]) => v != null)));
@@ -203,6 +225,8 @@ function healthCheck(d: VaultData) {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+let devSyncTimer: ReturnType<typeof setTimeout> | undefined;
+let devSyncBusy = false;
 
 /** Keep the lock-screen emergency card in step with Profile → SOS. */
 async function syncSosCard(d: VaultData) {
@@ -237,6 +261,7 @@ export const useStore = create<State>((set, get) => ({
         set({ dek, data, phase: 'ready', route, history: [] });
         await clearGrace();
         scheduleAll(data).catch(() => {});
+        setTimeout(() => get().syncDevices().catch(() => {}), 800);
         return;
       } catch { await clearGrace(); }
     }
@@ -272,6 +297,7 @@ export const useStore = create<State>((set, get) => ({
     setTimeout(() => get().syncAll(true).catch(() => {}), 400);
     setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
     setTimeout(() => get().repairPush().catch(() => {}), 3000);
+    setTimeout(() => get().syncDevices().catch(() => {}), 800);
     return true as const;
   },
 
@@ -288,6 +314,7 @@ export const useStore = create<State>((set, get) => ({
       setTimeout(() => get().syncAll(true).catch(() => {}), 400);
       setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
       setTimeout(() => get().repairPush().catch(() => {}), 3000);
+      setTimeout(() => get().syncDevices().catch(() => {}), 800);
       return true;
     } catch {
       return false;
@@ -332,6 +359,67 @@ export const useStore = create<State>((set, get) => ({
       syncSosCard(get().data).catch(() => {});
       scheduleAll(get().data).catch(() => {});
     }, 250);
+    if (data.sync) { clearTimeout(devSyncTimer); devSyncTimer = setTimeout(() => get().syncDevices().catch(() => {}), 4000); }
+  },
+
+  async enableSync() {
+    const { data, dek } = get();
+    if (!dek || !data.settings.relayUrl) throw new Error('No relay configured');
+    const cfg = await createSpace(data.settings.relayUrl);
+    await clearBase();
+    await get().update(d => { d.sync = cfg; });
+    await get().syncDevices(false);
+  },
+
+  async joinSync(input, fresh) {
+    const { data, dek } = get();
+    const p = parseLink(input);
+    if (!p) return 'That isn’t a Navras link or code';
+    if (!dek || !data.settings.relayUrl) return 'Unlock first';
+    if (data.sync?.id === p.id) return 'Already linked';
+    if (data.sync) await get().disableSync(false);
+    await clearBase();
+    const next = { ...get().data, sync: { ...p } };
+    if (fresh) await primeFreshDevice(dek, next);
+    set({ data: next });
+    try {
+      const res = await syncOnce(data.settings.relayUrl, dek, next);
+      set({ data: res.data });
+      await saveVault(dek, res.data);
+      scheduleAll(res.data).catch(() => {});
+      clearPendingLink();
+      return undefined;
+    } catch (e: any) {
+      set({ data: { ...get().data, sync: undefined } });
+      return e?.message === 'unlinked' ? 'This link was switched off on the other device' : (e?.message ?? 'Couldn’t link');
+    }
+  },
+
+  async syncDevices(silent = true) {
+    const { data: snap, dek } = get();
+    if (!dek || !snap.sync || !snap.settings.relayUrl || devSyncBusy || !navigator.onLine) return;
+    devSyncBusy = true;
+    try {
+      const res = await syncOnce(snap.settings.relayUrl, dek, snap);
+      const cur = get().data;
+      const next = rebase(snap, cur, res.data);
+      set({ data: next });
+      await saveVault(dek, next);
+      if (res.changed) { scheduleAll(next).catch(() => {}); syncSosCard(next).catch(() => {}); }
+      if (cur !== snap) { clearTimeout(devSyncTimer); devSyncTimer = setTimeout(() => get().syncDevices().catch(() => {}), 1500); }
+      if (!silent) get().toast(res.changed ? 'Synced — updates from your other devices are in' : 'All devices are up to date');
+    } catch (e: any) {
+      const msg = e?.message === 'unlinked' ? 'This device was unlinked from your other devices' : (e?.message ?? 'Sync failed');
+      set(st => ({ data: st.data.sync ? { ...st.data, sync: { ...st.data.sync, error: msg } } : st.data }));
+      if (!silent) get().toast(msg, 'err');
+    } finally { devSyncBusy = false; }
+  },
+
+  async disableSync(eraseCopy) {
+    const { data } = get();
+    if (data.sync && eraseCopy && data.settings.relayUrl) await deleteSpace(data.settings.relayUrl, data.sync as SyncConfig);
+    await clearBase();
+    await get().update(d => { d.sync = undefined; });
   },
 
   async addMailbox({ address, label, provider, mode }) {
