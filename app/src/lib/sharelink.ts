@@ -13,6 +13,7 @@ export interface SharePackage {
   fields: [string, string][];                     // read-only label → value (each copyable)
   files: { name: string; mime: string; b64: string }[];
   sharedAt: string;
+  record?: Record<string, unknown>;               // the item's own data (so the receiver can add it with reminders)
 }
 
 const b64u = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };

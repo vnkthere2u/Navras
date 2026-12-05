@@ -83,7 +83,7 @@ function NextPass({ t, l, onOpen }: { t: Trip; l: FlightLeg; onOpen: () => void 
   return (
     <button onClick={onOpen} className="pressable rise relative block w-full overflow-hidden rounded-[28px] p-5 text-left" style={{ background: meta.pastel }}>
       <div className="flex items-center justify-between gap-2">
-        <span className="kicker !text-[#191714]">{relDay(l.depart)} · {dayLabel(l.depart)}</span>
+        <span className="kicker !text-[#191714]">{t.sharedBy ? `${t.sharedBy}'s flight · ` : ''}{relDay(l.depart)} · {dayLabel(l.depart)}</span>
         <span className="flex items-center gap-1.5"><StatusChip status={t.status} /><span className="kicker !text-[#191714]/70">{l.number}</span></span>
       </div>
       <div className="mt-4 flex items-center justify-between">

@@ -1,12 +1,13 @@
 import { useState } from 'react';
-import { Inbox as InboxIcon, Trash2, Eye } from 'lucide-react';
-import { useStore } from '../lib/store';
+import { Inbox as InboxIcon, Trash2, Eye, Plus } from 'lucide-react';
+import { useStore, type Route } from '../lib/store';
 import { deleteBlob } from '../lib/vault';
 import { Screen, Empty, Sheet, Button } from '../components/ui';
 import { CopyLine, DocFiles, dmy } from '../components/Records';
 import type { SharedItem } from '../lib/types';
 
 const KIND: Record<string, string> = { trip: 'Trip', id: 'ID', policy: 'Insurance', note: 'Note', bill: 'Bill', deposit: 'Deposit', loan: 'Loan' };
+const ADOPT: Record<string, string> = { trip: 'Travel', id: 'IDs', policy: 'Insurance', note: 'Notes', bill: 'Bills', deposit: 'Deposits', loan: 'Loans' };
 
 /** Read-only items others shared with you. */
 export function Shared({ openId }: { openId?: string }) {
@@ -35,12 +36,25 @@ export function Shared({ openId }: { openId?: string }) {
 
 export function SharedView({ item, onClose }: { item: SharedItem; onClose: () => void }) {
   const update = useStore(s => s.update);
+  const owner = (item.record?.sharedBy as string | undefined) ?? item.from ?? 'Shared';
   return (
     <Sheet open onClose={onClose} title={item.title}>
       <div className="mb-3 flex items-center gap-2 rounded-2xl bg-[#DCD6F7] p-3 text-[12.5px] font-semibold"><Eye size={15} /> Read-only{item.from ? ` · shared by ${item.from}` : ''} · {dmy(item.sharedAt)}</div>
+      {item.record && ADOPT[item.kind] && (
+        <div className="mb-3 rounded-2xl bg-[#CBE4DD] p-3">
+          <div className="text-[13.5px] font-bold">{item.addedAs ? `In your ${ADOPT[item.kind]}` : `Keep track of it in your ${ADOPT[item.kind]}`}</div>
+          <div className="mt-0.5 text-[12px] text-[#3d352f]">{item.addedAs ? `Shown as “${owner}'s …” with reminders. If ${item.from ?? 'they'} share an updated version, adding it again updates the same item.` : `Adds it as “${owner}'s ${item.title.replace(`${owner}'s `, '')}” with its dates and reminders, so it never mixes with your own.`}</div>
+          <Button full className="mt-2" onClick={async () => {
+            const r = await useStore.getState().adoptShared(item.id);
+            if (!r) return;
+            useStore.getState().toast(r.updated ? `Updated ${owner}'s ${KIND[item.kind]?.toLowerCase() ?? 'item'}` : `Added to your ${ADOPT[item.kind]} as ${owner}'s`);
+            onClose(); useStore.getState().go({ name: r.section } as Route);
+          }}><Plus size={16} /> {item.addedAs ? 'Update my copy' : 'Add to my Navras — remind me too'}</Button>
+        </div>
+      )}
       <DocFiles files={item.files} />
       <div className="rounded-2xl bg-white px-4 ring-1 ring-[#191714]/[.06]">{item.fields.map(([k, v], i) => <CopyLine key={i} label={k} value={v} />)}</div>
-      <Button full variant="danger" className="mt-4" onClick={() => { item.files.forEach(f => deleteBlob(f.blobId).catch(() => {})); update(d => { d.shared = (d.shared ?? []).filter(x => x.id !== item.id); }); onClose(); }}><Trash2 size={16} /> Remove from my Navras</Button>
+      <Button full variant="danger" className="mt-4" onClick={() => { if (!item.addedAs) item.files.forEach(f => deleteBlob(f.blobId).catch(() => {})); update(d => { d.shared = (d.shared ?? []).filter(x => x.id !== item.id); }); onClose(); }}><Trash2 size={16} /> Remove from my Navras</Button>
     </Sheet>
   );
 }

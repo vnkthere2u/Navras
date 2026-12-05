@@ -38,7 +38,13 @@ export interface SourceRef {
   sample?: boolean;           // demo / test-lab data, shown with a SAMPLE tag
 }
 
-export interface Base { id: string; source: SourceRef; createdAt: string; remindTime?: string /* HH:MM; blank = morning brief time */ }
+export interface Base {
+  id: string; source: SourceRef; createdAt: string; remindTime?: string /* HH:MM; blank = morning brief time */
+  sharedBy?: string;          // added from someone else's share: their name ("Vinayak") — shown as "Vinayak's …"
+  sharedRef?: string;         // the sender's own id for it, so a re-share updates instead of duplicating
+}
+/** "Vinayak's " for items added from someone's share, else "". */
+export const ownerOf = (x: { sharedBy?: string }) => (x.sharedBy ? `${x.sharedBy}'s ` : '');
 export type Repeat = 'none' | 'daily' | 'weekly' | 'monthly' | 'quarterly' | 'half-yearly' | 'yearly';
 
 export interface Card extends Base {
@@ -177,6 +183,8 @@ export interface SharedItem extends Base {
   fields: [string, string][];
   files: { blobId: string; name: string; mime: string }[];
   sharedAt: string;
+  record?: Record<string, unknown>;   // the item itself, so it can be added to your own Navras
+  addedAs?: string;           // id of the copy you added (with reminders)
 }
 
 /** Insurance policy (Notes → Insurance). */

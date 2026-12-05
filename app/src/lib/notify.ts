@@ -2,6 +2,7 @@
 // Native (Capacitor): OS-scheduled local notifications that fire even when the app is closed.
 // Web/PWA: notifications fired while the app (or its service worker) is alive.
 
+import { ownerOf } from './types';
 import { Capacitor } from '@capacitor/core';
 import type { VaultData } from './types';
 import { addDays, todayIso, nextAnnual } from './format';
@@ -71,10 +72,11 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
       const tz = tzOf(l.from);
       const dep = tz != null && l.depart.length > 10 ? new Date(Date.parse(`${l.depart}:00Z`) - tz * 3600e3) : new Date(l.depart);
       const route = `${cityOf(l.from)} → ${cityOf(l.to)}`;
+      const who = ownerOf(tr);   // someone else's trip shared with you: "Vinayak's …"
       const bag = tr.baggage?.checked ? ` · bag ${tr.baggage.checked}` : '';
-      if (tr.mode === 'flight') add(`checkin-${tr.id}-${i}-${l.depart}`, `Web check-in open: ${l.number ?? route}`, `${route} · PNR ${tr.pnr ?? '—'}`, new Date(+dep - 48 * 3600e3));
-      add(`trip-${tr.id}-${i}-${l.depart}`, `Tomorrow ${l.depart.slice(11, 16)}: ${route}`, `${[l.number, l.fromTerminal && `Terminal ${l.fromTerminal}`].filter(Boolean).join(' · ')}${bag}`, new Date(+dep - 24 * 3600e3));
-      if (l.depart.length > 10) add(`dep3h-${tr.id}-${i}-${l.depart}`, `✈ ${l.number ?? route} departs at ${l.depart.slice(11, 16)}`, `${route}${l.fromTerminal ? ` · Terminal ${l.fromTerminal}` : ''} · PNR ${l.pnr ?? tr.pnr ?? '—'} · time to leave for the airport`, new Date(+dep - 3 * 3600e3));
+      if (tr.mode === 'flight') add(`checkin-${tr.id}-${i}-${l.depart}`, `Web check-in open: ${who}${l.number ?? route}`, `${route} · PNR ${tr.pnr ?? '—'}`, new Date(+dep - 48 * 3600e3));
+      add(`trip-${tr.id}-${i}-${l.depart}`, `Tomorrow ${l.depart.slice(11, 16)}: ${who}${route}`, `${[l.number, l.fromTerminal && `Terminal ${l.fromTerminal}`].filter(Boolean).join(' · ')}${bag}`, new Date(+dep - 24 * 3600e3));
+      if (l.depart.length > 10) add(`dep3h-${tr.id}-${i}-${l.depart}`, `✈ ${who}${l.number ?? route} departs at ${l.depart.slice(11, 16)}`, `${route}${l.fromTerminal ? ` · Terminal ${l.fromTerminal}` : ''} · PNR ${l.pnr ?? tr.pnr ?? '—'} · ${who ? 'shared with you' : 'time to leave for the airport'}`, new Date(+dep - 3 * 3600e3));
     });
   }
   for (const p of v.people) {

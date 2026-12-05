@@ -54,6 +54,8 @@ interface State {
   /** Save instructions understood by the quick-add reader (typed or shared from WhatsApp). */
   /** Save a read-only item someone shared (its documents are stored encrypted). Returns its id. */
   importShare(pkg: import('./sharelink').SharePackage): Promise<string>;
+  /** Turn a shared (read-only) item into your own copy with reminders, tagged with the sender's name. */
+  adoptShared(sharedId: string): Promise<{ section: SectionId; updated: boolean } | undefined>;
   addQuick(items: { section: SectionId; type: 'bill' | 'note'; summary: string; data: Record<string, any> }[], channel: 'manual' | 'share'): Promise<void>;
   /** Text read from a shared image/PDF → Review. */
   ingestText(text: string, name: string): Promise<number>;
@@ -513,6 +515,42 @@ export const useStore = create<State>((set, get) => ({
     blobIds.forEach(id => deleteBlob(id).catch(() => {}));
   },
 
+  async adoptShared(sharedId) {
+    const it = get().data.shared?.find(x => x.id === sharedId);
+    if (!it?.record) return undefined;
+    const r = it.record as Record<string, any>;
+    // Owner: whoever the item belongs to (a forwarded share keeps the original owner).
+    const owner = (r.sharedBy as string | undefined) ?? it.from ?? 'Shared';
+    const ref = (r.sharedRef as string | undefined) ?? String(r.id ?? it.id);
+    const pre = `${owner}'s `;
+    const tag = (s?: string) => (s && !s.startsWith(pre) ? `${pre}${s}` : s);
+    const now = new Date().toISOString();
+    const common = { createdAt: now, source: { channel: 'share' as const, sender: `${owner} (shared)`, subject: it.title }, sharedBy: owner, sharedRef: ref };
+    const files = it.files;
+    let section: SectionId = 'notes', updated = false;
+    await get().update(d => {
+      const put = <T extends { id: string; sharedBy?: string; sharedRef?: string }>(list: T[], item: Omit<T, 'id'>): string => {
+        const old = list.find(x => x.sharedBy === owner && x.sharedRef === ref);
+        if (old) { Object.assign(old, item, { id: old.id }); updated = true; return old.id; }
+        const id = randomId(); list.push({ ...(item as T), id }); return id;
+      };
+      let id: string;
+      switch (it.kind) {
+        case 'trip': section = 'travel'; id = put(d.trips, { ...r, ...common, title: tag(r.title), files } as any); break;
+        case 'bill': section = 'bills'; id = put(d.bills, { ...r, ...common, payee: tag(r.payee), paid: r.paid ?? false } as any); break;
+        case 'note': section = 'notes'; id = put(d.notes, { ...r, ...common, title: tag(r.title) } as any); break;
+        case 'id': section = 'notes'; sessionStorage.setItem('navras.notesTab', 'ids'); id = put(d.ids ??= [], { ...r, ...common, type: tag(r.type), file: files[0] } as any); break;
+        case 'policy': section = 'notes'; sessionStorage.setItem('navras.notesTab', 'insurance'); id = put(d.policies ??= [], { ...r, ...common, insurer: tag(r.insurer), file: files[0] } as any); break;
+        case 'deposit': section = 'investments'; sessionStorage.setItem('navras.investTab', 'deposits'); id = put(d.deposits ??= [], { ...r, ...common, bank: tag(r.bank) } as any); break;
+        case 'loan': section = 'investments'; sessionStorage.setItem('navras.investTab', 'loans'); id = put(d.loans ??= [], { ...r, ...common, lender: tag(r.lender) } as any); break;
+        default: return;
+      }
+      const s = d.shared?.find(x => x.id === sharedId);
+      if (s) s.addedAs = id;
+    });
+    return { section, updated };
+  },
+
   async importShare(pkg) {
     const dek = get().dek;
     if (!dek) throw new Error('Locked');
@@ -521,7 +559,7 @@ export const useStore = create<State>((set, get) => ({
     for (const f of pkg.files ?? []) { const blobId = randomId(16); await saveBlob(dek, blobId, b64ToBytes(f.b64)); files.push({ blobId, name: f.name, mime: f.mime }); }
     const id = randomId();
     await get().update(d => {
-      d.shared = [{ id, createdAt: new Date().toISOString(), source: { channel: 'share', sender: pkg.from ? `${pkg.from} (shared)` : 'Shared link', subject: pkg.title }, kind: pkg.kind, title: pkg.title, subtitle: pkg.subtitle, from: pkg.from, fields: pkg.fields, files, sharedAt: pkg.sharedAt }, ...(d.shared ?? [])];
+      d.shared = [{ id, createdAt: new Date().toISOString(), source: { channel: 'share', sender: pkg.from ? `${pkg.from} (shared)` : 'Shared link', subject: pkg.title }, kind: pkg.kind, title: pkg.title, subtitle: pkg.subtitle, from: pkg.from, fields: pkg.fields, files, sharedAt: pkg.sharedAt, record: pkg.record }, ...(d.shared ?? [])];
     });
     return id;
   },

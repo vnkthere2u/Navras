@@ -90,7 +90,7 @@ export function Today() {
       const when = leg?.depart ?? tr.start;
       if (!soon(when, 2) || when.slice(0, 10) < t) continue;
       const what = leg && legsOf(tr).length > 1 ? `${cityOf(leg.from)} → ${cityOf(leg.to)}` : tr.title;
-      out.push({ key: `t${tr.id}${when}`, section: 'travel', art: 'plane', title: `${tr.mode === 'train' ? 'Train' : 'Fly'} ${what}`, sub: `${relDay(when).toLowerCase()}${ticketTime(when) ? ' · ' + ticketTime(when) : ''}`, onTap: () => { sessionStorage.setItem('navras.focus', tr.id); go({ name: 'travel' }); } });
+      out.push({ key: `t${tr.id}${when}`, section: 'travel', art: 'plane', title: tr.sharedBy ? `${tr.sharedBy} ${tr.mode === 'train' ? 'travels' : 'flies'} ${leg ? `${cityOf(leg.from)} → ${cityOf(leg.to)}` : what.replace(`${tr.sharedBy}'s `, '')}` : `${tr.mode === 'train' ? 'Train' : 'Fly'} ${what}`, sub: `${relDay(when).toLowerCase()}${ticketTime(when) ? ' · ' + ticketTime(when) : ''}`, onTap: () => { sessionStorage.setItem('navras.focus', tr.id); go({ name: 'travel' }); } });
     }
     for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions') }); }
     const tab = (s: SectionId, key: string, val: string) => () => { sessionStorage.setItem(key, val); go({ name: s } as Route); };

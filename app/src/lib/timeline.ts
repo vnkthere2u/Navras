@@ -1,4 +1,5 @@
 import type { VaultData, SectionId, SourceRef } from './types';
+import { ownerOf } from './types';
 import { daysUntil, nextAnnual, todayIso, addDays } from './format';
 import { holdingValue } from './market';
 import { toINR, addTotal, type Totals } from './money';
@@ -64,7 +65,7 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso(),
     }
     legs.forEach((l, i) => {
       if (!travelOk(l.depart)) return;
-      out.push({ key: `t${t.id}-${i}`, date: l.depart.slice(0, 10), time: l.depart.length > 10 ? l.depart.slice(11, 16) : undefined, section: 'travel', title: `${cityOf(l.from)} → ${cityOf(l.to)}`, detail: [l.number, l.fromTerminal && `T${l.fromTerminal}`, t.pnr && `PNR ${t.pnr}`].filter(Boolean).join(' · '), source: t.source });
+      out.push({ key: `t${t.id}-${i}`, date: l.depart.slice(0, 10), time: l.depart.length > 10 ? l.depart.slice(11, 16) : undefined, section: 'travel', title: `${ownerOf(t)}${cityOf(l.from)} → ${cityOf(l.to)}`, detail: [l.number, l.fromTerminal && `T${l.fromTerminal}`, t.pnr && `PNR ${t.pnr}`].filter(Boolean).join(' · '), source: t.source });
     });
   }
   for (const p of v.people) {
