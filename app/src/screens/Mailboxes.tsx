@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { PlatformGuide, Steps } from '../components/PlatformGuide';
+import { MailboxWizard } from '../components/SetupWizard';
 import { gmailClientId, preloadGoogle, requestGmailAccess, revokeGmailAccess, addForwardingAddress, forwardingStatus, ensureForwardFilter, relayConfirm } from '../lib/gmail';
 import clsx from 'clsx';
-import { Plus, ChevronRight, Download, ExternalLink, ShieldCheck, CheckCircle2, AlertTriangle, Hand, Loader2, Info, Trash2, KeyRound, ArrowRight } from 'lucide-react';
+import { Plus, ChevronRight, ExternalLink, ShieldCheck, CheckCircle2, AlertTriangle, Loader2, Info, Trash2, ArrowRight } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { PROVIDERS, providerGuide, guessProvider, gmailFilterXml, gmailQuery, RULE_KEYWORDS, RULE_EXCEPTIONS, yahooSearch } from '../lib/filters';
+import { PROVIDERS, guessProvider, gmailQuery } from '../lib/filters';
 import { shortDate, relDay } from '../lib/format';
 import { Screen, Card, Pill, SectionTitle, Button, CopyButton, ProviderBadge, Field, Segmented, SampleTag } from '../components/ui';
 import type { Mailbox, Provider } from '../lib/types';
@@ -84,7 +84,7 @@ export function AddMailbox() {
   void go;
 
   return (
-    <Screen lead="Add an" title="inbox" subtitle="No password needed. You stay in control.">
+    <Screen lead="Add an" title="inbox" subtitle="Step 1 of 2: which email? Next, Navras walks you through the setup, screen by screen. No password needed.">
       <Card className="space-y-4 p-5">
         <Field label="Your email address" hint="Used only on this phone, to label where items come from.">
           <input className="field" type="email" inputMode="email" autoCapitalize="none" placeholder="you@gmail.com" value={address} onChange={e => { setAddress(e.target.value); setProvider(null); }} />
@@ -122,17 +122,11 @@ export function AddMailbox() {
   );
 }
 
-function downloadText(name: string, text: string, type = 'application/xml') {
-  const url = URL.createObjectURL(new Blob([text], { type }));
-  const a = document.createElement('a');
-  a.href = url; a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 2000);
-}
-
 export function MailboxDetail({ id }: { id: string }) {
   const mb = useStore(s => s.data.mailboxes.find(m => m.id === id));
   const senders = useStore(s => s.data.senders);
-  const relayUrl = useStore(s => s.data.settings.relayUrl);
+  const settings = useStore(s => s.data.settings);
+  const relayUrl = settings.relayUrl;
   const removeMailbox = useStore(s => s.removeMailbox);
   const update = useStore(s => s.update);
   const back = useStore(s => s.back);
@@ -146,101 +140,16 @@ export function MailboxDetail({ id }: { id: string }) {
     return () => clearInterval(t);
   }, [waiting]);
   if (!mb) return <Screen title="Inbox"><Card className="p-5">This inbox was removed.</Card></Screen>;
-  const g = providerGuide(mb.provider);
   const ignored = senders.filter(s => s.decision === 'ignore').map(s => s.sender);
   const manual = mb.mode === 'manual';
 
-  // Shown for every provider (not folded away): the confirmation the provider sent to Navras.
-  const verifyBlock = mb.connected ? null : (
-    <>
-      {mb.status === 'pending' && relayUrl && !mb.verification && (
-        <Card className="p-4">
-          <div className="flex items-center gap-3">
-            <div className="flex-1 text-[12.5px] leading-relaxed text-slate-600">After you add the address in {g.name}, tap <b>Check now</b>. The confirmation appears here.</div>
-            <Button onClick={() => useStore.getState().syncAll()}>Check now</Button>
-          </div>
-          {mb.provider === 'gmail' && <p className="mt-2 text-[12px] leading-relaxed text-slate-500">Got a <b>blank screen</b> after tapping Proceed/Confirm on iPhone? It usually worked anyway: close that blank tab and tap <b>Check now</b>.</p>}
-        </Card>
-      )}
-      {mb.verification && (
-        <Card className="p-5">
-          <div className="flex items-center gap-2 text-[14px] font-bold text-emerald-700"><CheckCircle2 size={18} /> Confirmation received</div>
-          {mb.verification.link && (
-            <>
-              <p className="mt-1 text-[12.5px] text-slate-500">{g.name} sent a confirmation to your Navras address. Navras can confirm it for you:</p>
-              <Button full className="mt-3" onClick={async () => {
-                const ok = relayUrl ? await relayConfirm(relayUrl, mb.verification!.link!) : false;
-                useStore.getState().toast(ok ? 'Confirmed. Refresh Gmail’s Forwarding page — the address should now be verified.' : 'Couldn’t confirm automatically — opening Google’s page; tap Confirm there.', ok ? 'ok' : 'warn');
-                if (!ok) window.open(mb.verification!.link, '_blank');
-              }}><CheckCircle2 size={16} /> Confirm it for me</Button>
-            </>
-          )}
-          {mb.verification.code && <><p className="mt-3 text-[12.5px] text-slate-500">Or type this code into {g.name}’s “Verify” box:</p><div className="mt-2 flex items-center justify-between rounded-2xl bg-slate-50 p-3"><span className="num font-mono text-[22px] font-bold tracking-widest">{mb.verification.code}</span><CopyButton text={mb.verification.code} /></div></>}
-        </Card>
-      )}
-    </>
-  );
-
-  const manualBlock = (
-    <>
-
-      <SectionTitle>{manual ? 'How to send mail from this inbox' : `Set up forwarding in ${g.name}`}</SectionTitle>
-      <Card className="p-5">
-        <ol className="space-y-4">
-          {g.steps.filter((_, i) => mb.provider !== 'yahoo' || (manual ? i > 0 : i === 0)).map((s, i) => (
-            <li key={i} className="flex gap-3">
-              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-indigo-600 text-[12px] font-bold text-white">{i + 1}</span>
-              <span className="text-[13.5px] leading-relaxed text-slate-700">{s}</span>
-            </li>
-          ))}
-        </ol>
-        {g.note && <div className="mt-4 flex gap-2 rounded-2xl bg-amber-50 p-3 text-[12px] leading-relaxed text-amber-900"><AlertTriangle size={15} className="mt-0.5 shrink-0" />{g.note}</div>}
-        {mb.provider === 'gmail' && <div className="mt-3"><PlatformGuide title="On a phone"
-          android={<Steps items={[<>Open gmail.com in <b>Chrome → ⋮ → Desktop site</b> (the Gmail app has no forwarding settings).</>, <>After “Add a forwarding address”, Gmail may ask you to sign in again, then shows <b>Proceed</b>.</>, <>The confirmation then appears here automatically.</>]} />}
-          ios={<Steps items={[<>Open gmail.com in <b>Safari → aA → Request Desktop Website</b> (Chrome on iPhone: ⋯ → Request Desktop Site).</>, <>Turn pop-ups on: Settings → Apps → Safari → <b>Block Pop-ups off</b> (Chrome: ⋯ → Settings → Content Settings).</>, <>A <b>blank screen</b> after Proceed usually means it worked: close it and wait here for “Confirmation received”.</>, <>Still stuck? Do just this step on any computer or Android phone.</>]} />}
-        /></div>}
-        <div className="mt-5 space-y-2.5">
-          {g.settingsUrl && <Button full variant="secondary" onClick={() => window.open(g.settingsUrl, '_blank')}><ExternalLink size={16} /> Open {g.name} settings</Button>}
-          {mb.provider === 'gmail' && <Button full onClick={() => downloadText(`navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-')}.xml`, gmailFilterXml(mb.alias, ignored))}><Download size={16} /> Download Gmail filter file</Button>}
-        </div>
-      </Card>
-
-      {mb.provider === 'yahoo' && manual && (
-        <Card className="p-5">
-          <div className="flex items-center gap-2 text-[14px] font-bold"><Hand size={17} className="text-violet-600" /> Weekly Yahoo sweep</div>
-          <p className="mt-1 text-[12.5px] text-slate-500">Paste this into the Yahoo Mail search bar. It lists only bills, statements, receipts and tickets.</p>
-          <div className="mt-3 rounded-2xl bg-slate-50 p-3 font-mono text-[11.5px] leading-relaxed break-words text-slate-700">{yahooSearch()}</div>
-          <div className="mt-3 flex gap-2"><CopyButton text={yahooSearch()} label="Copy Yahoo search" /><CopyButton text={mb.alias} label="Copy Navras address" /></div>
-          <p className="mt-3 text-[11.5px] text-slate-400">Navras detects “Fwd:” mails, finds the original sender inside them, and deletes OTP and login emails unread.</p>
-        </Card>
-      )}
-
-      {!manual && mb.provider !== 'gmail' && (
-        <Card className="space-y-3 p-5">
-          <div className="text-[13.5px] font-bold">Rule keywords</div>
-          <div className="rounded-2xl bg-slate-50 p-3 text-[12px] leading-relaxed text-slate-700">{RULE_KEYWORDS.join(', ')}</div>
-          <CopyButton text={RULE_KEYWORDS.join(', ')} label="Copy keywords" />
-          <div className="pt-1 text-[13.5px] font-bold">Exceptions (never forward)</div>
-          <div className="rounded-2xl bg-red-50/60 p-3 text-[12px] leading-relaxed text-red-900">{RULE_EXCEPTIONS.join(', ')}</div>
-          <CopyButton text={RULE_EXCEPTIONS.join(', ')} label="Copy exceptions" />
-        </Card>
-      )}
-
-      {mb.provider === 'gmail' && (
-        <Card className="p-5">
-          <div className="flex items-center gap-2 text-[13.5px] font-bold"><KeyRound size={16} className="text-indigo-600" /> What the filter forwards</div>
-          <p className="mt-1 text-[12px] text-slate-500">Mail from any sender whose content looks like a bill, statement, receipt, booking or renewal. OTP, login and password-reset emails are excluded, and the phone checks again for anything that slips through.</p>
-          <div className="mt-3 rounded-2xl bg-slate-50 p-3 font-mono text-[10.5px] leading-relaxed break-words text-slate-600">{gmailQuery(ignored)}</div>
-          <div className="mt-2"><CopyButton text={gmailQuery(ignored)} label="Copy filter query" /></div>
-        </Card>
-      )}
-
-    </>
-  );
+  const clientId = gmailClientId(settings.googleClientId);
+  const oneTap = mb.provider === 'gmail' && !!relayUrl && !!clientId;
+  const setupDone = mb.status === 'live' || !!mb.connected || mb.itemCount > 0 || !!mb.setup?.includes('test');
 
   return (
     <Screen title={mb.label} subtitle={mb.address}>
-      {/* Alias card */}
+      {setupDone ? (
       <div className="rise relative overflow-hidden rounded-[26px] p-5 text-white hero-gradient">
         <div className="grid-sheen absolute inset-0" />
         <div className="relative">
@@ -260,6 +169,10 @@ export function MailboxDetail({ id }: { id: string }) {
         </div>
       </div>
 
+      ) : (
+        <div className="px-1 text-[13px] leading-relaxed text-[#6E675D]">Follow the steps below once. Each one ticks itself off and the next one opens. No password is needed and Navras never reads your inbox.</div>
+      )}
+
       {!relayUrl && (
         <Card className="flex gap-3 p-4 text-[12.5px] leading-relaxed text-slate-600">
           <Info size={18} className="mt-0.5 shrink-0 text-amber-500" />
@@ -267,15 +180,14 @@ export function MailboxDetail({ id }: { id: string }) {
         </Card>
       )}
 
-      {mb.provider === 'gmail' && relayUrl && <GmailConnect id={mb.id} />}
-      {verifyBlock}
-      <DeliveryCard mb={mb} />
-      {mb.provider === 'gmail' ? (
+      {oneTap && <GmailConnect id={mb.id} />}
+      {oneTap && !setupDone ? (
         <details className="rounded-[22px] bg-[#191714]/[.03] px-4 py-3">
-          <summary className="cursor-pointer text-[13.5px] font-bold text-[#6E675D]">Set it up by hand instead (needs a computer)</summary>
-          <div className="mt-3 space-y-4">{manualBlock}</div>
+          <summary className="cursor-pointer text-[13.5px] font-bold text-[#6E675D]">Or set it up step by step</summary>
+          <div className="mt-3"><MailboxWizard mb={mb} ignored={ignored} /></div>
         </details>
-      ) : manualBlock}
+      ) : <MailboxWizard mb={mb} ignored={ignored} />}
+      {setupDone && <DeliveryCard mb={mb} />}
       <div className="grid grid-cols-2 gap-2.5">
         <Button variant="secondary" onClick={() => update(d => { const m = d.mailboxes.find(x => x.id === id)!; m.mode = m.mode === 'auto' ? 'manual' : 'auto'; })}>Switch to {manual ? 'auto' : 'manual'}</Button>
         <Button variant="danger" onClick={async () => { if (!confirm) { setConfirm(true); return; } await removeMailbox(id); back(); }}><Trash2 size={16} /> {confirm ? 'Tap to confirm' : 'Disconnect'}</Button>
@@ -300,14 +212,7 @@ function GmailConnect({ id }: { id: string }) {
   const [manualLink, setManualLink] = useState<string | undefined>();
   useEffect(() => { if (clientId) preloadGoogle().catch(() => {}); }, [clientId]);
 
-  if (!clientId) {
-    return (
-      <Card className="p-5">
-        <div className="text-[14.5px] font-bold">One-tap Gmail setup isn’t switched on yet</div>
-        <p className="mt-1 text-[12.5px] leading-relaxed text-slate-500">It needs a Google sign-in key for navras.org (a one-time job for whoever runs this Navras). Until then, use the steps below.</p>
-      </Card>
-    );
-  }
+  if (!clientId) return null;
 
   const run = async () => {
     setMsg(''); setManualLink(undefined);
