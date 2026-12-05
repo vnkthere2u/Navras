@@ -219,7 +219,7 @@ export async function notifyWatchers(env: PushEnv, alias: string): Promise<numbe
     try {
       const r = await fetch(w.endpoint, {
         method: 'POST',
-        headers: { authorization: `vapid t=${await vapidJwt(env, new URL(w.endpoint).origin)}, k=${env.VAPID_PUBLIC}`, 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '43200', urgency: 'normal', topic: 'navras-mail' },
+        headers: { authorization: `vapid t=${await vapidJwt(env, new URL(w.endpoint).origin)}, k=${env.VAPID_PUBLIC}`, 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: '43200', urgency: 'high', topic: 'navras-mail' },
         body: fromB64(w.body)
       });
       if (r.status === 404 || r.status === 410) await setStat(env as any, dev, { gone: Date.now(), lastStatus: r.status });
