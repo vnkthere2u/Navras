@@ -10,6 +10,8 @@ import { Art, NavrasMark, type ArtName } from '../components/Art';
 import { fmtMoney } from '../lib/money';
 import { medDueOn } from '../lib/notify';
 import { upcomingEmis, loanStatus, maturityOf } from '../lib/finance';
+import { nextLeg, legsOf } from '../lib/ingest/flights';
+import { cityOf } from '../lib/ingest/airports';
 import { nextOccurrence } from '../lib/repeat';
 import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
@@ -81,8 +83,15 @@ export function Today() {
       out.push({ key: `p${p.id}`, section: 'people', art: 'gift', title: p.birthday ? `${p.name.split(' ')[0]} turns ${age ?? ''}`.trim() : `${p.name} anniversary`, sub: `${relDay(nd).toLowerCase()} · send a wish`, onTap: () => setWishId(p.id) });
     }
 
-    for (const tr of data.trips) if (tr.mode !== 'hotel' && soon(tr.start, 2) && tr.start.slice(0, 10) >= t)
-      out.push({ key: `t${tr.id}`, section: 'travel', art: 'plane', title: `${tr.mode === 'train' ? 'Train' : 'Fly'} ${tr.title}`, sub: `${relDay(tr.start).toLowerCase()}${ticketTime(tr.start) ? ' · ' + ticketTime(tr.start) : ''}`, onTap: goS('travel') });
+    for (const tr of data.trips) {
+      if (tr.mode === 'hotel' || tr.status === 'cancelled') continue;
+      // The next flight still to fly — the return leg of a booking counts once the outbound has flown.
+      const leg = nextLeg(tr, t);
+      const when = leg?.depart ?? tr.start;
+      if (!soon(when, 2) || when.slice(0, 10) < t) continue;
+      const what = leg && legsOf(tr).length > 1 ? `${cityOf(leg.from)} → ${cityOf(leg.to)}` : tr.title;
+      out.push({ key: `t${tr.id}${when}`, section: 'travel', art: 'plane', title: `${tr.mode === 'train' ? 'Train' : 'Fly'} ${what}`, sub: `${relDay(when).toLowerCase()}${ticketTime(when) ? ' · ' + ticketTime(when) : ''}`, onTap: () => { sessionStorage.setItem('navras.focus', tr.id); go({ name: 'travel' }); } });
+    }
     for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions') }); }
     const tab = (s: SectionId, key: string, val: string) => () => { sessionStorage.setItem(key, val); go({ name: s } as Route); };
     const money = (a?: number, cur = 'INR') => (a ? ` · ${fmtMoney(a, cur)}${approx(a, cur) ? ` (${approx(a, cur)})` : ''}` : '');

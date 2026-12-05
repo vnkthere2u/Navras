@@ -5,7 +5,7 @@ import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { relDay, shortDate, timeOf, ticketTime, todayIso, longDate, localIso } from '../lib/format';
 import { cityOf } from '../lib/ingest/airports';
-import { fmtMinutes, legsOf } from '../lib/ingest/flights';
+import { fmtMinutes, legsOf, tripUpcoming, tripNextDate } from '../lib/ingest/flights';
 import { Screen, SectionTitle, Empty, Button, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { DetailSheet } from '../components/Detail';
 import { Amt } from '../components/Amt';
@@ -145,8 +145,8 @@ export function Travel() {
   const meta = section('travel');
   const t = todayIso();
   const now = nowLocal();
-  const upcoming = trips.filter(x => (x.end ?? x.start).slice(0, 10) >= t).sort((a, b) => a.start.localeCompare(b.start));
-  const past = trips.filter(x => (x.end ?? x.start).slice(0, 10) < t).sort((a, b) => b.start.localeCompare(a.start));
+  const upcoming = trips.filter(x => tripUpcoming(x, t)).sort((a, b) => tripNextDate(a, t).localeCompare(tripNextDate(b, t)));
+  const past = trips.filter(x => !tripUpcoming(x, t)).sort((a, b) => b.start.localeCompare(a.start));
   // The very next flight leg across all upcoming trips.
   const next = upcoming.filter(x => x.status !== 'cancelled' && (x.mode === 'flight' || x.mode === 'train'))
     .flatMap(x => legsOf(x).filter(l => !l.cancelled && l.depart >= now.slice(0, l.depart.length > 10 ? 16 : 10)).map(l => ({ t: x, l })))

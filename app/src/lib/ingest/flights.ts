@@ -420,3 +420,17 @@ export function legsOf(t: Trip): FlightLeg[] {
   if (!t.from || !t.to || t.mode === 'hotel' || t.mode === 'event') return [];
   return [{ from: t.from, to: t.to, depart: t.start, arrive: t.end, number: t.number, carrier: t.carrier, seat: t.seat }];
 }
+
+/** Last day of a trip: its end, or the last leg's arrival/departure (a return flight in the same booking counts). */
+export function tripLastDay(t: Trip): string {
+  const legs = legsOf(t).filter(l => !l.cancelled);
+  return [t.end, t.start, ...legs.flatMap(l => [l.depart, l.arrive])].filter((x): x is string => !!x).map(x => x.slice(0, 10)).sort().pop() ?? t.start.slice(0, 10);
+}
+/** Still ahead (or under way): any flight/stay left on or after today. */
+export const tripUpcoming = (t: Trip, today: string) => t.status !== 'cancelled' && tripLastDay(t) >= today;
+/** The next flight still to fly (today or later), if the trip has legs. */
+export function nextLeg(t: Trip, today: string): FlightLeg | undefined {
+  return legsOf(t).filter(l => !l.cancelled && l.depart.slice(0, 10) >= today).sort((a, b) => a.depart.localeCompare(b.depart))[0];
+}
+/** When the trip next needs you: the next leg's departure, else its start. */
+export const tripNextDate = (t: Trip, today: string) => nextLeg(t, today)?.depart ?? t.start;

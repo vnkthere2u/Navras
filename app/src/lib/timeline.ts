@@ -2,7 +2,7 @@ import type { VaultData, SectionId, SourceRef } from './types';
 import { daysUntil, nextAnnual, todayIso, addDays } from './format';
 import { holdingValue } from './market';
 import { toINR, addTotal, type Totals } from './money';
-import { legsOf } from './ingest/flights';
+import { legsOf, tripUpcoming, tripNextDate } from './ingest/flights';
 import { upcomingEmis, loanStatus, maturityOf } from './finance';
 import { nextOccurrence, occurrences } from './repeat';
 import { cityOf } from './ingest/airports';
@@ -106,8 +106,8 @@ export function snapshot(v: VaultData) {
   const invested = v.holdings.reduce((s, h) => s + h.invested, 0);
   const value = v.holdings.reduce((s, h) => s + holdingValue(h), 0);
   const subsMonthly = v.subscriptions.filter(s => s.active).reduce((s, x) => s + toINR(x.amount, x.currency, fx) * ({ weekly: 4.33, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12, unknown: 1 }[x.cycle]), 0);
-  const nextTrip = v.trips.filter(x => x.start.slice(0, 10) >= t && x.mode !== 'hotel').sort((a, b) => a.start.localeCompare(b.start))[0]
-    ?? v.trips.filter(x => x.start.slice(0, 10) >= t).sort((a, b) => a.start.localeCompare(b.start))[0];
+  const ahead = v.trips.filter(x => tripUpcoming(x, t)).sort((a, b) => tripNextDate(a, t).localeCompare(tripNextDate(b, t)));
+  const nextTrip = ahead.find(x => x.mode !== 'hotel') ?? ahead[0];
   // The same figures kept in each item's own currency (shown as AED … with ~₹ underneath).
   const dueWeekBy: Totals = {};
   for (const c of v.cards) if (!c.paid && c.dueDate && c.dueDate <= week) addTotal(dueWeekBy, c.outstanding, c.currency ?? 'INR');

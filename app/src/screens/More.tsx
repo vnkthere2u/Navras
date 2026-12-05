@@ -4,7 +4,8 @@ import { Share2, ChevronRight, Mail, Inbox, Settings as SettingsIcon, ShieldChec
 import { useStore } from '../lib/store';
 import { SECTIONS, SUBTEXT } from '../lib/sections';
 import { snapshot, buildTimeline } from '../lib/timeline';
-import { inr } from '../lib/format';
+import { inr, todayIso } from '../lib/format';
+import { tripUpcoming } from '../lib/ingest/flights';
 import { Screen, SectionTitle } from '../components/ui';
 import { Art } from '../components/Art';
 
@@ -19,7 +20,7 @@ export function More() {
     investments: inr(snap.value, { compact: true }),
     bills: `${data.bills.filter(b => !b.paid).length} due`,
     subscriptions: `${inr(snap.subsMonthly)}/mo`,
-    travel: `${data.trips.filter(t => t.start.slice(0, 10) >= new Date().toISOString().slice(0, 10)).length} upcoming`,
+    travel: `${data.trips.filter(t => tripUpcoming(t, todayIso())).length} upcoming`,
     health: `${data.medicines.length} medicines`,
     people: `${data.people.length} people`,
     notes: `${data.notes.length} notes`,
