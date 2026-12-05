@@ -140,10 +140,22 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
   const relayUrl = useStore(s => s.data.settings.relayUrl);
   const toast = useStore(s => s.toast);
   const s = useMailboxSetup(mb);
-  doneFn = s.done;
   const [platform, setP] = useState<Platform>(() => (localStorage.getItem(PKEY) as Platform) || (isIOS() ? 'ios' : 'android'));
   const setPlatform = (p: Platform) => { setP(p); localStorage.setItem(PKEY, p); };
   const [confirming, setConfirming] = useState(false);
+  const [autoFailed, setAutoFailed] = useState(false);
+  const tried = useRef('');
+  // Gmail's confirmation reached Navras: confirm it straight away, no tap needed.
+  const link = mb.provider === 'gmail' && !mb.setup?.includes('confirm') && !mb.connected && mb.status !== 'live' ? mb.verification?.link : undefined;
+  useEffect(() => {
+    if (!link || !relayUrl || tried.current === link) return;
+    tried.current = link;
+    setConfirming(true);
+    relayConfirm(relayUrl, link).then(ok => {
+      setConfirming(false);
+      if (ok) { s.done('confirm'); toast('Gmail confirmed your Navras address', 'ok'); } else setAutoFailed(true);
+    }).catch(() => { setConfirming(false); setAutoFailed(true); });
+  }, [link, relayUrl]); // eslint-disable-line react-hooks/exhaustive-deps
   const g = providerGuide(mb.provider);
   const ios = platform === 'ios';
   const file = `navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-') || 'gmail'}.xml`;
@@ -155,9 +167,8 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
   const copyStep: WStep = {
     key: 'copy', title: 'Copy your Navras address', done: s.has('copy') || live,
     body: <>
-      <p>This is your private address for <b>{mb.address}</b>. Your mail service will send bills and bookings to it.</p>
+      <p>Your private address for <b>{mb.address}</b>:</p>
       <AliasBox mb={mb} onCopied={() => s.done('copy')} />
-      <p className="mt-2 text-[11.5px] text-[#6E675D]">Copying it ticks this step and opens the next one.</p>
     </>
   };
   const testStep: WStep = {
@@ -175,114 +186,78 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
 
   let steps: WStep[];
   if (mb.provider === 'gmail') {
-    const openGmail = <>
-      <Button variant="secondary" onClick={() => openInBrowser(g.settingsUrl!, ios)}><ExternalLink size={15} /> Open Gmail in {ios ? 'Safari' : 'Chrome'}</Button>
-      <CopyButton text={g.settingsUrl!} label="Copy Gmail link" />
-    </>;
+    const confirmed = s.has('confirm') || live;
     steps = [
       copyStep,
       {
-        key: 'desktop', title: 'Open Gmail in desktop view', done: s.has('desktop') || s.has('forward') || live || !!mb.verification, manual: true, doneLabel: 'Done, I see Gmail settings',
+        key: 'desktop', title: 'Open Gmail settings', done: s.has('desktop') || s.has('forward') || confirmed || !!mb.verification, manual: true, doneLabel: 'Done, I see Settings',
         mocks: ios ? [M.iosPopups, M.safariDesktop, M.gmailGear] : [M.chromeDesktop, M.gmailGear],
-        body: <>
-          <p className="mb-2">The Gmail app has no forwarding settings, so this is done once in the browser.</p>
-          {ios ? (
-            <ol className="space-y-2">
-              <Li n={1}>One time only: open the iPhone <b>Settings</b> app → <b>Apps</b> → <b>Safari</b> → switch <b>Block Pop-ups</b> off. Gmail needs a pop-up to confirm it’s you.</Li>
-              <Li>Come back here and tap <b>Open Gmail in Safari</b> below. Sign in to <b>{mb.address}</b> if asked.</Li>
-              <Li n={2}>Tap <b>aA</b> in the address bar (on newer iPhones, tap <b>⋯</b> first).</Li>
-              <Li n={3}>Tap <b>Request Desktop Website</b>. Gmail now looks like it does on a computer. It looks small: pinch to zoom.</Li>
-              <Li n={4}>If you see your inbox instead of Settings, tap the <b>⚙ gear</b> at the top right.</Li>
-              <Li n={5}>Tap <b>See all settings</b>.</Li>
-            </ol>
-          ) : (
-            <ol className="space-y-2">
-              <Li>Tap <b>Open Gmail in Chrome</b> below. Sign in to <b>{mb.address}</b> if asked. (If the Gmail app opens instead, open <b>Chrome</b> yourself, tap the address bar and paste the Gmail link: <b>Copy Gmail link</b> below.)</Li>
-              <Li n={1}>Tap <b>⋮</b> at the top right of Chrome.</Li>
-              <Li n={2}>Tick <b>Desktop site</b>. Gmail now looks like it does on a computer. It looks small: pinch to zoom.</Li>
-              <Li n={3}>If you see your inbox instead of Settings, tap the <b>⚙ gear</b> at the top right.</Li>
-              <Li n={4}>Tap <b>See all settings</b>.</Li>
-            </ol>
-          )}
-          <div className="mt-2.5 rounded-xl bg-[#DDE8F6]/70 px-3 py-2 text-[12px] leading-relaxed text-[#1D3A5F]"><b>Keep both open.</b> Gmail opens in {ios ? 'Safari' : 'Chrome'}, separate from Navras. To read the next step, switch back to Navras ({ios ? 'swipe up from the bottom edge and pause, or tap “◀ Navras” at the top left' : 'tap the square/recent-apps button, or swipe up and hold'}), then switch back to {ios ? 'Safari' : 'Chrome'}. Both stay exactly where you left them, and Navras remembers your ticks.
-            {ios && <> If Gmail opened inside a window over Navras instead, tap <b>Copy Gmail link</b>, open the <b>Safari</b> app and paste it into the address bar.</>}</div>
-          <Note>The sign-in page is Google’s own. Navras never asks for or sees your password.</Note>
-          {ios && <p className="mt-2 text-[11.5px] text-[#6E675D]">Using Chrome on iPhone? Tap <b>⋯</b> → <b>Request Desktop Site</b>.</p>}
-        </>,
-        actions: openGmail
+        body: ios ? (
+          <ol className="space-y-2">
+            <Li n={1}>iPhone <b>Settings</b> → <b>Apps</b> → <b>Safari</b> → turn <b>Block Pop-ups</b> off.</Li>
+            <Li>Tap <b>Open Gmail in Safari</b> below. Sign in if asked.</Li>
+            <Li n={2}>Tap <b>aA</b> in the address bar.</Li>
+            <Li n={3}>Tap <b>Request Desktop Website</b>.</Li>
+            <Li n={4}>Tap the <b>⚙ gear</b> at the top right.</Li>
+            <Li n={5}>Tap <b>See all settings</b>.</Li>
+          </ol>
+        ) : (
+          <ol className="space-y-2">
+            <Li>Tap <b>Open Gmail in Chrome</b> below. Sign in if asked.</Li>
+            <Li n={1}>Tap <b>⋮</b> at the top right.</Li>
+            <Li n={2}>Tick <b>Desktop site</b>.</Li>
+            <Li n={3}>Tap the <b>⚙ gear</b> at the top right.</Li>
+            <Li n={4}>Tap <b>See all settings</b>.</Li>
+          </ol>
+        ),
+        actions: <Button variant="secondary" onClick={() => openInBrowser(g.settingsUrl!, ios)}><ExternalLink size={15} /> Open Gmail in {ios ? 'Safari' : 'Chrome'}</Button>
       },
       {
-        key: 'forward', title: 'Add your Navras address in Gmail', done: s.has('forward') || !!mb.verification || live, manual: true, doneLabel: 'Done, I tapped Proceed',
+        key: 'forward', title: 'Add your Navras address', done: confirmed,
         mocks: [M.gmailAdd, M.gmailDialog],
         body: <>
           <ol className="space-y-2">
-            <Li n={1}>In Gmail settings, tap the <b>Forwarding and POP/IMAP</b> tab.</Li>
+            <Li n={1}>Tap the <b>Forwarding and POP/IMAP</b> tab.</Li>
             <Li n={2}>Tap <b>Add a forwarding address</b>.</Li>
-            <Li n={3}>Paste your Navras address (copy it again here if needed).</Li>
-            <Li n={4}>Tap <b>Next</b>. A small window opens.</Li>
+            <Li n={3}>Paste your Navras address. <CopyButton text={mb.alias} label="Copy" /></Li>
+            <Li n={4}>Tap <b>Next</b>.</Li>
             <Li n={5}>Tap <b>Proceed</b>, then <b>OK</b>.</Li>
           </ol>
-          <div className="mt-2"><CopyButton text={mb.alias} label="Copy address again" /></div>
-          {ios && <Note>A <b>blank page</b> after Proceed usually means it worked. Close that tab and come back to Navras.</Note>}
-          <p className="mt-2 text-[11.5px] text-[#6E675D]">This step ticks itself when Gmail’s confirmation reaches Navras.</p>
+          <div className="mt-3 flex items-center gap-2 rounded-xl bg-[#191714]/[.04] px-3 py-2 text-[12px] font-semibold">
+            {confirming ? <><Loader2 size={14} className="spin" /> Confirming with Gmail…</>
+              : mb.verification ? <><CheckCircle2 size={14} className="text-[#2F6B2A]" /> Gmail’s confirmation arrived</>
+              : <><Loader2 size={14} className="spin" /> Navras confirms it for you automatically</>}
+          </div>
+          {autoFailed && mb.verification && (
+            <p className="mt-2">Couldn’t confirm automatically. {mb.verification.code ? <>Type <span className="num font-mono font-bold tracking-widest">{mb.verification.code}</span> <CopyButton text={mb.verification.code} /> in Gmail’s <b>Verify</b> box, or use the button below.</> : 'Use the button below.'}</p>
+          )}
         </>,
-        actions: <Button variant="secondary" onClick={() => openInBrowser(g.settingsUrl!, ios)}><ExternalLink size={15} /> Open Gmail forwarding settings</Button>
-      },
-      {
-        key: 'confirm', title: 'Confirm the address', done: s.has('confirm') || live,
-        mocks: mb.verification ? [M.gmailKeepOff] : undefined,
-        body: !mb.verification ? (
-          <>
-            <div className="flex items-center gap-2 font-semibold"><Loader2 size={15} className="spin" /> Waiting for Gmail’s confirmation email…</div>
-            <p className="mt-1">Gmail sends it to your Navras address. It usually arrives within a minute; Navras checks every 15 seconds.</p>
-            {!relayUrl && <Note>This copy of Navras isn’t connected to its mail server, so the confirmation can’t arrive.</Note>}
-            <p className="mt-2 text-[11.5px] text-[#6E675D]">Nothing after 5 minutes? Go back one step and add the address again.</p>
-          </>
-        ) : (
-          <>
-            <div className="flex items-center gap-2 font-semibold text-[#2F6B2A]"><CheckCircle2 size={15} /> Gmail’s confirmation arrived</div>
-            <ol className="mt-2 space-y-2">
-              <Li>Tap <b>Confirm it for me</b> below.</Li>
-              <Li n="✓">Back in Gmail, reload the page. Leave <b>Disable forwarding</b> selected. The filter in the next step sends only bills and bookings, nothing else.</Li>
-            </ol>
-            {mb.verification.code && <p className="mt-2">Or type this code in Gmail’s <b>Verify</b> box: <span className="num font-mono text-[15px] font-bold tracking-widest">{mb.verification.code}</span> <CopyButton text={mb.verification.code} /></p>}
-          </>
-        ),
-        actions: !mb.verification
-          ? <><Button variant="secondary" onClick={() => useStore.getState().syncAll()}>Check now</Button><Button variant="ghost" onClick={() => s.done('confirm')}>It’s already confirmed</Button></>
-          : <>
-            {mb.verification.link && <Button disabled={confirming} onClick={async () => {
-              setConfirming(true);
-              const ok = relayUrl ? await relayConfirm(relayUrl, mb.verification!.link!) : false;
-              setConfirming(false);
-              if (ok) { toast('Confirmed. Gmail now shows the address as verified.', 'ok'); s.done('confirm'); }
-              else { toast('Opening Google’s page: tap Confirm there, then come back.', 'warn'); window.open(mb.verification!.link, '_blank'); }
-            }}>{confirming ? <Loader2 size={16} className="spin" /> : <CheckCircle2 size={16} />} Confirm it for me</Button>}
-            <Button variant="ghost" onClick={() => s.done('confirm')}>I confirmed it in Gmail</Button>
-          </>
+        actions: autoFailed && mb.verification ? <>
+          {mb.verification.link && <Button onClick={() => openInBrowser(mb.verification!.link!, ios)}><ExternalLink size={15} /> Confirm on Google’s page</Button>}
+          <Button variant="ghost" onClick={() => s.done('confirm')}>Done, it’s verified</Button>
+        </> : undefined
       },
       {
         key: 'filter', title: 'Add the Navras filter', done: s.has('filter') || !!mb.connected?.filter || received, manual: true, doneLabel: 'Done, filters created',
         mocks: [M.gmailImport, ios ? M.pickIOS : M.pickAndroid, M.gmailCreate],
         body: <>
-          <p className="mb-2">The filter tells Gmail which emails to send: only bills, statements, receipts, bookings and renewals. OTP and login emails are left out.</p>
           <ol className="space-y-2">
-            <Li>Tap <b>Download filter file</b> below. {ios ? <>If Safari asks, tap <b>Download</b>. It is saved in <b>Files → Downloads</b>.</> : <>It is saved in your <b>Downloads</b>.</>}</Li>
-            <Li n={1}>Back in Gmail settings, tap the <b>Filters and Blocked Addresses</b> tab.</Li>
-            <Li n={2}>Scroll down and tap <b>Import filters</b>.</Li>
-            <Li n={3}>Tap <b>Choose File</b> and pick <b>{file}</b>{ios ? <> (Choose File → <b>Browse</b> → <b>Downloads</b>)</> : <> from <b>Downloads</b></>}.</Li>
+            <Li>Tap <b>Download filter file</b> below.</Li>
+            <Li>In Gmail, reload the page.</Li>
+            <Li n={1}>Tap the <b>Filters and Blocked Addresses</b> tab.</Li>
+            <Li n={2}>Tap <b>Import filters</b>.</Li>
+            <Li n={3}>Tap <b>Choose File</b>{ios ? <> → <b>Browse</b> → <b>Downloads</b></> : <> → <b>Downloads</b></>} → <b>{file}</b>.</Li>
             <Li n={4}>Tap <b>Open file</b>.</Li>
-            <Li n={5}>On the next screen tap <b>Create filters</b>. Done.</Li>
+            <Li n={5}>Tap <b>Create filters</b>.</Li>
           </ol>
           <details className="mt-3 rounded-xl bg-[#191714]/[.035] px-3 py-2">
-            <summary className="cursor-pointer text-[12px] font-semibold text-[#6E675D]">Can’t upload a file? Create the filter by hand</summary>
-            <p className="mt-1.5 text-[12px]">Gmail settings → Filters and Blocked Addresses → <b>Create a new filter</b> → paste this into <b>Has the words</b> → Create filter → tick <b>Forward it to</b> your Navras address → Create filter.</p>
+            <summary className="cursor-pointer text-[12px] font-semibold text-[#6E675D]">Can’t upload a file?</summary>
+            <p className="mt-1.5 text-[12px]"><b>Create a new filter</b> → paste into <b>Has the words</b> → Create filter → tick <b>Forward it to</b> → your Navras address → Create filter.</p>
             <div className="mt-2"><CopyButton text={gmailQuery(ignored)} label="Copy filter words" /></div>
           </details>
         </>,
-        actions: <Button onClick={() => downloadText(file, gmailFilterXml(mb.alias, ignored))}><Download size={16} /> Download filter file</Button>
-      },
-      testStep
+        actions: <Button variant="secondary" onClick={() => downloadText(file, gmailFilterXml(mb.alias, ignored))}><Download size={16} /> Download filter file</Button>
+      }
     ];
   } else {
     // Other providers: their steps, one at a time, ticked off by the user.
@@ -310,6 +285,14 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
     ];
   }
 
+  // The last step finished: back to the home screen with a success message.
+  doneFn = (k: string) => {
+    s.done(k);
+    if (steps.every(x => x.key === k || x.done)) {
+      toast(`Setup successful. ${mb.label} is connected: bills and bookings will appear here as they arrive.`, 'ok');
+      useStore.setState({ route: { name: 'today' }, history: [] });
+    }
+  };
   const allDone = steps.every(x => x.done);
   const [again, setAgain] = useState(false);
   if (allDone && !again) {

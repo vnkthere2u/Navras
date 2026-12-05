@@ -4,7 +4,10 @@ import type { VaultData } from './types';
 export function setupState(d: VaultData) {
   const profile = !!(d.identity.fullName?.trim() && (d.identity.dob || d.identity.gender));
   const realInboxes = d.mailboxes.filter(m => !m.sample && m.status !== 'revoked');
-  const inbox = realInboxes.some(m => m.status === 'live' || !!m.relay?.received || !!m.connected || !!m.verification);
-  const pendingInbox = realInboxes.find(m => !(m.status === 'live' || m.relay?.received || m.connected || m.verification));
+  // An inbox counts as set up once mail arrives or the user finishes the setup steps, not when
+  // Gmail's confirmation lands half-way through (that used to pop the tour up mid-setup).
+  const ready = (m: VaultData['mailboxes'][number]) => m.status === 'live' || !!m.relay?.received || !!m.connected || !!m.setup?.includes('filter') || !!m.setup?.includes('test');
+  const inbox = realInboxes.some(ready);
+  const pendingInbox = realInboxes.find(m => !ready(m));
   return { profile, inbox, pendingInbox, done: profile && inbox };
 }

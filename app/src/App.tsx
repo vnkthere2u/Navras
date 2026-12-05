@@ -162,7 +162,7 @@ export default function App() {
       <Backdrop />
       <div key={route.name + ('id' in route ? route.id : '')} className="fade relative z-10">{screen}</div>
       <TabBar onAdd={() => setAdding(true)} />
-      {!data.settings.tourDone && (data.settings.tourReplay || (setupState(data).done && !data.settings.demo)) && <Tour />}
+      {!data.settings.tourDone && !['mailbox', 'addMailbox'].includes(route.name) && (data.settings.tourReplay || (setupState(data).done && !data.settings.demo)) && <Tour />}
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
       {sharedText != null && <QuickTell initial={sharedText} shared={!!sharedText} onClose={() => setSharedText(null)} />}
       <Toasts />

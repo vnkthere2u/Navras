@@ -242,6 +242,12 @@ export let lastSync = 0;
 
 const blobSaver = (dek?: CryptoKey) => dek ? async (bytes: Uint8Array) => { const id = randomId(16); await saveBlob(dek, id, bytes); return id; } : undefined;
 
+
+/** After the app reloads (update, iOS memory), go back to an inbox setup that was in progress. */
+function resumeRoute(): Route | undefined {
+  try { const r = JSON.parse(sessionStorage.getItem('navras.route') ?? ''); return r && ['mailbox', 'addMailbox'].includes(r.name) ? r : undefined; } catch { return undefined; }
+}
+
 export const useStore = create<State>((set, get) => ({
   phase: 'loading',
   data: emptyVault(),
@@ -293,7 +299,7 @@ export const useStore = create<State>((set, get) => ({
     healthCheck(data);
     data.holdings = data.holdings.filter(h => h.units > 0);
     recordHistory(data);
-    set({ dek, data, phase: 'ready' });
+    { const r = resumeRoute(); set(r ? { dek, data, phase: 'ready', route: r, history: [] } : { dek, data, phase: 'ready' }); }
     scheduleAll(data).catch(() => {});
     get().refreshFx().catch(() => {});
     setTimeout(() => get().syncAll(true).catch(() => {}), 400);
@@ -310,7 +316,7 @@ export const useStore = create<State>((set, get) => ({
       // v0.2 migration: earlier builds created 0-unit placeholder holdings from emails.
       data.holdings = data.holdings.filter(h => h.units > 0);
       recordHistory(data);
-      set({ dek, data, phase: 'ready' });
+      { const r = resumeRoute(); set(r ? { dek, data, phase: 'ready', route: r, history: [] } : { dek, data, phase: 'ready' }); }
       scheduleAll(data).catch(() => {});
       get().refreshFx().catch(() => {});
       setTimeout(() => get().syncAll(true).catch(() => {}), 400);
