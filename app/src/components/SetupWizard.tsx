@@ -146,7 +146,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
   const [autoFailed, setAutoFailed] = useState(false);
   const tried = useRef('');
   // Gmail's confirmation reached Navras: confirm it straight away, no tap needed.
-  const link = mb.provider === 'gmail' && !mb.setup?.includes('confirm') && !mb.connected && mb.status !== 'live' ? mb.verification?.link : undefined;
+  const link = mb.provider === 'gmail' && !mb.setup?.includes('confirm') && !mb.connected && mb.itemCount === 0 ? mb.verification?.link : undefined;
   useEffect(() => {
     if (!link || !relayUrl || tried.current === link) return;
     tried.current = link;
@@ -160,8 +160,10 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
   const ios = platform === 'ios';
   const file = `navras-filter-${mb.label.toLowerCase().replace(/\W+/g, '-') || 'gmail'}.xml`;
   const M = mocks(mb.alias, file, ios ? 4 : 3);
-  const received = mb.itemCount > 0 || (mb.relay?.received ?? 0) > 0;
-  const live = mb.status === 'live' || !!mb.connected || received;
+  // Only real items count: the confirmation email also reaches the relay, so relay.received and
+  // status 'live' (set by older versions on confirmation) can't be trusted here.
+  const received = mb.itemCount > 0;
+  const live = !!mb.connected || received;
   const manual = mb.mode === 'manual';
 
   const copyStep: WStep = {

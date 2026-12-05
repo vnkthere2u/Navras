@@ -145,7 +145,7 @@ export function MailboxDetail({ id }: { id: string }) {
 
   const clientId = gmailClientId(settings.googleClientId);
   const oneTap = mb.provider === 'gmail' && !!relayUrl && !!clientId;
-  const setupDone = mb.status === 'live' || !!mb.connected || mb.itemCount > 0 || !!mb.setup?.includes('test') || !!mb.setup?.includes('filter');
+  const setupDone = !!mb.connected || mb.itemCount > 0 || !!mb.setup?.includes('test') || !!mb.setup?.includes('filter');
 
   return (
     <Screen title={mb.label} subtitle={mb.address}>

@@ -195,7 +195,8 @@ function applyResult(d: VaultData, r: IngestResult, mailboxId?: string) {
     if (mb) {
       if (r.verification) mb.verification = { ...r.verification, at: now };
       const n = r.items.length + r.autoCommit.length;
-      if (n || r.verification) { mb.status = 'live'; mb.lastItemAt = now; mb.itemCount += n; }
+      // Gmail's confirmation email is not real mail: it must not mark the inbox live or finish the setup.
+      if (n) { mb.status = 'live'; mb.lastItemAt = now; mb.itemCount += n; }
     }
   }
   r.blocked.forEach(() => d.log.unshift({ at: now, text: 'Authentication email destroyed unread by the OTP firewall', kind: 'blocked' }));
