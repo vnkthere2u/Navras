@@ -27,7 +27,9 @@ export interface LoanStatus { emi: number; paid: number; left: number; outstandi
 export function loanStatus(l: Loan, today = new Date().toISOString().slice(0, 10)): LoanStatus {
   const emi = l.emi ?? emiOf(l.principal, l.rate, l.tenureMonths);
   const i = l.rate / 1200;
-  const paid = today < l.firstEmi ? 0 : Math.min(l.tenureMonths, monthsBetween(l.firstEmi, today) + 1);
+  // EMIs whose date is before today count as paid; today's EMI is still due (so it shows and alerts today).
+  const yesterday = new Date(Date.parse(today.slice(0, 10) + 'T00:00:00Z') - DAY).toISOString().slice(0, 10);
+  const paid = today.slice(0, 10) <= l.firstEmi ? 0 : Math.min(l.tenureMonths, monthsBetween(l.firstEmi, yesterday) + 1);
   const growth = Math.pow(1 + i, paid);
   const outstanding = Math.max(0, i ? l.principal * growth - emi * (growth - 1) / i : l.principal - emi * paid);
   const left = l.tenureMonths - paid;

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { emiOf, loanStatus, maturityOf, addMonths } from '../src/lib/finance';
+import { emiOf, loanStatus, maturityOf, addMonths, upcomingEmis } from '../src/lib/finance';
 
 describe('loans and deposits', () => {
   it('EMI and outstanding', () => {
@@ -14,5 +14,20 @@ describe('loans and deposits', () => {
   });
   it('month arithmetic keeps month ends sane', () => {
     expect(addMonths('2026-01-31', 1)).toBe('2026-02-28');
+  });
+});
+
+describe('EMI on its due day', () => {
+  const l = { id: 'l', source: {} as any, createdAt: '', kind: 'home' as const, lender: 'Bank', principal: 500000, rate: 9, tenureMonths: 24, firstEmi: '2026-12-05' };
+  it('first EMI is still due on the day', () => {
+    expect(upcomingEmis(l, 1, '2026-12-05')[0]).toBe('2026-12-05');
+    expect(loanStatus(l, '2026-12-05').paid).toBe(0);
+    expect(upcomingEmis(l, 1, '2026-12-06')[0]).toBe('2027-01-05');
+  });
+  it('a later EMI is due on its day, not skipped', () => {
+    const m = { ...l, firstEmi: '2026-01-05' };
+    expect(loanStatus(m, '2026-12-05').paid).toBe(11);
+    expect(upcomingEmis(m, 1, '2026-12-05')[0]).toBe('2026-12-05');
+    expect(upcomingEmis(m, 1, '2026-12-04')[0]).toBe('2026-12-05');
   });
 });

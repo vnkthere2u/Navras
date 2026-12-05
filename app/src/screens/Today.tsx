@@ -9,6 +9,8 @@ import { Card, SectionTitle, SampleTag, LedgerRow, Ledger, Sparkline } from '../
 import { Art, NavrasMark, type ArtName } from '../components/Art';
 import { fmtMoney } from '../lib/money';
 import { medDueOn } from '../lib/notify';
+import { upcomingEmis, loanStatus, maturityOf } from '../lib/finance';
+import { nextOccurrence } from '../lib/repeat';
 import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
 import { SosButton, useSos } from '../components/Sos';
@@ -81,14 +83,41 @@ export function Today() {
     for (const tr of data.trips) if (tr.mode !== 'hotel' && soon(tr.start, 2) && tr.start.slice(0, 10) >= t)
       out.push({ key: `t${tr.id}`, section: 'travel', art: 'plane', title: `${tr.mode === 'train' ? 'Train' : 'Fly'} ${tr.title}`, sub: `${relDay(tr.start).toLowerCase()}${ticketTime(tr.start) ? ' · ' + ticketTime(tr.start) : ''}`, onTap: goS('travel') });
     for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions') }); }
+    const tab = (s: SectionId, key: string, val: string) => () => { sessionStorage.setItem(key, val); go({ name: s } as Route); };
+    const money = (a?: number, cur = 'INR') => (a ? ` · ${fmtMoney(a, cur)}${approx(a, cur) ? ` (${approx(a, cur)})` : ''}` : '');
+    const when = (d: string) => ((daysUntil(d) ?? 0) < 0 ? 'overdue' : relDay(d).toLowerCase());
+    // Repeating bills already paid this cycle: show the next cycle when it comes round.
+    for (const b of data.bills) {
+      if (!b.paid || !b.dueDate || !b.recurring || b.recurring === 'none') continue;
+      const nx = nextOccurrence(b.dueDate, b.recurring, addDays(b.dueDate, 1) > t ? addDays(b.dueDate, 1) : t, b.until);
+      if (nx && soon(nx, 3)) out.push({ key: `br${b.id}`, section: 'bills', art: 'bulb', title: `Pay ${b.payee.split(/[—-]/)[0].trim()}`, sub: `${when(nx)}${money(b.amount, b.currency)}`, onTap: goS('bills'), urgent: nx <= t });
+    }
+    for (const l of data.loans ?? []) {
+      if (l.closed) continue;
+      const due = upcomingEmis(l, 1, t)[0];
+      if (due && soon(due, 3)) out.push({ key: `emi${l.id}`, section: 'investments', art: 'coins', title: `${l.lender} EMI`, sub: `${when(due)}${money(Math.round(loanStatus(l, t).emi), l.currency ?? 'INR')}`, onTap: tab('investments', 'navras.investTab', 'loans'), urgent: due <= t });
+    }
+    for (const d of data.deposits ?? []) if (!d.closed && d.maturity >= t && soon(d.maturity, 7))
+      out.push({ key: `dep${d.id}`, section: 'investments', art: 'plant', title: `${d.bank} ${d.kind.toUpperCase()} matures`, sub: `${when(d.maturity)}${money(Math.round(maturityOf(d)), d.currency ?? 'INR')} · renew or withdraw`, onTap: tab('investments', 'navras.investTab', 'deposits'), urgent: d.maturity <= t });
+    for (const p of data.policies ?? []) if (p.renewal && soon(p.renewal, 15) && (daysUntil(p.renewal) ?? -1) >= -7)
+      out.push({ key: `pol${p.id}`, section: 'notes', art: 'shield', title: `${p.insurer} policy ${p.renewal < t ? 'lapsed?' : 'renews'}`, sub: `${when(p.renewal)}${money(p.premium, p.currency ?? 'INR')}`, onTap: tab('notes', 'navras.notesTab', 'insurance'), urgent: (daysUntil(p.renewal) ?? 9) <= 3 });
+    for (const x of data.ids ?? []) if (x.validTo && soon(x.validTo, 30) && (daysUntil(x.validTo) ?? -1) >= -30)
+      out.push({ key: `id${x.id}`, section: 'notes', art: 'shield', title: `${x.type} ${x.validTo < t ? 'expired' : 'expires'}`, sub: `${x.validTo < t ? `on ${shortDate(x.validTo)}` : relDay(x.validTo).toLowerCase()} · renew it`, onTap: tab('notes', 'navras.notesTab', 'ids'), urgent: (daysUntil(x.validTo) ?? 9) <= 7 });
+    for (const n of data.notes) if (!n.done && n.expiry && soon(n.expiry, 7) && n.expiry >= t)
+      out.push({ key: `ne${n.id}`, section: 'notes', art: 'notebook', title: `${n.title} expires`, sub: relDay(n.expiry).toLowerCase(), onTap: tab('notes', 'navras.notesTab', 'notes'), urgent: n.expiry <= t });
     if (data.pending.length) out.push({ key: 'review', section: 'notes', art: 'inbox', title: `${data.pending.length} item${data.pending.length > 1 ? 's' : ''} to review`, sub: 'new senders · one tap each', onTap: () => go({ name: 'inbox' }) });
     for (const m of data.mailboxes.filter(x => x.status === 'silent')) out.push({ key: `mb${m.id}`, section: 'notes', art: 'shield', title: `${m.label} went quiet`, sub: `nothing since ${shortDate(m.lastItemAt)}`, onTap: () => go({ name: 'mailbox', id: m.id }) });
-    for (const n of data.notes) if (!n.done && n.remindAt && n.remindAt.slice(0, 10) <= addDays(t, 0) && n.remindAt.slice(0, 10) >= addDays(t, -1))
-      out.push({ key: `n${n.id}`, section: 'notes', art: 'notebook', title: n.title, sub: 'reminder · today', onTap: goS('notes') });
-    return out;
+    for (const n of data.notes) {
+      if (n.done || !n.remindAt) continue;
+      const nx = nextOccurrence(n.remindAt.slice(0, 10), n.repeat, addDays(t, -1), n.until);
+      if (nx && nx <= t) out.push({ key: `n${n.id}`, section: 'notes', art: 'notebook', title: n.title, sub: `reminder · ${relDay(nx).toLowerCase()}${n.remindAt.length > 10 ? ' · ' + ampm(n.remindAt.slice(11, 16)) : ''}`, onTap: tab('notes', 'navras.notesTab', 'notes') });
+    }
+    // Most pressing first: overdue/due today, then the rest in the order above.
+    return out.map((a, i) => [a, i] as const).sort((x, y) => Number(!!y[0].urgent) - Number(!!x[0].urgent) || x[1] - y[1]).map(x => x[0]);
   }, [data, t]); // eslint-disable-line
 
-  const shown = actions.slice(0, 6);
+  const [allTiles, setAllTiles] = useState(false);
+  const shown = allTiles ? actions : actions.slice(0, 6);
   const empty = !data.mailboxes.length && !data.cards.length && !data.holdings.length && !data.notes.length;
 
   return (
@@ -171,7 +200,7 @@ export function Today() {
             <Art name="sun" size={60} className="shrink-0" />
           </div>
         )}
-        {actions.length > shown.length && <div className="kicker text-center">+ {actions.length - shown.length} more in “This week” below</div>}
+        {actions.length > 6 && <button onClick={() => setAllTiles(v => !v)} className="kicker pressable block w-full text-center">{allTiles ? 'Show fewer' : `+ ${actions.length - 6} more · show all`}</button>}
 
         {/* Key numbers strip */}
         <div className="rise grid grid-cols-3 rounded-[26px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">

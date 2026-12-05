@@ -98,12 +98,12 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
     if (st.nextStart && !st.lateBy) add(`cycle-${st.nextStart}`, 'Cycle reminder', 'Open Navras → Health → P-Track', atTime(addDays(st.nextStart, -2), '09:00'));
   }
   // Deposits: 30, 7 and 1 day before maturity.
-  for (const d of v.deposits ?? []) if (!d.closed) for (const before of [30, 7, 1]) add(`dep-${d.id}-${before}`, `${d.bank} ${d.kind.toUpperCase()} matures in ${before} day${before > 1 ? 's' : ''}`, `${d.accountNo ? `No. ${d.accountNo} · ` : ''}decide: renew or withdraw`, atTime(addDays(d.maturity, -before), tm(d)));
+  for (const d of v.deposits ?? []) if (!d.closed) for (const before of [30, 7, 1, 0]) add(`dep-${d.id}-${before}`, before ? `${d.bank} ${d.kind.toUpperCase()} matures in ${before} day${before > 1 ? 's' : ''}` : `${d.bank} ${d.kind.toUpperCase()} matures today`, `${d.accountNo ? `No. ${d.accountNo} · ` : ''}decide: renew or withdraw`, atTime(addDays(d.maturity, -before), tm(d)));
   // Loans: 3 days and 1 day before each of the next EMIs, and on the day.
   for (const l of v.loans ?? []) if (!l.closed) for (const due of upcomingEmis(l, 3)) for (const before of [3, 1, 0]) add(`emi-${l.id}-${due}-${before}`, before ? `${l.lender} EMI in ${before} day${before > 1 ? 's' : ''}` : `${l.lender} EMI due today`, `${fmtMoney(Math.round(loanStatus(l).emi), l.currency ?? 'INR')} · keep the balance in your account`, atTime(addDays(due, -before), tm(l)));
   // Insurance: 30, 7 and 1 day before renewal.
-  for (const p of v.policies ?? []) if (p.renewal) for (const before of [30, 7, 1]) add(`pol-${p.id}-${before}`, `${p.insurer} ${p.kind} policy renews in ${before} day${before > 1 ? 's' : ''}`, `${p.policyNo ? `Policy ${p.policyNo} · ` : ''}${p.premium ? `premium ${fmtMoney(p.premium, p.currency ?? 'INR')}` : 'check the renewal'}`, atTime(addDays(p.renewal, -before), tm(p)));
-  for (const x of v.ids ?? []) if (x.validTo) for (const before of [60, 30, 7]) add(`idexp-${x.id}-${before}`, `${x.type} expires in ${before} days`, `${x.number ? `No. ${x.number} · ` : ''}valid till ${x.validTo}`, atTime(addDays(x.validTo, -before), tm(x)));
+  for (const p of v.policies ?? []) if (p.renewal) for (const before of [30, 7, 1, 0]) add(`pol-${p.id}-${before}`, before ? `${p.insurer} ${p.kind} policy renews in ${before} day${before > 1 ? 's' : ''}` : `${p.insurer} ${p.kind} policy renews today`, `${p.policyNo ? `Policy ${p.policyNo} · ` : ''}${p.premium ? `premium ${fmtMoney(p.premium, p.currency ?? 'INR')}` : 'check the renewal'}`, atTime(addDays(p.renewal, -before), tm(p)));
+  for (const x of v.ids ?? []) if (x.validTo) for (const before of [60, 30, 7, 1, 0]) add(`idexp-${x.id}-${before}`, before ? `${x.type} expires in ${before} day${before > 1 ? 's' : ''}` : `${x.type} expires today`, `${x.number ? `No. ${x.number} · ` : ''}valid till ${x.validTo}`, atTime(addDays(x.validTo, -before), tm(x)));
   // Reminders: their own time (or the brief time), repeating if set, plus any "days before".
   for (const n of v.notes) {
     if (!n.remindAt || n.done) continue;
