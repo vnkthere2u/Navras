@@ -24,7 +24,7 @@ function Cell({ it }: { it: TickerItem }) {
     <div className="min-w-0 text-center">
       <div className="truncate text-[10.5px] font-semibold text-[#6E675D]">{it.label}{it.unit && it.unit !== '₹' ? <span className="font-normal text-[#9A9183]"> {it.unit}</span> : ''}</div>
       <div className="num truncate text-[13px] font-extrabold text-[#191714]">{has ? `${it.unit === '₹' ? '₹' : ''}${num(it.price!, it.dp)}` : '—'}</div>
-      {has && <div className={clsx('num truncate text-[10px] leading-tight', tone)}>{sign}{num(Math.abs(ch), it.dp)}<br />({sign}{Math.abs(pc).toFixed(2)}%)</div>}
+      {has && <div className={clsx('num whitespace-nowrap text-[9.5px] leading-tight tracking-[-0.02em]', tone)}>{sign}{num(Math.abs(ch), it.dp)} ({sign}{Math.abs(pc).toFixed(2)}%)</div>}
     </div>
   );
 }
@@ -50,7 +50,7 @@ export function MarketStrip() {
   const at = snap?.at ? new Date(snap.at) : undefined;
   return (
     <div className="px-2">
-      <div className="grid gap-x-1.5 gap-y-2 leading-snug" style={{ gridTemplateColumns: `repeat(${Math.min(4, items.length)}, minmax(0, 1fr))` }}>
+      <div className="-mx-1 grid gap-x-1 gap-y-2 leading-snug" style={{ gridTemplateColumns: `repeat(${Math.min(4, items.length)}, minmax(0, 1fr))` }}>
         {items.map(it => <Cell key={it.id} it={it} />)}
       </div>
       <div className="mt-1.5 text-center text-[9.5px] text-[#9A9183]">
