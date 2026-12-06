@@ -299,6 +299,7 @@ export function Today() {
         {data.mailboxes.filter(m => !m.sample && inboxStatus(m) === 'pending').map(m => (
           <button key={m.id} onClick={() => go({ name: 'mailbox', id: m.id })} className="kicker block w-full text-center !text-[#B4441C]">Finish setting up {m.label} →</button>
         ))}
+        <div className="pt-1 text-center text-[10.5px] tracking-wide text-[#191714]/25">Created by Vinayak</div>
       </div>
       {tell && <QuickTell onClose={() => setTell(false)} />}
       {wishId && data.people.find(p => p.id === wishId) && <WishSheet person={data.people.find(p => p.id === wishId)!} onClose={() => setWishId(null)} />}

@@ -104,7 +104,7 @@ export function Settings() {
         <Button variant="secondary" onClick={lock}><Lock size={16} /> Lock now</Button>
         <Button variant="danger" onClick={() => (confirmWipe ? wipe() : setConfirmWipe(true))}><Trash2 size={16} /> {confirmWipe ? 'Tap to erase' : 'Erase all'}</Button>
       </div>
-      <p className="text-center text-[11px] text-slate-400">Navras · version {APP_VERSION} · updates itself automatically<br />Information only, no advice or payments</p>
+      <p className="text-center text-[11px] text-slate-400">Navras · version {APP_VERSION} · updates itself automatically<br />Information only, no advice or payments<br /><span className="text-[#191714]/25">Created by Vinayak</span></p>
     </Screen>
   );
 }

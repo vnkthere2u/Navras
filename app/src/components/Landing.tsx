@@ -227,6 +227,7 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
             <button onClick={onPasteShare} className="text-[#6E675D] underline">Someone sent you a Navras link? Paste it</button>
           </div>
           <p className="mt-6 text-[11.5px] text-[#9A9184]">Shows information only. No investment advice and no payments. Examples use sample data.</p>
+          <p className="mt-2 text-[11px] tracking-wide text-[#191714]/25">Created by Vinayak</p>
         </Reveal>
       </section>
     </div>
