@@ -18,6 +18,7 @@ import { WishSheet } from './People';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
 import { setupState, inboxStatus, learningPhase } from '../lib/setup';
+import { InstallSheet } from '../components/InstallApp';
 import { DidYouKnow } from '../components/DidYouKnow';
 import { MarketStrip } from '../components/MarketStrip';
 import { QuickTell, TellBar } from '../components/QuickTell';
@@ -36,6 +37,7 @@ export function Today() {
   const update = useStore(s => s.update);
   const [wishId, setWishId] = useState<string | null>(null);
   const [tell, setTell] = useState(false);
+  const [install, setInstall] = useState(false);
   const sos = useSos();
   const t = todayIso();
   const snap = useMemo(() => snapshot(data), [data]);
@@ -229,9 +231,10 @@ export function Today() {
         {!setup.done && !data.settings.demo && (
           <Card className="p-5">
             <div className="display text-[18px] font-extrabold">Finish setting up</div>
-            <p className="mt-0.5 text-[13px] text-[#6E675D]">Two steps, then a 1-minute tour. Pick up where you left off.</p>
+            <p className="mt-0.5 text-[13px] text-[#6E675D]">Three steps, then a 1-minute tour. Pick up where you left off.</p>
             <div className="mt-3 space-y-2">
               {[
+                { ok: setup.install, label: 'Install the app', sub: 'On your home screen, about 30 seconds', go: () => setInstall(true) },
                 { ok: setup.profile, label: 'Your profile', sub: 'Name, date of birth: used to open locked statements', go: () => go({ name: 'profile' }) },
                 { ok: setup.inbox, label: setup.pendingInbox ? 'Finish linking your inbox' : 'Link your email', sub: setup.pendingInbox ? setup.pendingInbox.address : 'About 3 minutes, no passwords', go: () => (setup.pendingInbox ? go({ name: 'mailbox', id: setup.pendingInbox.id }) : go({ name: 'addMailbox' })) }
               ].map((s, k) => (
@@ -244,8 +247,7 @@ export function Today() {
             </div>
           </Card>
         )}
-
-
+        <InstallSheet open={install} onClose={() => setInstall(false)} />
 
         {/* This week — ledger */}
         <SectionTitle action={<span className="flex items-center gap-3">

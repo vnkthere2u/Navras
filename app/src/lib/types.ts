@@ -339,6 +339,7 @@ export interface Settings {
   sosEnabled?: boolean;
   newMailAlerts?: boolean;    // phone notification when email arrives and for each update (default on)
   tourDone?: boolean;
+  appInstalled?: boolean;     // user marked the home-screen app as installed (setup step 1)
   ticker?: { on: boolean; ids: string[] };   // market strip on Today (off by default)
   tourReplay?: boolean;       // user asked to see the tour again         // the one-time guided tour was finished or skipped
   theme?: string;

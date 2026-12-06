@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { ArrowRight, Sparkles, ShieldCheck, KeyRound, Lock, EyeOff, Smartphone, Ban, Mail, Wand2, Sun, ChevronDown, HeartPulse, Siren } from 'lucide-react';
+import { ArrowRight, Sparkles, KeyRound, Lock, Smartphone, Ban, Mail, Wand2, ChevronDown, HeartPulse, Siren } from 'lucide-react';
 import { PhoneStage, NeverMiss, CycleRing, SosVisual, DAY, SPHERES } from './LandingStage';
 import { NavrasMark } from './Art';
 import { Button } from './ui';
@@ -11,30 +11,17 @@ import { Button } from './ui';
  * ---------------------------------------------------------------------------------------------- */
 
 
-/** What each sphere drops into the morning brief in the hero animation (sample data). */
-const BRIEF: Record<string, string> = {
-  money: 'Card bill ₹18,240 · due Friday',
-  investments: 'Portfolio ₹12.4 L · up 1.2% today',
-  bills: 'Electricity ₹2,310 · due in 4 days',
-  subscriptions: 'Streaming plan renews on the 12th',
-  orders: 'Parcel out for delivery · arrives today',
-  travel: 'Flight to Goa · Sat 07:10 · PNR saved',
-  health: 'Vitamin D · after breakfast',
-  people: 'Maa’s birthday Sunday · wish ready',
-  notes: 'Car insurance expires in 21 days'
-};
-
 /** Plain-language promise for each sphere. */
 const PROMISE: Record<string, [string, string]> = {
-  money: ['Cards', 'Every statement read for you: amount, minimum and due date, before late fees can happen.'],
-  investments: ['Investments', 'Funds, stocks, gold, deposits and loans valued every day, in one number.'],
-  bills: ['Bills', 'Electricity, phone, EMIs and premiums, with the due date pulled out of the PDF.'],
-  subscriptions: ['Subscriptions', 'See what renews and when, before the next charge lands.'],
-  orders: ['Orders', 'Every shipment from every shop in one list. “Arriving today” on your home screen.'],
-  travel: ['Travel', 'Flights, trains and stays with PNR, seat and timings for each leg.'],
-  health: ['Health', 'Medicine reminders timed to your meals, check-ups, and P-Track, a private period tracker.'],
-  people: ['People', 'Birthdays and anniversaries, with a warm wish ready to send.'],
-  notes: ['Notes & papers', 'IDs, policies, documents and reminders, locked and searchable.']
+  money: ['Cards', 'Amount, minimum and due date from every statement.'],
+  investments: ['Investments', 'Funds, stocks, gold, deposits and loans, valued daily.'],
+  bills: ['Bills', 'Power, phone, EMIs and premiums, due dates pulled out.'],
+  subscriptions: ['Subscriptions', 'What renews and when, before you’re charged.'],
+  orders: ['Orders', 'Every parcel from every shop. “Arriving today” up top.'],
+  travel: ['Travel', 'Flights, trains and stays: PNR, seat, timings.'],
+  health: ['Health', 'Medicines timed to your meals, and check-ups.'],
+  people: ['People', 'Birthdays and anniversaries, with a wish ready.'],
+  notes: ['Notes & papers', 'IDs, policies and documents, locked and searchable.']
 };
 
 /** Reveal-on-scroll wrapper. */
@@ -53,16 +40,6 @@ function Reveal({ children, className, delay = 0 }: { children: React.ReactNode;
 
 const Kicker = ({ children, light }: { children: React.ReactNode; light?: boolean }) =>
   <div className={clsx('mb-3 text-[11.5px] font-bold uppercase tracking-[.16em]', light ? 'text-[#F3D9A4]' : 'text-[#8A5A12]')}>{children}</div>;
-
-const NOISE = [
-  ['Card services', 'Your statement for card ending 4417 is ready'],
-  ['Shop', 'Your order #40-1182 has been shipped'],
-  ['Airline', 'E-ticket confirmation · PNR 6XK2QP'],
-  ['Insurer', 'Renewal notice for policy ending 0921'],
-  ['Power company', 'Bill for November is generated'],
-  ['Fund house', 'Consolidated account statement'],
-  ['Streaming', 'Your plan will renew automatically']
-];
 
 export interface LandingProps { onStart: () => void; onDemo: () => void; onLink: () => void; onPasteShare: () => void }
 
@@ -111,7 +88,7 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
             Somewhere in your inbox is a card bill due Friday, a policy that lapses next month and a parcel arriving at noon. <b className="text-[#191714]">Navras finds them before they find you.</b>
           </p>
           <p className="mt-3 max-w-[540px] text-[16.5px] leading-relaxed text-[#3d352f]">
-            It’s the sharp personal secretary you never had: it reads the bills, tickets and statements in your email, keeps your family’s birthdays, medicines and papers in order, and every morning tells you exactly what needs you. It never forgets, never sleeps and never asks for a password.
+            Think of it as the sharp personal secretary you never had. It reads your bills, tickets and statements, keeps birthdays, medicines and papers in order, and each morning tells you just what needs you.
           </p>
           <div className="mt-6">{ctas()}</div>
           <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 text-[12px] font-semibold text-[#6E675D]">
@@ -121,139 +98,80 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
       </section>
       <div className="relative z-10 mt-4 flex justify-center text-[#9A9184]"><ChevronDown size={20} className="animate-bounce" /></div>
 
-      {/* 1b · a day with Navras */}
-      <section className="relative z-10 mx-auto max-w-4xl px-5 py-16 sm:py-24">
+      {/* 2 · a day with Navras */}
+      <section className="relative z-10 mx-auto max-w-6xl px-5 py-14 sm:py-20">
         <Reveal className="text-center">
           <Kicker>A day with Navras</Kicker>
-          <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[42px]">Imagine someone who has your back, all day.</h2>
-          <p className="mx-auto mt-3 max-w-[560px] text-[15.5px] leading-relaxed text-[#4a433b]">Not an app you have to feed. An assistant that quietly does the remembering, so your head is free for the things you actually care about.</p>
+          <h2 className="display text-[28px] font-extrabold leading-tight sm:text-[38px]">Someone has your back, all day.</h2>
         </Reveal>
-        <ol className="relative mt-12 space-y-5 before:absolute before:bottom-4 before:left-[27px] before:top-4 before:w-[2px] before:bg-gradient-to-b before:from-[#F3D9A4] before:via-[#DCD6F7] before:to-[#F8D7E3] sm:before:left-1/2">
+        <div className="-mx-5 mt-8 flex snap-x snap-mandatory gap-3 overflow-x-auto px-5 pb-2 [scrollbar-width:none] lg:mx-0 lg:grid lg:grid-cols-5 lg:overflow-visible lg:px-0">
           {DAY.map((d, i) => {
-            const sp = SPHERES.find(x => x.id === d.id)!, Icon = sp.icon, right = i % 2 === 1;
+            const sp = SPHERES.find(x => x.id === d.id)!, Icon = sp.icon;
             return (
-              <li key={d.time} className="relative">
-                <Reveal delay={60} className={clsx('flex items-start gap-4 sm:w-1/2', right ? 'sm:ml-auto sm:pl-10' : 'sm:flex-row-reverse sm:pr-10 sm:text-right')}>
-                  <span className={clsx('relative z-10 grid h-14 w-14 shrink-0 place-items-center rounded-2xl shadow-[0_10px_24px_-14px_rgba(60,40,20,.6)] ring-4 ring-[#F6F1EA] sm:absolute sm:top-0', right ? 'sm:-left-7' : 'sm:-right-7')} style={{ background: sp.pastel }}><Icon size={22} strokeWidth={1.7} /></span>
-                  <div className="flex-1 rounded-[22px] bg-white p-4 shadow-[0_18px_40px_-30px_rgba(60,40,20,.6)] ring-1 ring-[#191714]/[.05]">
-                    <div className="text-[11.5px] font-bold uppercase tracking-[.12em]" style={{ color: sp.color }}>{d.time}</div>
-                    <div className="mt-1 text-[17px] font-extrabold tracking-[-0.01em]">{d.head}</div>
-                    <p className="mt-1 text-[13.5px] leading-snug text-[#6E675D]">{d.body}</p>
+              <Reveal key={d.time} delay={i * 80} className="w-[230px] shrink-0 snap-start lg:w-auto">
+                <div className="h-full rounded-[22px] bg-white p-4 shadow-[0_18px_40px_-30px_rgba(60,40,20,.6)] ring-1 ring-[#191714]/[.05]">
+                  <div className="flex items-center justify-between">
+                    <span className="grid h-9 w-9 place-items-center rounded-xl" style={{ background: sp.pastel }}><Icon size={17} strokeWidth={1.8} /></span>
+                    <span className="text-[11px] font-bold uppercase tracking-[.1em]" style={{ color: sp.color }}>{d.time}</span>
                   </div>
-                </Reveal>
-              </li>
-            );
-          })}
-        </ol>
-        <Reveal className="mt-10 text-center"><div className="display text-[20px] font-bold sm:text-[24px]">And you never opened a single email.</div></Reveal>
-      </section>
-
-      {/* 2 · the name */}
-      <section className="relative z-10 mx-auto max-w-3xl px-5 py-16 text-center sm:py-24">
-        <Reveal>
-          <Kicker>Why “Navras”</Kicker>
-          <div className="display text-[34px] font-extrabold leading-tight sm:text-[44px]">नवरस <span className="font-light text-[#6E675D]">· nav + ras</span></div>
-          <p className="mx-auto mt-4 max-w-[600px] text-[16px] leading-relaxed text-[#4a433b]">
-            In Hindi, <b>nav</b> means nine and <b>ras</b> means juice, the essence of something. Every life runs on nine streams of admin: cards, investments, bills, subscriptions, orders, travel, health, people and papers. Navras pulls the essence out of all nine and gives it back to you as one clear summary.
-          </p>
-        </Reveal>
-        <Reveal delay={150} className="mx-auto mt-9 grid max-w-[520px] grid-cols-9 gap-1.5 sm:gap-2.5">
-          {SPHERES.map((s, i) => {
-            const Icon = s.icon;
-            return <div key={s.id} className="nv-float grid aspect-square place-items-center rounded-xl" style={{ background: s.pastel, animationDelay: `${i * 0.18}s` }} title={s.label}><Icon size={18} strokeWidth={1.7} /></div>;
-          })}
-        </Reveal>
-      </section>
-
-      {/* 3 · the problem, before and after */}
-      <section className="relative z-10 bg-white/60 py-16 sm:py-24">
-        <div className="mx-auto max-w-6xl px-5">
-          <Reveal className="mx-auto max-w-2xl text-center">
-            <Kicker>The problem</Kicker>
-            <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[40px]">Life admin is scattered across forty senders.</h2>
-            <p className="mt-3 text-[15.5px] leading-relaxed text-[#4a433b]">A card due date is buried in a PDF. A renewal hides in a promotional email. The PNR is three scrolls down. Nobody misses a payment on purpose. It happens because the important line is lost in the noise.</p>
-          </Reveal>
-          <div className="mt-10 grid items-center gap-5 lg:grid-cols-[1fr_auto_1fr]">
-            <Reveal className="rounded-[26px] bg-white p-4 shadow-[0_20px_50px_-30px_rgba(80,50,30,.5)] ring-1 ring-[#191714]/[.06]">
-              <div className="mb-3 flex items-center justify-between"><span className="flex items-center gap-2 text-[13px] font-bold"><Mail size={15} /> Your inbox today</span><span className="rounded-full bg-[#B4441C] px-2 py-0.5 text-[11px] font-bold text-white">47 unread</span></div>
-              <ul className="divide-y divide-[#EAE2D7]">
-                {NOISE.map(([f, s]) => (
-                  <li key={s} className="py-2"><div className="text-[12.5px] font-bold">{f}</div><div className="truncate text-[12.5px] text-[#6E675D]">{s}</div></li>
-                ))}
-              </ul>
-            </Reveal>
-            <Reveal delay={150} className="flex justify-center">
-              <div className="grid h-14 w-14 rotate-90 place-items-center rounded-full bg-[#191714] text-white lg:rotate-0"><ArrowRight size={22} /></div>
-            </Reveal>
-            <Reveal delay={300} className="rounded-[26px] bg-[#191714] p-5 text-white shadow-[0_24px_60px_-30px_rgba(25,23,20,.8)]">
-              <div className="mb-1 text-[12px] font-semibold text-white/60">Good morning, Priya</div>
-              <div className="display mb-4 text-[24px] font-extrabold leading-tight">Here’s your day, sorted.</div>
-              <ul className="space-y-2.5">
-                {(['money', 'orders', 'travel', 'people', 'notes'] as const).map(id => {
-                  const s = SPHERES.find(x => x.id === id)!, Icon = s.icon;
-                  return (
-                    <li key={id} className="flex items-center gap-3 rounded-2xl bg-white/[.07] px-3 py-2.5">
-                      <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl text-[#191714]" style={{ background: s.pastel }}><Icon size={16} /></span>
-                      <span className="text-[13.5px]">{BRIEF[id]}</span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </Reveal>
-          </div>
-        </div>
-      </section>
-
-      {/* 4 · nine spheres */}
-      <section className="relative z-10 mx-auto max-w-6xl px-5 py-16 sm:py-24">
-        <Reveal className="mx-auto max-w-2xl text-center">
-          <Kicker>What it looks after</Kicker>
-          <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[40px]">Nine streams, handled the way a professional would.</h2>
-          <p className="mt-3 text-[15.5px] leading-relaxed text-[#4a433b]">Each one is read, filed, totalled and reminded. You see only what matters, when it matters.</p>
-        </Reveal>
-        <div className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {SPHERES.map((s, i) => {
-            const Icon = s.icon, [t, d] = PROMISE[s.id];
-            return (
-              <Reveal key={s.id} delay={(i % 3) * 90} className="transition-transform hover:-translate-y-1">
-                <div className="h-full rounded-[24px] p-5" style={{ background: s.pastel }}>
-                  <div className="mb-4 flex items-center justify-between">
-                    <span className="grid h-11 w-11 place-items-center rounded-2xl bg-white/80"><Icon size={21} strokeWidth={1.7} /></span>
-                    <span className="text-[11px] font-bold text-[#191714]/40">0{i + 1}</span>
-                  </div>
-                  <div className="text-[17px] font-extrabold tracking-[-0.02em]">{t}</div>
-                  <p className="mt-1 text-[13.5px] leading-snug text-[#191714]/75">{d}</p>
+                  <div className="mt-3 text-[15px] font-extrabold leading-snug">{d.head}</div>
+                  <p className="mt-1 text-[12.5px] leading-snug text-[#6E675D]">{d.body}</p>
                 </div>
               </Reveal>
             );
           })}
         </div>
+        <Reveal className="mt-6 text-center"><div className="display text-[18px] font-bold sm:text-[22px]">And you never opened a single email.</div></Reveal>
       </section>
 
-      {/* 4b · looks after you */}
-      <section className="relative z-10 mx-auto max-w-6xl px-5 pb-16 sm:pb-24">
+      {/* 3 · nine essences */}
+      <section className="relative z-10 bg-white/60 py-14 sm:py-20">
+        <div className="mx-auto max-w-6xl px-5">
+          <Reveal className="mx-auto max-w-2xl text-center">
+            <Kicker>Why “Navras”</Kicker>
+            <h2 className="display text-[28px] font-extrabold leading-tight sm:text-[38px]">नवरस: nine essences, one app.</h2>
+            <p className="mt-3 text-[15px] leading-relaxed text-[#4a433b]">In Hindi, <b>nav</b> is nine and <b>ras</b> is essence. Navras distils the nine streams of everyday life into one clear view.</p>
+          </Reveal>
+          <div className="mt-8 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {SPHERES.map((s, i) => {
+              const Icon = s.icon, [t, d] = PROMISE[s.id];
+              return (
+                <Reveal key={s.id} delay={(i % 3) * 70}>
+                  <div className="flex h-full items-start gap-3 rounded-[20px] p-3.5" style={{ background: s.pastel }}>
+                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white/80"><Icon size={19} strokeWidth={1.7} /></span>
+                    <div><div className="text-[15px] font-extrabold">{t}</div><p className="text-[12.5px] leading-snug text-[#191714]/75">{d}</p></div>
+                  </div>
+                </Reveal>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* 4 · looks after you */}
+      <section className="relative z-10 mx-auto max-w-6xl px-5 py-14 sm:py-20">
         <Reveal className="mx-auto max-w-2xl text-center">
           <Kicker>More than reminders</Kicker>
-          <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[40px]">It looks after you, not just your paperwork.</h2>
+          <h2 className="display text-[28px] font-extrabold leading-tight sm:text-[38px]">It looks after you, too.</h2>
         </Reveal>
-        <div className="mt-10 grid gap-4 lg:grid-cols-2">
-          <Reveal className="overflow-hidden rounded-[28px] bg-gradient-to-br from-[#FFE4E6] via-[#EDE9FE] to-[#E0F2FE] p-6 sm:p-8">
-            <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-center">
-              <CycleRing />
+        <div className="mt-8 grid gap-3 lg:grid-cols-2">
+          <Reveal className="overflow-hidden rounded-[26px] bg-gradient-to-br from-[#FFE4E6] via-[#EDE9FE] to-[#E0F2FE] p-5 sm:p-6">
+            <div className="flex items-center gap-4">
+              <div className="hidden sm:block"><CycleRing /></div>
               <div>
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 text-[11.5px] font-bold text-[#9F1239]"><HeartPulse size={13} /> P-Track</div>
-                <div className="display mt-2 text-[24px] font-extrabold leading-tight">A period tracker that tells no one.</div>
-                <p className="mt-2 text-[14px] leading-relaxed text-[#3d352f]">It learns your cycle from your own history and predicts your next period, fertile window and ovulation day, with a gentle note for each phase and a heads-up when you’re late. The most personal data you have stays encrypted on your phone. No account, no cloud, no ads.</p>
+                <div className="display mt-2 text-[21px] font-extrabold leading-tight">A period tracker that tells no one.</div>
+                <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#3d352f]">Learns your cycle and predicts your next period, fertile window and ovulation. Your most personal data stays encrypted on your phone.</p>
               </div>
             </div>
           </Reveal>
-          <Reveal delay={120} className="overflow-hidden rounded-[28px] bg-gradient-to-br from-[#FEE2E2] via-[#FFF1F2] to-[#FFEDD5] p-6 sm:p-8">
-            <div className="flex flex-col items-center gap-6 sm:flex-row sm:items-center">
-              <div className="w-[210px] shrink-0"><SosVisual /></div>
+          <Reveal delay={100} className="overflow-hidden rounded-[26px] bg-gradient-to-br from-[#FEE2E2] via-[#FFF1F2] to-[#FFEDD5] p-5 sm:p-6">
+            <div className="flex items-center gap-4">
+              <div className="hidden w-[190px] shrink-0 sm:block"><SosVisual /></div>
               <div>
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-white/80 px-2.5 py-1 text-[11.5px] font-bold text-red-700"><Siren size={13} /> SOS</div>
-                <div className="display mt-2 text-[24px] font-extrabold leading-tight">Help, with one press. Even on the lock screen.</div>
-                <p className="mt-2 text-[14px] leading-relaxed text-[#3d352f]">Hold the SOS button and Navras calls your first contact, messages everyone by SMS and WhatsApp, and shares your live location. It works without unlocking, and it’s switched on automatically for parents over 60.</p>
+                <div className="display mt-2 text-[21px] font-extrabold leading-tight">Help with one press, even when locked.</div>
+                <p className="mt-1.5 text-[13.5px] leading-relaxed text-[#3d352f]">Calls, SMS and WhatsApp to your family with your live location, without unlocking. On by default for parents over 60.</p>
               </div>
             </div>
           </Reveal>
@@ -261,83 +179,54 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
       </section>
 
       {/* 5 · safety */}
-      <section className="relative z-10 overflow-hidden bg-[#191714] py-16 text-white sm:py-24">
+      <section className="relative z-10 overflow-hidden bg-[#191714] py-14 text-white sm:py-20">
         <div className="pointer-events-none absolute -right-24 -top-24 opacity-[.06]"><NavrasMark size={420} color="#fff" /></div>
         <div className="relative mx-auto max-w-6xl px-5">
           <Reveal className="max-w-2xl">
             <Kicker light>Your safety comes first</Kicker>
-            <h2 className="display text-[32px] font-extrabold leading-tight sm:text-[44px]">Nothing readable ever leaves your phone.</h2>
-            <p className="mt-4 text-[16px] leading-relaxed text-white/75">Your safety and privacy are our top priority, and that decided how Navras is built. There is no Navras account, no cloud database of your life, and nobody at Navras who can open your data, ever.</p>
+            <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[40px]">Nothing readable ever leaves your phone.</h2>
+            <p className="mt-3 text-[15px] leading-relaxed text-white/70">No Navras account, no cloud copy of your life, and nobody at Navras who can open your data.</p>
           </Reveal>
-          <div className="mt-10 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="mt-8 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              { icon: Smartphone, t: 'Lives only on your phone', d: 'Everything is stored on your device, encrypted with your passcode. No passcode, no data. Not even for us.' },
-              { icon: KeyRound, t: 'Never asks for a password', d: 'No email password, no bank login, no OTP. You set a forward in your own email settings and can switch it off any time.' },
-              { icon: Lock, t: 'Sealed the moment it arrives', d: 'A forwarded email is locked to your phone’s key as it reaches the relay, collected by your phone, then deleted. We hold only data we can’t read.' },
-              { icon: EyeOff, t: 'OTPs and logins are ignored', d: 'Only bills, statements, tickets and receipts are forwarded. One-time passwords and login alerts are discarded unread.' },
-              { icon: Ban, t: 'No ads, no trackers, no cloud AI', d: 'No analytics SDKs, no selling or sharing of data. Navras reads your mail on your phone, not on someone else’s server.' },
-              { icon: ShieldCheck, t: 'Information only', d: 'Navras never moves money and gives no investment advice. It shows you what’s due and lets you decide.' }
+              { icon: Smartphone, t: 'Lives on your phone', d: 'Encrypted with your passcode. Without it, nobody can read it, not even us.' },
+              { icon: KeyRound, t: 'No passwords, no OTPs', d: 'You forward only bills, tickets and statements. Login and OTP mails are discarded unread.' },
+              { icon: Lock, t: 'Sealed on arrival', d: 'Forwarded mail is locked to your phone’s key, collected, then deleted from the relay.' },
+              { icon: Ban, t: 'No ads, no trackers', d: 'No analytics, no cloud AI, no selling data. Information only: no payments, no advice.' }
             ].map(({ icon: Icon, t, d }, i) => (
-              <Reveal key={t} delay={(i % 3) * 90} className="rounded-[22px] bg-white/[.06] p-5 ring-1 ring-white/10">
-                <Icon size={22} strokeWidth={1.7} className="text-[#F3D9A4]" />
-                <div className="mt-3 text-[16px] font-bold">{t}</div>
-                <p className="mt-1 text-[13.5px] leading-snug text-white/65">{d}</p>
+              <Reveal key={t} delay={i * 70} className="rounded-[20px] bg-white/[.06] p-4 ring-1 ring-white/10">
+                <Icon size={20} strokeWidth={1.7} className="text-[#F3D9A4]" />
+                <div className="mt-2.5 text-[15px] font-bold">{t}</div>
+                <p className="mt-1 text-[12.5px] leading-snug text-white/65">{d}</p>
               </Reveal>
             ))}
           </div>
         </div>
       </section>
 
-      {/* 6 · how it works */}
-      <section className="relative z-10 mx-auto max-w-6xl px-5 py-16 sm:py-24">
-        <Reveal className="mx-auto max-w-2xl text-center">
-          <Kicker>How it works</Kicker>
-          <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[40px]">Set it up once. It runs by itself.</h2>
-        </Reveal>
-        <div className="mt-10 grid gap-4 lg:grid-cols-3">
-          {[
-            { icon: Mail, n: '1', t: 'Connect your email', d: 'Add one forwarding rule in Gmail, Outlook, Yahoo or iCloud, guided step by step. About five minutes, no password.' },
-            { icon: Wand2, n: '2', t: 'It learns your senders', d: 'In the first week Navras asks you to confirm new senders with one tap. Once it knows a pattern, it files them on its own.' },
-            { icon: Sun, n: '3', t: 'Wake up to one summary', d: 'What’s due, arriving, renewing or worth knowing, every morning, with reminders on your lock screen when needed.' }
-          ].map(({ icon: Icon, n, t, d }, i) => (
-            <Reveal key={n} delay={i * 120} className="relative rounded-[26px] bg-white p-6 shadow-[0_20px_50px_-34px_rgba(80,50,30,.5)] ring-1 ring-[#191714]/[.06]">
-              <div className="display absolute right-5 top-3 text-[64px] font-extrabold leading-none text-[#191714]/[.05]">{n}</div>
-              <span className="grid h-11 w-11 place-items-center rounded-2xl bg-[#F3D9A4]"><Icon size={20} /></span>
-              <div className="mt-4 text-[17px] font-extrabold">{t}</div>
-              <p className="mt-1 text-[13.5px] leading-snug text-[#6E675D]">{d}</p>
-            </Reveal>
-          ))}
-        </div>
-      </section>
-
-      {/* 7 · the promise */}
-      <section className="relative z-10 bg-white/60 py-16 sm:py-24">
-        <Reveal className="mx-auto max-w-3xl px-5 text-center">
-          <Kicker>The promise</Kicker>
-          <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[40px]">The care of a paid personal assistant. For everyone.</h2>
-          <p className="mx-auto mt-4 max-w-[620px] text-[15.5px] leading-relaxed text-[#4a433b]">
-            Built by finance and technology professionals who wanted the discipline of a well-run office at home: every due date tracked, every renewal caught, every paper in its place. That is about a hundred hours a year handed back to you.
-          </p>
-          <div className="mx-auto mt-8 grid max-w-[560px] grid-cols-3 gap-3">
-            {[['9', 'areas of life'], ['~100 h', 'saved a year'], ['₹0', 'free to use']].map(([v, l]) => (
-              <div key={l} className="rounded-2xl bg-white p-4 ring-1 ring-[#191714]/[.06]"><div className="display text-[26px] font-extrabold">{v}</div><div className="text-[12px] text-[#6E675D]">{l}</div></div>
+      {/* 6 · start */}
+      <section className="relative z-10 mx-auto max-w-5xl px-5 pt-14 text-center sm:pt-20" style={{ paddingBottom: 'calc(36px + var(--safe-bottom))' }}>
+        <Reveal>
+          <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[42px]">Your personal assistant is ready.</h2>
+          <p className="mx-auto mt-2 max-w-[560px] text-[15px] text-[#6E675D]">The care of a paid assistant, built by finance and technology professionals. Free for everyone.</p>
+          <div className="mx-auto mt-7 grid max-w-3xl gap-2.5 text-left sm:grid-cols-3">
+            {[
+              { icon: Smartphone, t: 'Install', d: 'Add Navras to your home screen.' },
+              { icon: Mail, t: 'Connect email', d: 'One forwarding rule. No password.' },
+              { icon: Wand2, t: 'Relax', d: 'It learns your senders in a week, then runs itself.' }
+            ].map(({ icon: Icon, t, d }, i) => (
+              <div key={t} className="flex items-center gap-3 rounded-[18px] bg-white p-3.5 ring-1 ring-[#191714]/[.06]">
+                <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#F3D9A4]"><Icon size={18} /></span>
+                <div><div className="text-[14px] font-extrabold">{i + 1}. {t}</div><div className="text-[12.5px] leading-snug text-[#6E675D]">{d}</div></div>
+              </div>
             ))}
           </div>
-        </Reveal>
-      </section>
-
-      {/* 8 · final call */}
-      <section className="relative z-10 mx-auto max-w-3xl px-5 pb-12 pt-16 text-center sm:pt-24" style={{ paddingBottom: 'calc(40px + var(--safe-bottom))' }}>
-        <Reveal>
-          <div className="mx-auto mb-5 grid h-16 w-16 place-items-center rounded-[22px] bg-white shadow-[0_14px_30px_-16px_rgba(80,50,30,.5)]"><NavrasMark size={40} /></div>
-          <h2 className="display text-[32px] font-extrabold leading-tight sm:text-[44px]">Let the nine streams flow into one.</h2>
-          <p className="mt-3 text-[15px] text-[#6E675D]">Start fresh, or look around with sample data first. Nothing is sent anywhere until you connect an inbox.</p>
           <div className="mt-7 flex justify-center">{ctas()}</div>
-          <div className="mt-6 space-y-2">
-            <button onClick={onLink} className="block w-full text-center text-[13px] font-semibold underline">Already use Navras on another device? Link this one</button>
-            <button onClick={onPasteShare} className="block w-full text-center text-[13px] font-semibold text-[#6E675D] underline">Someone sent you a Navras link? Paste it</button>
+          <div className="mt-5 flex flex-col items-center gap-1.5 text-[13px] font-semibold">
+            <button onClick={onLink} className="underline">Already use Navras on another device? Link this one</button>
+            <button onClick={onPasteShare} className="text-[#6E675D] underline">Someone sent you a Navras link? Paste it</button>
           </div>
-          <p className="mt-8 text-[11.5px] text-[#9A9184]">Shows information only. No investment advice and no payments. Examples on this page use sample data.</p>
+          <p className="mt-6 text-[11.5px] text-[#9A9184]">Shows information only. No investment advice and no payments. Examples use sample data.</p>
         </Reveal>
       </section>
     </div>

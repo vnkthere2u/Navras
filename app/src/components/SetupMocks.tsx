@@ -22,7 +22,7 @@ export const Mark = ({ n, children, block, pos = 'tr' }: { n: number | string; c
 
 const W = 260;
 
-function Frame({ h, children, caption }: { h: number; children: ReactNode; caption?: string }) {
+export function Frame({ h, children, caption }: { h: number; children: ReactNode; caption?: string }) {
   return (
     <div style={{ width: W, height: h }} className="relative overflow-hidden rounded-[18px] border-[5px] border-[#191714] bg-white text-[11px] leading-snug text-[#202124] shadow-lg">
       {children}

@@ -1,4 +1,5 @@
 import type { VaultData } from './types';
+import { appInstalled } from './install';
 
 type MB = VaultData['mailboxes'][number];
 
@@ -13,8 +14,9 @@ export function inboxStatus(m: MB): 'live' | 'silent' | 'pending' | 'revoked' {
   return m.status === 'silent' ? 'silent' : 'live';
 }
 
-/** The two things a new user must finish: their profile, and one linked inbox. */
+/** What a new user must finish: install the app, their profile, and one linked inbox. */
 export function setupState(d: VaultData) {
+  const install = !!d.settings.appInstalled || appInstalled();
   const profile = !!(d.identity.fullName?.trim() && (d.identity.dob || d.identity.gender));
   const realInboxes = d.mailboxes.filter(m => !m.sample && m.status !== 'revoked');
   // An inbox counts as set up once mail arrives or the user finishes the setup steps, not when
@@ -22,7 +24,7 @@ export function setupState(d: VaultData) {
   const ready = inboxReady;
   const inbox = realInboxes.some(ready);
   const pendingInbox = realInboxes.find(m => !ready(m));
-  return { profile, inbox, pendingInbox, done: profile && inbox };
+  return { install, profile, inbox, pendingInbox, done: install && profile && inbox };
 }
 
 /** True during the first 7 days after the first real inbox was added: Navras is still learning senders. */
