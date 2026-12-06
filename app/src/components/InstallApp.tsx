@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import { Download, CheckCircle2, Share, Plus, MoreVertical, Smartphone } from 'lucide-react';
+import { Download, CheckCircle2, Share, Plus, MoreVertical } from 'lucide-react';
 import { Sheet, Segmented, Button } from './ui';
 import { Frame, Mark, MockThumb, N, type Mock } from './SetupMocks';
 import { isIOS } from './PlatformGuide';
@@ -43,27 +43,27 @@ const iosSheet: Mock = {
   )
 };
 const androidMenu: Mock = {
-  title: 'Chrome menu: Add to home screen', h: 240, render: () => (
-    <Frame h={240}>
+  title: 'Chrome menu: Install and create shortcut', h: 260, render: () => (
+    <Frame h={260}>
       <div className="relative h-full bg-[#F6F1EA]">
         <div className="flex items-center gap-2 bg-white px-2 py-2"><div className="flex-1 rounded-full bg-[#f1f3f4] px-3 py-1 text-[10px]">navras.org</div><Mark n={1}><MoreVertical size={14} /></Mark></div>
-        <div className="absolute right-1.5 top-9 w-[160px] rounded-lg bg-white py-1 shadow-xl">
-          {['New tab', 'History', 'Downloads', 'Bookmarks'].map(x => <div key={x} className="px-3 py-1.5">{x}</div>)}
-          <div className="px-1.5 py-1"><Mark n={2} block><div className="flex items-center gap-1.5 px-1.5 py-0.5"><Smartphone size={12} /> Add to home screen</div></Mark></div>
-          <div className="px-3 py-1.5">Settings</div>
+        <div className="absolute right-1.5 top-9 w-[178px] rounded-lg bg-white py-1 shadow-xl">
+          {['Downloads', 'Bookmarks', 'Recent tabs', 'Share…', 'Find in page', 'Translate…'].map(x => <div key={x} className="px-3 py-1.5">{x}</div>)}
+          <div className="px-1.5 py-1"><Mark n={2} block><div className="flex items-center gap-1.5 px-1.5 py-0.5"><Download size={12} /> Install and create shortcut</div></Mark></div>
+          <div className="px-3 py-1.5">Desktop site</div>
         </div>
       </div>
     </Frame>
   )
 };
-const androidChoice: Mock = {
-  title: 'Choose Install, not Create shortcut', h: 200, render: () => (
-    <Frame h={200}>
+const androidInstall: Mock = {
+  title: 'Tap Install', h: 170, render: () => (
+    <Frame h={170}>
       <div className="grid h-full place-items-center bg-black/40 p-3">
         <div className="w-full rounded-2xl bg-white p-3">
-          <div className="mb-2 text-[12px] font-bold">Add to home screen</div>
-          <div className="px-1 py-1"><Mark n={3} block><div className="flex items-center gap-2 px-1.5 py-1"><Download size={13} /> Install</div></Mark></div>
-          <div className="mt-1 flex items-center gap-2 px-2.5 py-1 text-[#999]"><Plus size={13} /> Create shortcut</div>
+          <div className="text-[12px] font-bold">Install app?</div>
+          <div className="mt-2 flex items-center gap-2"><NavrasMark size={18} /><span>Navras<br /><span className="text-[#999]">navras.org</span></span></div>
+          <div className="mt-3 flex justify-end gap-3"><span className="text-[#1a73e8]">Cancel</span><Mark n={3}><span className="font-bold text-[#1a73e8]">Install</span></Mark></div>
         </div>
       </div>
     </Frame>
@@ -94,17 +94,17 @@ export function InstallSheet({ open, onClose }: { open: boolean; onClose: () => 
           </ol>
         ) : (
           <ol className="min-w-0 flex-1 space-y-2 text-[13px] leading-relaxed">
-            {canPrompt ? <Li>Tap <b>Install app</b> below, then <b>Install</b>.</Li> : <>
+            {canPrompt ? <Li>Tap <b>Install app</b> below, then <b>Install</b>. Or use Chrome’s <b>⋮</b> → <b>Install and create shortcut</b>.</Li> : <>
               <Li>Open <b>navras.org</b> in <b>Chrome</b>.</Li>
               <Li n={1}>Tap <b>⋮</b> at the top right.</Li>
-              <Li n={2}>Tap <b>Add to home screen</b>.</Li>
-              <Li n={3}>Choose <b>Install</b>, not <b>Create shortcut</b>, then tap <b>Install</b> again.</Li>
+              <Li n={2}>Tap <b>Install and create shortcut</b>.</Li>
+              <Li n={3}>Tap <b>Install</b>.</Li>
             </>}
             <Li>Open <b>Navras</b> from your home screen.</Li>
           </ol>
         )}
         <div className="flex shrink-0 flex-col items-end gap-2.5">
-          {(platform === 'ios' ? [iosBar, iosSheet] : canPrompt ? [] : [androidMenu, androidChoice]).map(m => <MockThumb key={m.title} mock={m} width={118} />)}
+          {(platform === 'ios' ? [iosBar, iosSheet] : canPrompt ? [] : [androidMenu, androidInstall]).map(m => <MockThumb key={m.title} mock={m} width={118} />)}
         </div>
       </div>
       <div className="mt-5 flex flex-col gap-2">
