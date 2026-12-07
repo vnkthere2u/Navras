@@ -9,6 +9,7 @@
 // The relay never logs, inspects or persists plaintext. It has no user accounts.
 
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
+import { senderKey, ALWAYS_PING } from './sender';
 import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
 import { checkUsage, currentUsage, overLimit, addAdminSub, HARD_STOP_PCT } from './usage';
 
@@ -353,13 +354,16 @@ export default {
     if (!rec) { message.setReject('Unknown recipient'); return; }
     if (message.rawSize > Number(env.MAX_MAIL_BYTES)) { await aliasStat(env, local, { rejected: 'too_large' }); message.setReject('Message too large'); return; }
     if (await overLimit(env)) { await aliasStat(env, local, { rejected: 'storage_full' }); message.setReject('Mailbox storage full (owner notified)'); return; }
+    // Read before sealing, kept only in memory: to skip the ping for senders the user ignored.
+    const from = senderKey(message.headers.get('from'));
+    const ping = ALWAYS_PING.test(message.headers.get('subject') ?? '');
     const raw = new Uint8Array(await new Response(message.raw).arrayBuffer());
     const sealed = await sealToPublicKey(rec.pub, raw);
     raw.fill(0);
     const id = `${Date.now()}-${randomAlias(6)}`;
     await env.BLOBS.put(`inbox/${local}/${id}`, JSON.stringify(sealed), { httpMetadata: { contentType: 'application/json' } });
     await aliasStat(env, local, {});
-    ctx.waitUntil(notifyWatchers(env, local).catch(() => 0));
+    ctx.waitUntil(notifyWatchers(env, local, { key: from, ping }).catch(() => 0));
   },
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {

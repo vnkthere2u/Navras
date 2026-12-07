@@ -5,7 +5,7 @@ import { STATUS_RANK } from './ingest/orders';
 import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice, clearBase, clearPendingLink, type SyncConfig } from './sync';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
 import { demoVault } from './demo';
-import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, type IngestResult, type IngestContext } from './ingest/pipeline';
+import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, confirmedBooking, type IngestResult, type IngestContext } from './ingest/pipeline';
 import { convertEntity } from './convert';
 import { ruleCandidates } from './ingest/pwrule';
 import type { SectionId, EntityType } from './types';
@@ -14,6 +14,7 @@ import { shortDate } from './format';
 import { lastStats, registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain, isPersonalMailDomain } from './ingest/extract';
+import { cleanSharedText } from './share';
 import { scheduleAll } from './notify';
 import { fetchNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
 
@@ -376,6 +377,8 @@ export const useStore = create<State>((set, get) => ({
       // Earlier builds stored rules for a whole personal-mail domain ("gmail.com"), which muted or
       // re-filed every Gmail user's mail, including your own forwards. Drop those.
       data.senders = (data.senders ?? []).filter(s => !isPersonalMailDomain(s.sender.split('@').pop() ?? ''));
+      // Earlier builds saved a sharing app's caption ("Emailing DOC-….pdf", Acrobat's promo line) as notes.
+      data.notes = data.notes.filter(n => !(n.source?.sender === 'Shared to Navras' && !cleanSharedText(`${n.title}\n${n.body ?? ''}`)));
       recordHistory(data);
       { const r = resumeRoute(); set(r ? { dek, data, phase: 'ready', route: r, history: [] } : { dek, data, phase: 'ready' }); }
       scheduleAll(data).catch(() => {});
@@ -647,7 +650,11 @@ export const useStore = create<State>((set, get) => ({
     const source = { channel: 'share' as const, sender: name, subject: name, receivedAt: new Date().toISOString() };
     ingestDocumentText(text, name, name, (section, summary, confidence, type, data, extra) => items.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra }));
     if (!items.length) items.push({ id: randomId(), source, section: 'notes', summary: `Couldn’t tell what this is: ${name}`, confidence: 0.2, entity: { type: 'note', data: { title: name, body: text.slice(0, 600) } } });
-    await get().update(d => { d.pending.unshift(...items); });
+    await get().update(d => {
+      // A booking read in full (e.g. a ticket photo) goes straight to Travel, like a forwarded one.
+      for (const p of items.filter(confirmedBooking)) { const c = commit(d, p); if (c) addUpdate(d, c, name); }
+      d.pending.unshift(...items.filter(p => !confirmedBooking(p)));
+    });
     return items.length;
   },
 

@@ -35,7 +35,7 @@ import { Settings, Privacy, Lab } from './screens/Settings';
 import { TabBar } from './components/TabBar';
 import { QuickAdd } from './components/QuickAdd';
 import { Toasts } from './components/ui';
-import { takeSharedFiles } from './lib/share';
+import { takeSharedFiles, cleanSharedText, looksLikeInstructions, namesMissingFile } from './lib/share';
 import { justUpdated } from './lib/update';
 import { captureLinkFromUrl, pendingLink } from './lib/sync';
 
@@ -135,11 +135,19 @@ export default function App() {
     takeSharedFiles().then(async all => {
       if (!all.length) return;
       const st = useStore.getState();
-      // Shared text → the "Tell Navras" sheet, pre-filled.
       const texts = all.filter(f => f.type === 'text/x-navras-instruction');
-      if (texts.length) setSharedText((await Promise.all(texts.map(t => t.text()))).join('\n'));
-      // Shared photos (a bill, a receipt): read on this phone, then Review.
+      const rawText = (await Promise.all(texts.map(t => t.text()))).join('\n');
       const images = all.filter(f => f.type.startsWith('image/'));
+      const hasFiles = all.some(f => !texts.includes(f));
+      // A file shared with text: the file is the content, the text is just the sharing app's
+      // caption ("Emailing ticket.pdf", "Edit, Sign and Share PDF…") — it is not saved as notes.
+      if (!hasFiles && rawText) {
+        const text = cleanSharedText(rawText);
+        if (!text) st.toast(namesMissingFile(rawText) ? 'Only the email’s subject came through, not the file itself' : 'Nothing to save in what was shared', 'err');
+        else if (looksLikeInstructions(text)) setSharedText(text);
+        else { await st.ingestText(text, 'Shared text'); st.toast('Shared text read on this phone'); st.go({ name: 'inbox' }); }
+      }
+      // Shared photos (a bill, a receipt): read on this phone, then Review.
       let n = 0;
       if (images.length && st.data.settings.relayUrl) {
         st.toast('Reading the shared picture on this phone…');
@@ -148,7 +156,12 @@ export default function App() {
       }
       const files = all.filter(f => !texts.includes(f) && !images.includes(f));
       if (files.length) await st.ingestFiles(files);
-      if (files.length || n) { st.toast(`${files.length + images.length} shared file${files.length + images.length > 1 ? 's' : ''} read on this phone — check Review`); st.go({ name: 'inbox' }); }
+      if (files.length || n) {
+        // Where it went: a booking read in full is already in Travel; everything else waits in Review.
+        const fresh = (useStore.getState().data.updates ?? []).filter(u => !u.seen && Date.now() - Date.parse(u.at) < 60e3 && u.kind !== 'review');
+        if (fresh.length && !useStore.getState().data.pending.some(p => Date.now() - Date.parse(p.source.receivedAt ?? '') < 60e3)) { st.toast(fresh[0].title, 'ok'); st.go({ name: (fresh[0].route ?? 'today') as any }); }
+        else { st.toast(`${files.length + images.length} shared file${files.length + images.length > 1 ? 's' : ''} read on this phone — check Review`); st.go({ name: 'inbox' }); }
+      }
     });
   }, [phase]);
 

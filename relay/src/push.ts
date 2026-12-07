@@ -4,6 +4,7 @@
 // sees reminder text — only when to deliver an opaque blob.
 
 import { sha256Hex, randomAlias, randomToken } from './crypto';
+import { muteHash } from './sender';
 
 export interface PushEnv {
   ALIASES: KVNamespace;
@@ -186,10 +187,10 @@ export async function sendDue(env: PushEnv): Promise<{ sent: number; failed: num
 // has already encrypted to itself ("New email: open Navras"). When mail reaches one of those
 // addresses the relay sends that same opaque blob to the phone. The relay never learns what the
 // email says, only that one arrived.
-interface Watch { endpoint: string; body: string; aliases: string[] }
+interface Watch { endpoint: string; body: string; aliases: string[]; mute?: string[] }
 const ALIAS_RE = /^[a-z0-9]{6,32}$/;
 
-export async function setWatch(env: PushEnv, deviceId: string, endpoint: string, w?: { aliases?: string[]; body?: string }) {
+export async function setWatch(env: PushEnv, deviceId: string, endpoint: string, w?: { aliases?: string[]; body?: string; mute?: string[] }) {
   const prevObj = await env.BLOBS.get(`pushwatch/${deviceId}`);
   const prev = prevObj ? await prevObj.json<Watch>() : undefined;
   const aliases = w?.body && typeof w.body === 'string' && w.body.length < 4000 ? [...new Set((w.aliases ?? []).map(a => String(a).toLowerCase()).filter(a => ALIAS_RE.test(a)))].slice(0, 50) : [];
@@ -203,19 +204,22 @@ export async function setWatch(env: PushEnv, deviceId: string, endpoint: string,
     const list = (await env.ALIASES.get<string[]>(`watch:${a}`, 'json')) ?? [];
     if (!list.includes(deviceId)) await env.ALIASES.put(`watch:${a}`, JSON.stringify([...list, deviceId].slice(-10)));
   }
-  if (aliases.length) await env.BLOBS.put(`pushwatch/${deviceId}`, JSON.stringify({ endpoint, body: w!.body, aliases }));
+  const mute = Array.isArray(w?.mute) ? [...new Set(w!.mute.map(String).filter(h => /^[0-9a-f]{32}$/.test(h)))].slice(0, 2000) : [];
+  if (aliases.length) await env.BLOBS.put(`pushwatch/${deviceId}`, JSON.stringify({ endpoint, body: w!.body, aliases, mute }));
   else await env.BLOBS.delete(`pushwatch/${deviceId}`);
 }
 
 /** Mail arrived for `alias`: tell the phones watching it (at most once a minute per phone). */
-export async function notifyWatchers(env: PushEnv, alias: string): Promise<number> {
+export async function notifyWatchers(env: PushEnv, alias: string, sender?: { key?: string; ping?: boolean }): Promise<number> {
   const devs = (await env.ALIASES.get<string[]>(`watch:${alias}`, 'json')) ?? [];
+  const h = sender?.key && !sender.ping ? await muteHash(alias, sender.key) : undefined;
   let n = 0;
   for (const dev of devs) {
     if (await env.ALIASES.get(`pwt:${dev}`)) continue;
     const o = await env.BLOBS.get(`pushwatch/${dev}`);
     if (!o) continue;
     const w = await o.json<Watch>();
+    if (h && w.mute?.includes(h)) continue;     // a sender this phone ignores: no ping
     try {
       const r = await fetch(w.endpoint, {
         method: 'POST',

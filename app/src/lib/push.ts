@@ -4,6 +4,7 @@
 
 import type { VaultData } from './types';
 import { planNotifications } from './notify';
+import { sha256Hex } from './crypto';
 
 const te = new TextEncoder();
 const subtle = () => globalThis.crypto.subtle;
@@ -85,7 +86,12 @@ export async function syncPushSchedule(v: VaultData, extra: { id: string; at: Da
   const plan = [...planNotifications(v, 14, 140).map(p => ({ id: String(p.id), at: p.at, title: p.title, body: p.body })), ...extra];
   // Addresses to be told about: "new email arrived" pushes for every inbox in this vault.
   const aliases = v.mailboxes.filter(m => m.status !== 'revoked' && !m.sample && v.settings.newMailAlerts !== false).map(m => m.alias.split('@')[0].toLowerCase()).sort();
-  const hash = JSON.stringify(plan.map(p => [p.id, +p.at, p.title, p.body])) + sub.endpoint + aliases.join(',');
+  // Senders you ignored, as salted hashes per address, so the relay can skip the "new email"
+  // ping for them without ever storing who they are.
+  const ignored = v.senders.filter(s => s.decision === 'ignore').map(s => s.sender.toLowerCase());
+  const mute: string[] = [];
+  for (const a of aliases) for (const k of ignored) mute.push((await sha256Hex(`navras-mute|${a}|${k}`)).slice(0, 32));
+  const hash = JSON.stringify(plan.map(p => [p.id, +p.at, p.title, p.body])) + sub.endpoint + aliases.join(',') + mute.join('');
   if (!force && hash === lastHash) return plan.length;
   const p256dh = new Uint8Array(sub.getKey('p256dh')!);
   const auth = new Uint8Array(sub.getKey('auth')!);
@@ -100,7 +106,7 @@ export async function syncPushSchedule(v: VaultData, extra: { id: string; at: Da
   }
   const r = await fetch(`${base(v.settings.relayUrl)}/v1/push/${push.deviceId}/schedule`, {
     method: 'PUT', headers: { authorization: `Bearer ${push.token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ endpoint: sub.endpoint, items, watch: { aliases, body: b64u(await encryptPush(JSON.stringify({ title: '📬 New email for Navras', body: 'Open Navras to see what changed.', tag: 'navras-mail', kind: 'mail' }), p256dh, auth)) } })
+    body: JSON.stringify({ endpoint: sub.endpoint, items, watch: { aliases, mute, body: b64u(await encryptPush(JSON.stringify({ title: '📬 New email for Navras', body: 'Open Navras to see what changed.', tag: 'navras-mail', kind: 'mail' }), p256dh, auth)) } })
   });
   if (!r.ok) throw new Error(`Reminder sync failed (${r.status})`);
   lastHash = hash;
