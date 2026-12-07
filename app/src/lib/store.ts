@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { sameTrip, mergeTrip, parseFlightBooking, bookingToTrip, PARSER_V } from './ingest/flights';
+import { parseTrainTicket, TRAIN_V } from './ingest/trains';
 import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem, UpdateEntry } from './types';
 import { STATUS_RANK } from './ingest/orders';
 import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice, clearBase, clearPendingLink, type SyncConfig } from './sync';
@@ -844,6 +845,12 @@ export const useStore = create<State>((set, get) => ({
     const { extractPdfText } = await import('./ingest/pdf');
     const { normalizeGlyphs } = await import('./ingest/extract');
     for (const t of get().data.trips) {
+      if (t.mode === 'train') {
+        if ((t.parsedV ?? 0) >= TRAIN_V || !t.sourceText) continue;
+        const n = parseTrainTicket(t.sourceText);
+        await get().update(d => { const tr = d.trips.find(x => x.id === t.id); if (!tr) return; tr.parsedV = TRAIN_V; if (n) Object.assign(tr, { legs: n.legs, passengers: n.passengers, title: n.title, carrier: n.carrier, number: n.number, start: n.start, end: n.end, amount: tr.amount ?? n.amount }); });
+        continue;
+      }
       if ((t.parsedV ?? 0) >= PARSER_V || t.mode !== 'flight' || !(t.sourceText || t.files?.some(f => /pdf/i.test(f.mime)))) continue;
       // The text it was read from (email body + tickets), plus any ticket PDF saved with it.
       const texts: string[] = t.sourceText ? t.sourceText.split('\n\f\n') : [];

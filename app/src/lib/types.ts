@@ -123,7 +123,7 @@ export interface Trip extends Base {
   checkInUrl?: string;
   // Full booking detail (flights): filled from the booking email and its PDF itinerary/receipt.
   legs?: FlightLeg[];
-  passengers?: { name: string; eticket?: string; etickets?: string[]; seat?: string }[];
+  passengers?: { name: string; eticket?: string; etickets?: string[]; seat?: string; age?: number; gender?: string; status?: string; bookedStatus?: string }[];
   baggage?: { cabin?: string; checked?: string; personal?: string };
   parsedV?: number;           // version of the ticket reader that last read the attached files
   sourceText?: string;        // text the booking was read from (email body + ticket PDFs), kept encrypted so later reader fixes can re-read it
@@ -154,6 +154,8 @@ export interface FlightLeg {
   pnr?: string;               // when each direction has its own airline reference
   etickets?: string[];        // e-ticket numbers for this journey, when out and back are separate tickets
   baggage?: { cabin?: string; checked?: string; personal?: string };   // allowance on this flight (airlines differ out and back)
+  quota?: string;             // train: General, Tatkal, Ladies…
+  distanceKm?: number;        // train
   minutes?: number;           // block time, time-zone aware
   cancelled?: boolean;
 }

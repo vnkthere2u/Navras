@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { Plane, ExternalLink, Luggage, Ticket, History, Copy, Check, FileUp } from 'lucide-react';
+import { Plane, TrainFront, ExternalLink, Luggage, Ticket, History, Copy, Check, FileUp } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { relDay, shortDate, timeOf, ticketTime, todayIso, longDate, localIso } from '../lib/format';
@@ -16,6 +16,8 @@ import type { FlightLeg, Trip } from '../lib/types';
 import { takeFocus } from '../lib/search';
 
 
+/** City for an airport code; for a railway station, its printed name (Sealdah, New Delhi). */
+const placeOf = (code: string, name?: string) => (cityOf(code) !== code ? cityOf(code) : name ?? code);
 const nowLocal = () => { const d = new Date(); return `${localIso(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 const dayLabel = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
 const plusDays = (a: string, b?: string) => (b ? Math.round((Date.parse(b.slice(0, 10)) - Date.parse(a.slice(0, 10))) / 864e5) : 0);
@@ -52,20 +54,22 @@ function LegBlock({ l, first }: { l: FlightLeg; first?: boolean }) {
         <div className="num whitespace-nowrap text-[16px] font-bold leading-tight">{ticketTime(l.depart)}</div>
         <div className="flex flex-col items-center pt-1.5"><span className="h-2.5 w-2.5 rounded-full border-2 border-[#191714]" /><span className="my-1 w-px flex-1 bg-[#191714]/25" /></div>
         <div className="pb-3">
-          <div className="text-[15px] font-bold leading-tight">{cityOf(l.from)} <span className="text-[#6E675D]">{l.from}</span></div>
+          <div className="text-[15px] font-bold leading-tight">{placeOf(l.from, l.fromName)} <span className="text-[#6E675D]">{l.from}</span></div>
           <div className="text-[12px] font-medium text-[#6E675D]">{[l.fromName, l.fromTerminal && `Terminal ${l.fromTerminal}`].filter(Boolean).join(' · ')}</div>
           <div className="mt-2 flex flex-wrap gap-1.5 text-[11.5px] font-semibold">
             {l.minutes != null && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{fmtMinutes(l.minutes)}</span>}
             {l.cabin && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{l.cabin}</span>}
             {l.aircraft && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{l.aircraft}</span>}
             {l.meal && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{l.meal}</span>}
+            {l.quota && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{l.quota} quota</span>}
+            {l.distanceKm != null && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{l.distanceKm.toLocaleString('en-IN')} km</span>}
             {l.seat && <span className="rounded-full bg-[#C9D9EE] px-2 py-0.5">Seat {l.seat}</span>}
           </div>
         </div>
         <div className="num whitespace-nowrap text-[16px] font-bold leading-tight">{l.arrive ? ticketTime(l.arrive) : '—'}{extra > 0 && <sup className="ml-0.5 text-[10px] text-[#B4441C]">+{extra}</sup>}</div>
         <div className="flex justify-center pt-1.5"><span className="h-2.5 w-2.5 rounded-full bg-[#191714]" /></div>
         <div>
-          <div className="text-[15px] font-bold leading-tight">{cityOf(l.to)} <span className="text-[#6E675D]">{l.to}</span></div>
+          <div className="text-[15px] font-bold leading-tight">{placeOf(l.to, l.toName)} <span className="text-[#6E675D]">{l.to}</span></div>
           <div className="text-[12px] font-medium text-[#6E675D]">{[l.toName, l.toTerminal && `Terminal ${l.toTerminal}`].filter(Boolean).join(' · ')}</div>
         </div>
       </div>
@@ -86,19 +90,25 @@ function NextPass({ t, l, onOpen }: { t: Trip; l: FlightLeg; onOpen: () => void 
         <span className="flex items-center gap-1.5"><StatusChip status={t.status} /><span className="kicker !text-[#191714]/70">{l.number}</span></span>
       </div>
       <div className="mt-4 flex items-center justify-between">
-        <div><div className="serif text-[clamp(30px,11vw,44px)] leading-none">{l.from}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.from)}</div><div className="num text-[15px] font-bold">{ticketTime(l.depart)}</div></div>
+        <div><div className="serif text-[clamp(30px,11vw,44px)] leading-none">{l.from}</div><div className="mt-1 text-[12px] font-semibold">{placeOf(l.from, l.fromName)}</div><div className="num text-[15px] font-bold">{ticketTime(l.depart)}</div></div>
         <div className="flex min-w-0 flex-1 flex-col items-center px-2 text-center">
           <div className="kicker !text-[#191714]/60">{fmtMinutes(l.minutes)}</div>
-          <div className="relative my-1.5 w-full border-t-[1.5px] border-dashed border-[#191714]/50"><Plane size={16} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ background: meta.pastel }} /></div>
+          <div className="relative my-1.5 w-full border-t-[1.5px] border-dashed border-[#191714]/50">{t.mode === 'train' ? <TrainFront size={16} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ background: meta.pastel }} /> : <Plane size={16} className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2" style={{ background: meta.pastel }} />}</div>
           <div className="kicker !text-[#191714]/60">{l.carrier ?? t.carrier}</div>
         </div>
-        <div className="text-right"><div className="serif text-[clamp(30px,11vw,44px)] leading-none">{l.to}</div><div className="mt-1 text-[12px] font-semibold">{cityOf(l.to)}</div><div className="num text-[15px] font-bold">{l.arrive ? ticketTime(l.arrive) : '—'}{plusDays(l.depart, l.arrive) > 0 && <sup className="text-[10px]">+{plusDays(l.depart, l.arrive)}</sup>}</div></div>
+        <div className="text-right"><div className="serif text-[clamp(30px,11vw,44px)] leading-none">{l.to}</div><div className="mt-1 text-[12px] font-semibold">{placeOf(l.to, l.toName)}</div><div className="num text-[15px] font-bold">{l.arrive ? ticketTime(l.arrive) : '—'}{plusDays(l.depart, l.arrive) > 0 && <sup className="text-[10px]">+{plusDays(l.depart, l.arrive)}</sup>}</div></div>
       </div>
       <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-3 border-t-[1.5px] min-[330px]:grid-cols-4 border-dashed border-[#191714]/30 pt-3">
         <PassCell k="PNR" v={l.pnr ?? t.pnr?.split(',')[0] ?? '—'} />
-        <PassCell k="Terminal" v={l.fromTerminal ?? '—'} />
-        <PassCell k="Seat" v={l.seat ?? t.passengers?.[0]?.seat ?? '—'} />
-        <PassCell k="Check-in" v={open ? 'Open' : relDay(localIso(checkIn))} right />
+        {t.mode === 'train' ? (<>
+          <PassCell k="Class" v={l.cabin?.match(/\(([^)]+)\)/)?.[1] ?? l.cabin ?? '—'} />
+          <PassCell k="Berth" v={t.passengers?.[0]?.seat?.replace(/ · /g, ' ') ?? t.passengers?.[0]?.status ?? '—'} />
+          <PassCell k="Travellers" v={String(t.passengers?.length || '—')} right />
+        </>) : (<>
+          <PassCell k="Terminal" v={l.fromTerminal ?? '—'} />
+          <PassCell k="Seat" v={l.seat ?? t.passengers?.[0]?.seat ?? '—'} />
+          <PassCell k="Check-in" v={open ? 'Open' : relDay(localIso(checkIn))} right />
+        </>)}
       </div>
       {(() => { const b = l.baggage ?? t.baggage; return b && (b.cabin || b.checked) ? (
         <div className="mt-3 flex items-center gap-2 text-[12px] font-semibold text-[#191714]/75"><Luggage size={14} />{[b.cabin && `Cabin ${b.cabin}`, b.checked && `Checked ${b.checked}`].filter(Boolean).join(' · ')}</div>
@@ -200,7 +210,7 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
             <div key={gi} className="mb-3 rounded-2xl p-4" style={{ background: meta.soft }}>
               {all.length > 1 && (
                 <div className="mb-3 border-b border-[#191714]/10 pb-3">
-                  <div className="kicker !text-[#191714]">{back ? 'Return' : all.length === 2 ? 'Outbound' : `Journey ${gi + 1}`} · {cityOf(g[0].from)} → {cityOf(g[g.length - 1].to)}</div>
+                  <div className="kicker !text-[#191714]">{back ? 'Return' : all.length === 2 ? 'Outbound' : `Journey ${gi + 1}`} · {placeOf(g[0].from, g[0].fromName)} → {placeOf(g[g.length - 1].to, g[g.length - 1].toName)}</div>
                   <div className="mt-1.5 flex flex-wrap gap-1.5 text-[12px] font-semibold">
                     {airlines && <span className="rounded-full bg-white px-2 py-0.5">{airlines}</span>}
                     {pnr && <span className="rounded-full bg-white px-2 py-0.5">PNR <Copyable text={pnr} /></span>}
@@ -216,11 +226,16 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
         }) : null}
         {people.length > 0 && (
           <div className="mb-4 rounded-2xl bg-white p-4 ring-1 ring-[#191714]/[.06]">
-            <div className="kicker mb-2 flex items-center gap-1.5"><Ticket size={13} /> Passengers & e-tickets</div>
+            <div className="kicker mb-2 flex items-center gap-1.5"><Ticket size={13} /> {t.mode === 'train' ? 'Passengers & berths' : 'Passengers & e-tickets'}</div>
             {people.map((p, i) => (
               <div key={i} className="flex items-center justify-between gap-2 border-b border-[#EAE2D7] py-2 last:border-0">
-                <span className="text-[14px] font-bold">{p.name}{p.seat ? <span className="ml-1.5 text-[12px] text-[#6E675D]">seat {p.seat}</span> : null}</span>
-                {p.etickets?.length ? <span className="flex flex-col items-end gap-0.5 text-[13px]">{p.etickets.map(x => <Copyable key={x} text={x} />)}</span>
+                <span className="min-w-0 text-[14px] font-bold">{p.name}{p.age ? <span className="ml-1.5 text-[12px] font-semibold text-[#6E675D]">{p.age}{p.gender ? ` ${p.gender}` : ''}</span> : null}{p.seat && t.mode !== 'train' ? <span className="ml-1.5 text-[12px] text-[#6E675D]">seat {p.seat}</span> : null}</span>
+                {t.mode === 'train' ? (
+                  <span className="shrink-0 text-right text-[12.5px] font-bold">
+                    <span className={clsx('mr-1.5 rounded-full px-2 py-0.5 text-[11px]', p.status === 'Confirmed' ? 'bg-[#D8EBD3] text-[#2F6B2A]' : 'bg-[#F3D9A4] text-[#7A4B00]')}>{p.status ?? '—'}</span>
+                    {p.seat ?? ''}{p.bookedStatus ? <span className="block text-[11px] font-medium text-[#6E675D]">booked as {p.bookedStatus}</span> : null}
+                  </span>
+                ) : p.etickets?.length ? <span className="flex flex-col items-end gap-0.5 text-[13px]">{p.etickets.map(x => <Copyable key={x} text={x} />)}</span>
                   : p.eticket ? <span className="text-[13px]"><Copyable text={p.eticket} /></span> : <span className="text-[12px] text-[#6E675D]">no e-ticket no.</span>}
               </div>
             ))}
@@ -237,7 +252,8 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
       </>}
       rows={[
         ['PNR', t.pnr ? (t.pnr.includes(',') ? <span className="flex flex-col items-end gap-1">{t.pnr.split(/\s*,\s*/).map(x => <Copyable key={x} text={x} />)}</span> : <Copyable text={t.pnr} />) : undefined],
-        ['Booking no.', t.bookingNo && t.bookingNo !== t.pnr ? <Copyable text={t.bookingNo} /> : undefined],
+        ['Train', t.mode === 'train' ? [t.number, t.carrier].filter(Boolean).join(' · ') || undefined : undefined],
+        [t.mode === 'train' ? 'Transaction ID' : 'Booking no.', t.bookingNo && t.bookingNo !== t.pnr ? <Copyable text={t.bookingNo} /> : undefined],
         ['Booked via', t.provider],
         ['Fare paid', t.amount ? <Amt inline amount={t.amount} currency={t.currency} /> : undefined],
         ...(legs.length ? [] : [['Starts', `${longDate(t.start)} ${timeOf(t.start)}`], ['Ends', t.end ? `${longDate(t.end)} ${timeOf(t.end)}` : undefined]] as [string, ReactNode][]),
@@ -253,7 +269,7 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
           </div>
         ) : null}
         {t.checkInUrl && <Button full onClick={() => window.open(t.checkInUrl, '_blank')}><ExternalLink size={16} /> Web check-in</Button>}
-        {t.mode === 'flight' && <UpdateFromTicket id={t.id} />}
+        {(t.mode === 'flight' || t.mode === 'train') && <UpdateFromTicket id={t.id} />}
         <ShareButton build={() => tripPackage(t)} files={t.files} />
       </>}
       onDelete={onDelete} />

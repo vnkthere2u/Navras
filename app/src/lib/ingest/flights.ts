@@ -516,7 +516,13 @@ export function mergeTrip(old: Trip, inc: Partial<Trip>, at: string): string[] {
     const ps = old.passengers ?? [];
     for (const p of inc.passengers) {
       const o = ps.find(x => x.name === p.name || (p.eticket && x.eticket === p.eticket));
-      if (o) { o.eticket ??= p.eticket; o.seat ??= p.seat; } else if (!/^Passenger \d/.test(p.name) || !ps.length) ps.push(p);
+      if (o) {
+        o.eticket ??= p.eticket;
+        // Train status changes (waitlist → RAC → confirmed, berth allotted) are news.
+        if (p.status && o.status && p.status !== o.status) notes.push(`${o.name}: ${o.status} → ${p.status}${p.seat ? ` ${p.seat}` : ''}`);
+        if (p.status) o.status = p.status;
+        o.seat = p.status ? p.seat ?? o.seat : o.seat ?? p.seat;
+      } else if (!/^Passenger \d/.test(p.name) || !ps.length) ps.push(p);
     }
     old.passengers = ps;
   }

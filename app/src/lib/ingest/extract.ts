@@ -352,7 +352,8 @@ export function classify(subject: string, text: string): { section: SectionId; s
 export function senderName(from: string | undefined): string {
   if (!from) return 'Unknown';
   const name = from.match(/^\s*"?([^"<]+?)"?\s*</)?.[1]?.trim();
-  if (name && !/no-?reply|alerts?|info|notification/i.test(name)) return name;
+  // "Flipkart.com", "Amazon.in" → the brand; "Trip.com" stays (that is its name).
+  if (name && !/no-?reply|alerts?|info|notification/i.test(name)) return /^trip\.com$/i.test(name) ? name : name.replace(/\.(?:com|in|co\.in|net)$/i, '');
   const domain = from.match(/@([^>\s]+)/)?.[1] ?? from;
   const core = domain.split('.').filter(p => !/^(mail|email|e|alerts?|info|noreply|notify|com|co|in|net|org|bank|nse|bse)$/i.test(p))[0] ?? domain;
   return core.charAt(0).toUpperCase() + core.slice(1);

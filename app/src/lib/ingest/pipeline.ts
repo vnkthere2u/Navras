@@ -7,6 +7,7 @@
 import type { IdentityProfile, PendingItem, SenderProfile, SourceRef, SectionId, EntityType } from '../types';
 import { parseMime, htmlToText, type ParsedMail } from './mime';
 import { parseFlightBooking, bookingToTrip } from './flights';
+import { parseTrainTicket } from './trains';
 import { otpFirewall, isForwardingVerification, extractVerification, redactCodes } from './firewall';
 import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
 import { ldToOrder, STATUS_LABEL } from './orders';
@@ -171,7 +172,19 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   //     wins over a sender's usual category.
   {
     const body = m.text.length > 200 || !m.html ? m.text : htmlToText(m.html);
-    const flight = flightTrip([body, ...pdfTexts], m.subject, personal ? '' : senderName(m.from));
+    // Train tickets (IRCTC e-ticket PDF or booking email) first: they also say "PNR".
+    const train = [...pdfTexts, body].map(x => parseTrainTicket(x)).find(Boolean);
+    if (train) {
+      if (ctx.saveBlob) {
+        const files: NonNullable<typeof train.files> = [];
+        for (const a of m.attachments) if (/pdf/i.test(a.mimeType) || /\.pdf$/i.test(a.filename)) files.push({ blobId: await ctx.saveBlob(a.content), name: a.filename || 'ticket.pdf', mime: 'application/pdf' });
+        if (files.length) train.files = files;
+      }
+      drafts.length = 0;
+      pdfNotes.length = 0;
+      push('travel', trainSummary(train), 0.95, 'trip', train);
+    }
+    const flight = train ? null : flightTrip([body, ...pdfTexts], m.subject, personal ? '' : senderName(m.from));
     if (flight) {
       const ld = drafts.find(d => d.entity.type === 'trip')?.entity.data;
       if (ld?.checkInUrl) flight.checkInUrl = ld.checkInUrl;
@@ -253,6 +266,8 @@ export function meaningfulName(fileName: string): string {
   if (/^(?:DOC|IMG|VID|PTT|AUD|STK)-\d{8}-WA\d+/i.test(base) || /^(?:scan|scanned|document|doc|file|download|attachment|image|img|pdf|untitled)[\s_-]*[\d_ ()-]*$/i.test(base) || /^[\d_ ()-]+$/.test(base) || /^[0-9a-f-]{20,}$/i.test(base)) return '';
   return base;
 }
+const trainSummary = (t: NonNullable<ReturnType<typeof parseTrainTicket>>) =>
+  `${t.title} · ${[t.number, t.carrier].filter(Boolean).join(' ')} · PNR ${t.pnr}${t.passengers?.length ? ` · ${t.passengers.length} passenger${t.passengers.length > 1 ? 's' : ''}` : ''}`;
 const flightSummary = (t: ReturnType<typeof bookingToTrip>) =>
   `${t.title} · ${t.legs!.map(l => l.number ?? `${l.from}→${l.to}`).join(', ')}${t.pnr ? ' · PNR ' + t.pnr : ''}${t.status === 'cancelled' ? ' · cancelled' : t.status === 'changed' ? ' · schedule change' : ''}`;
 
@@ -273,6 +288,8 @@ export function ingestDocumentText(rawText: string, from: string | undefined, su
     return;
   }
   {
+    const train = parseTrainTicket(text);
+    if (train) { push('travel', trainSummary(train), 0.92, 'trip', train); return; }
     const flight = flightTrip([text], subject, from && !/@/.test(from) ? '' : senderName(from));
     if (flight) { flight.sourceText = text.slice(0, 80000); push('travel', flightSummary(flight), 0.9, 'trip', flight); return; }
   }

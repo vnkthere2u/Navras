@@ -71,7 +71,8 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
       // Departure is printed in the airport's local time: turn it into a real moment.
       const tz = tzOf(l.from);
       const dep = tz != null && l.depart.length > 10 ? new Date(Date.parse(`${l.depart}:00Z`) - tz * 3600e3) : new Date(l.depart);
-      const route = `${cityOf(l.from)} → ${cityOf(l.to)}`;
+      const place = (c: string, n?: string) => (cityOf(c) !== c ? cityOf(c) : n ?? c);
+      const route = `${place(l.from, l.fromName)} → ${place(l.to, l.toName)}`;
       const who = ownerOf(tr);   // someone else's trip shared with you: "Vinayak's …"
       const checkedBag = (l.baggage ?? tr.baggage)?.checked;
       const bag = checkedBag ? ` · checked bag ${checkedBag}` : '';
@@ -79,7 +80,16 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
       add(`trip-${tr.id}-${i}-${l.depart}`, `Tomorrow ${l.depart.slice(11, 16)}: ${who}${route}`, `${[l.number, l.fromTerminal && `Terminal ${l.fromTerminal}`].filter(Boolean).join(' · ')}${bag}`, new Date(+dep - 24 * 3600e3));
       // Leave for the airport: domestic 3 h before take-off (be there 2 h before),
       // international 4 h before (be there 3 h before).
-      if (l.depart.length > 10) {
+      if (tr.mode === 'train' && l.depart.length > 10) {
+        // Leave 90 min before departure (be on the platform 30 min early). If any berth is not
+        // confirmed yet, a nudge just before the chart is prepared (about 4 h before departure).
+        const berth = tr.passengers?.[0]?.seat ? ` · ${tr.passengers[0].seat}` : '';
+        const reach = new Date(Date.parse(`${l.depart}:00Z`) - 30 * 60e3).toISOString().slice(11, 16);
+        add(`leave-${tr.id}-${i}-${l.depart}`, who ? `🚆 ${who}${l.number ?? route} departs at ${l.depart.slice(11, 16)}` : `🚆 Leave for the station now · ${l.number ?? route} at ${l.depart.slice(11, 16)}`,
+          `${route}${berth} · ${who ? 'shared with you' : `be on the platform by ${reach}`} · PNR ${tr.pnr ?? '—'}`, new Date(+dep - 90 * 60e3));
+        const waiting = (tr.passengers ?? []).filter(p => p.status && p.status !== 'Confirmed' && p.status !== 'Cancelled');
+        if (waiting.length) add(`chart-${tr.id}-${i}-${l.depart}`, `🚆 Check PNR ${tr.pnr ?? ''}: chart is prepared soon`, `${waiting.length} not confirmed yet (${waiting.map(p => p.status).join(', ')}) · ${l.number ?? route}`, new Date(+dep - 4.5 * 3600e3));
+      } else if (l.depart.length > 10) {
         const dom = isDomestic(l.from, l.to);
         const reach = new Date(Date.parse(`${l.depart}:00Z`) - (dom ? 2 : 3) * 3600e3).toISOString().slice(11, 16);
         add(`leave-${tr.id}-${i}-${l.depart}`, who ? `✈ ${who}${l.number ?? route} departs at ${l.depart.slice(11, 16)}` : `✈ Leave for the airport now · ${l.number ?? route} at ${l.depart.slice(11, 16)}`,

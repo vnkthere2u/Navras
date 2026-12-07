@@ -32,6 +32,7 @@ function statusIn(t: string, scope: 'subject' | 'body'): OrderStatus | undefined
   if (/\bdelivered\b/.test(t) && !future.test(t) && (scope === 'subject' || /order|package|parcel|item|shipment|food/.test(t))) return 'delivered';
   if (test(/delay(?:ed)?|running late|rescheduled/) && /deliver|ship|order/.test(t)) return 'delayed';
   if (test(/shipped|dispatched|in transit|on (?:its|the) way|shipment (?:is |has )?(?:on|in|been|picked|created|booked)|handed (?:over )?to (?:the )?courier|picked up by|shipment update/)) return 'shipped';
+  if (scope === 'subject' && test(/(?:has been|was|is|got) (?:successfully )?(?:placed|confirmed)|successfully placed|order (?:for|of) .{1,90}? (?:placed|confirmed)/)) return 'ordered';
   if (test(/^ordered\b|order (?:placed|confirmed|received|successful|is confirmed|has been placed)|thank(?:s| you) for (?:your )?(?:order|shopping|purchase)|we(?:'ve| have) received your order|order confirmation|your order (?:#|no|id|with)|purchase confirmation/)) return 'ordered';
   return undefined;
 }
@@ -40,7 +41,8 @@ function statusIn(t: string, scope: 'subject' | 'body'): OrderStatus | undefined
  *  read only when the subject is silent, with progress-tracker labels removed. */
 export function detectStatus(subject: string, text: string): OrderStatus | undefined {
   const s = subject.toLowerCase().trim();
-  const body = stripTracker(text.slice(0, 3000)).toLowerCase();
+  // Future steps ("you will receive the next update when the item is packed/shipped") are not status.
+  const body = stripTracker(text.slice(0, 3000)).toLowerCase().replace(/(?:when|once|after|as soon as)[^.\n]{0,80}?(?:packed|shipped|dispatched|delivered)/g, ' ');
   if (/refund/.test(s) && /refund (?:has been |was )?(?:initiated|processed|issued|credited)|refund of/.test(`${s}\n${body}`)) return 'refunded';
   return statusIn(stripTracker(s), 'subject') ?? statusIn(body, 'body');
 }
@@ -90,7 +92,15 @@ export function itemsFrom(subject: string, text: string): string | undefined {
   const m = subject.match(/(?:ordered|shipped|delivered|dispatched|arriving|out for delivery)\s*[:\-]\s*(.{3,80})$/i)?.[1]
     ?? subject.match(/your\s+(.{3,60}?)\s+(?:order|package|parcel|shipment)\s+(?:has|is|was|will)\b/i)?.[1]
     ?? subject.match(/your (?:order|package) (?:of|for)\s+(.{3,70}?)(?:\s+(?:has|is|was|will)\b|$)/i)?.[1];
-  if (m) return m.replace(/\.{3}$/, '').trim();
+  if (m) {
+    const short = m.replace(/(?:\.{3}|…)$/, '').trim();
+    // Subjects are cut off ("Seagate One Touch with..."): take the full product line from the body.
+    if (/(?:\.{3}|…)$/.test(m) && short.length >= 6) {
+      const full = text.split('\n').map(l => l.trim()).find(l => l.toLowerCase().startsWith(short.toLowerCase()) && l.length > short.length);
+      if (full) return full.replace(/\s{2,}.*$/, '').replace(/\s+(?:Rs\.?|₹|INR)\s*[\d,.]+$/i, '').slice(0, 160);
+    }
+    return short;
+  }
   const line = text.split('\n').find(l => /^\s*(?:item|product|qty|1\s*x|1 ×)/i.test(l));
   return line?.replace(/^\s*(?:item|product)s?\s*[:\-]?\s*/i, '').trim().slice(0, 80);
 }
