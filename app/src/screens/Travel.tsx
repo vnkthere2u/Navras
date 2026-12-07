@@ -100,12 +100,20 @@ function NextPass({ t, l, onOpen }: { t: Trip; l: FlightLeg; onOpen: () => void 
         <PassCell k="Seat" v={l.seat ?? t.passengers?.[0]?.seat ?? '—'} />
         <PassCell k="Check-in" v={open ? 'Open' : relDay(localIso(checkIn))} right />
       </div>
-      {t.baggage && (t.baggage.cabin || t.baggage.checked) && (
-        <div className="mt-3 flex items-center gap-2 text-[12px] font-semibold text-[#191714]/75"><Luggage size={14} />{[t.baggage.cabin && `Cabin ${t.baggage.cabin}`, t.baggage.checked && `Checked ${t.baggage.checked}`].filter(Boolean).join(' · ')}</div>
-      )}
+      {(() => { const b = l.baggage ?? t.baggage; return b && (b.cabin || b.checked) ? (
+        <div className="mt-3 flex items-center gap-2 text-[12px] font-semibold text-[#191714]/75"><Luggage size={14} />{[b.cabin && `Cabin ${b.cabin}`, b.checked && `Checked ${b.checked}`].filter(Boolean).join(' · ')}</div>
+      ) : null; })()}
     </button>
   );
 }
+/** Baggage allowance of one journey: cabin, checked, personal item. */
+const BagRow = ({ b }: { b: NonNullable<FlightLeg['baggage']> }) => (
+  <div className="mt-2 grid grid-cols-3 gap-1.5">
+    {([['Cabin', b.cabin], ['Checked', b.checked], ['Personal', b.personal]] as const).map(([k, v]) => (
+      <div key={k} className="rounded-xl bg-white/70 px-2 py-1.5"><div className="kicker flex items-center gap-1 !text-[10px]"><Luggage size={11} />{k}</div><div className="mt-0.5 text-[12px] font-bold leading-tight">{v ?? '—'}</div></div>
+    ))}
+  </div>
+);
 const PassCell = ({ k, v, right }: { k: string; v: ReactNode; right?: boolean }) => (
   <div className={clsx('min-w-0', right && 'min-[330px]:text-right')}><div className="kicker !text-[#191714]/60">{k}</div><div className="serif text-[17px] break-words">{v}</div></div>
 );
@@ -187,6 +195,7 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
           const airlines = [...new Set(g.map(l => l.carrier).filter(Boolean))].join(' + ');
           const tix = g.find(l => l.etickets?.length)?.etickets;
           const back = all.length === 2 && gi === 1 && g[g.length - 1].to === all[0][0].from;
+          const bag = g.find(l => l.baggage)?.baggage;
           return (
             <div key={gi} className="mb-3 rounded-2xl p-4" style={{ background: meta.soft }}>
               {all.length > 1 && (
@@ -197,8 +206,10 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
                     {pnr && <span className="rounded-full bg-white px-2 py-0.5">PNR <Copyable text={pnr} /></span>}
                     {tix?.map(x => <span key={x} className="rounded-full bg-white px-2 py-0.5">E-ticket <Copyable text={x} /></span>)}
                   </div>
+                  {bag && <BagRow b={bag} />}
                 </div>
               )}
+              {all.length === 1 && bag && <div className="mb-3 border-b border-[#191714]/10 pb-3"><BagRow b={bag} /></div>}
               {g.map((l, i) => <LegBlock key={i} l={l} first={i === 0} />)}
             </div>
           );

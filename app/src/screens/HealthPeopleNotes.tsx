@@ -1,17 +1,17 @@
 import { useState } from 'react';
 import clsx from 'clsx';
-import { Pin, FileWarning, NotebookPen, Bell, Repeat } from 'lucide-react';
+import { Pin, FileWarning, NotebookPen, Bell, Repeat, Pencil } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { daysUntil, relDay, shortDate, longDate, timeOf, todayIso } from '../lib/format';
 import { REPEAT_LABEL, nextOccurrence } from '../lib/repeat';
-import { Screen, Card, Pill, Empty, Segmented } from '../components/ui';
+import { Screen, Card, Pill, Empty, Segmented, Sheet, Button, Field } from '../components/ui';
 import { IdsPanel } from './Ids';
 import { ShareButton } from '../components/ShareButton';
 import { notePackage } from '../lib/sharebuild';
 import { InsurancePanel } from './Insurance';
 import { DetailSheet } from '../components/Detail';
-import type { Note } from '../lib/types';
+import type { Note, Repeat as RepeatKind } from '../lib/types';
 import { takeFocus } from '../lib/search';
 
 const NOTE_COLORS: Record<NonNullable<Note['color']>, string> = { plain: '#FFFFFF', amber: '#FEF3C7', sky: '#E0F2FE', rose: '#FFE4E6', emerald: '#D1FAE5', violet: '#EDE9FE' };
@@ -21,6 +21,7 @@ export function Notes() {
   const update = useStore(s => s.update);
   const [open, setOpen] = useState<Note | null>(() => takeFocus(useStore.getState().data.notes));
   const [q, setQ] = useState('');
+  const [editing, setEditing] = useState<Note | null>(null);
   const [tab, setTab] = useState<'notes' | 'ids' | 'insurance'>(() => (sessionStorage.getItem('navras.notesTab') as any) || 'notes');
   const policyCount = useStore(s => s.data.policies?.length ?? 0);
   const idCount = useStore(s => s.data.ids?.length ?? 0);
@@ -69,12 +70,59 @@ export function Notes() {
           rows={[['Reminder', open.remindAt ? `${longDate(open.remindAt)}${open.remindAt.length > 10 ? ` ${timeOf(open.remindAt)}` : ''}` : undefined], ['Repeats', open.repeat && open.repeat !== 'none' ? `${REPEAT_LABEL[open.repeat]}${open.until ? ` · until ${longDate(open.until)}` : ''}` : undefined], ['Also before', open.before?.length ? open.before.map(b => `${b} day${b > 1 ? 's' : ''}`).join(', ') : undefined], ['Deadline', open.expiry ? longDate(open.expiry) : undefined]]}
           source={open.source}
           move={{ type: 'note', id: open.id, current: 'notes' }}
-          actions={<><ShareButton build={() => notePackage(open)} /><div className="grid grid-cols-2 gap-2.5">
+          actions={<><Button full variant="secondary" onClick={() => { setEditing(open); setOpen(null); }}><Pencil size={15} /> Edit</Button><ShareButton build={() => notePackage(open)} /><div className="grid grid-cols-2 gap-2.5">
             <button className="pressable h-11 rounded-2xl bg-slate-100 text-[14px] font-semibold" onClick={() => { update(d => { const n = d.notes.find(x => x.id === open.id)!; n.pinned = !n.pinned; }); setOpen(null); }}>{open.pinned ? 'Unpin' : 'Pin'}</button>
             <button className="pressable h-11 rounded-2xl bg-indigo-600 text-[14px] font-semibold text-white" onClick={() => { update(d => { const n = d.notes.find(x => x.id === open.id)!; n.done = !n.done; }); setOpen(null); }}>{open.done ? 'Reopen' : 'Mark done'}</button>
           </div></>}
           onDelete={() => update(d => { d.notes = d.notes.filter(x => x.id !== open.id); })} />
       )}
+      {editing && <NoteEditor note={editing} onClose={() => setEditing(null)} />}
     </Screen>
+  );
+}
+
+/** Edit any note or reminder after it was saved: fix typos, add details, change the date/time or repeat. */
+function NoteEditor({ note, onClose }: { note: Note; onClose: () => void }) {
+  const update = useStore(s => s.update);
+  const [title, setTitle] = useState(note.title);
+  const [body, setBody] = useState(note.body === note.title ? '' : note.body ?? '');
+  const [date, setDate] = useState(note.remindAt?.slice(0, 10) ?? '');
+  const [time, setTime] = useState(note.remindAt && note.remindAt.length > 10 ? note.remindAt.slice(11, 16) : '');
+  const [repeat, setRepeat] = useState<RepeatKind>(note.repeat ?? 'none');
+  const [expiry, setExpiry] = useState(note.expiry?.slice(0, 10) ?? '');
+  const save = () => {
+    update(d => {
+      const n = d.notes.find(x => x.id === note.id);
+      if (!n) return;
+      n.title = title.trim() || n.title;
+      n.body = body.trim();
+      n.remindAt = date ? (time ? `${date}T${time}` : date) : undefined;
+      n.repeat = date ? repeat : undefined;
+      if (!date) n.until = undefined;
+      n.expiry = expiry || undefined;
+      if (n.remindAt && n.done && n.remindAt.slice(0, 10) >= todayIso()) n.done = false;
+    });
+    onClose();
+  };
+  return (
+    <Sheet open onClose={onClose} title="Edit note">
+      <div className="space-y-3">
+        <Field label="Title"><input className="field" value={title} onChange={e => setTitle(e.target.value)} /></Field>
+        <Field label="Details"><textarea className="field min-h-[110px]" value={body} placeholder="Add anything else to remember" onChange={e => setBody(e.target.value)} /></Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label="Remind on"><input type="date" className="field" value={date} onChange={e => setDate(e.target.value)} /></Field>
+          <Field label="At"><input type="time" className="field" value={time} disabled={!date} onChange={e => setTime(e.target.value)} /></Field>
+        </div>
+        {date && (
+          <Field label="Repeats">
+            <select className="field" value={repeat} onChange={e => setRepeat(e.target.value as RepeatKind)}>
+              {(Object.keys(REPEAT_LABEL) as RepeatKind[]).map(k => <option key={k} value={k}>{REPEAT_LABEL[k]}</option>)}
+            </select>
+          </Field>
+        )}
+        <Field label="Deadline / expiry (optional)"><input type="date" className="field" value={expiry} onChange={e => setExpiry(e.target.value)} /></Field>
+        <Button full onClick={save}>Save changes</Button>
+      </div>
+    </Sheet>
   );
 }

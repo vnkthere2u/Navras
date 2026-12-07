@@ -1,11 +1,11 @@
 import { create } from 'zustand';
-import { sameTrip, mergeTrip } from './ingest/flights';
+import { sameTrip, mergeTrip, parseFlightBooking, bookingToTrip, PARSER_V } from './ingest/flights';
 import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem, UpdateEntry } from './types';
 import { STATUS_RANK } from './ingest/orders';
 import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice, clearBase, clearPendingLink, type SyncConfig } from './sync';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
 import { demoVault } from './demo';
-import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, confirmedBooking, type IngestResult, type IngestContext } from './ingest/pipeline';
+import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, confirmedBooking, bookedVia, type IngestResult, type IngestContext } from './ingest/pipeline';
 import { convertEntity } from './convert';
 import { ruleCandidates } from './ingest/pwrule';
 import type { SectionId, EntityType } from './types';
@@ -77,6 +77,7 @@ interface State {
   refreshPrices(silent?: boolean): Promise<void>;
   /** Once a day after market close (8 pm IST), when the app is opened. */
   dailyPrices(): Promise<void>;
+  rereadTickets(): Promise<void>;
   /** Check locked-screen reminder delivery with the relay and repair it if broken. */
   repairPush(force?: boolean): Promise<string | undefined>;
 }
@@ -385,6 +386,7 @@ export const useStore = create<State>((set, get) => ({
       get().refreshFx().catch(() => {});
       setTimeout(() => get().syncAll(true).catch(() => {}), 400);
       setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
+      setTimeout(() => get().rereadTickets().catch(() => {}), 2500);
       setTimeout(() => get().repairPush().catch(() => {}), 3000);
       setTimeout(() => get().syncDevices().catch(() => {}), 800);
       return true;
@@ -830,6 +832,34 @@ export const useStore = create<State>((set, get) => ({
     } catch (e: any) {
       await get().update(d => { if (d.push) { d.push.checkedAt = new Date().toISOString(); d.push.note = `Check failed: ${e?.message ?? e}`; } });
       return `Check failed: ${e?.message ?? e}`;
+    }
+  },
+
+  /** Trips keep their ticket PDFs (encrypted). When the ticket reader improves, read them again
+   *  on this phone so older trips get every detail (per-flight PNR, baggage, e-tickets). */
+  async rereadTickets() {
+    const dek = get().dek;
+    if (!dek) return;
+    const { extractPdfText } = await import('./ingest/pdf');
+    const { normalizeGlyphs } = await import('./ingest/extract');
+    for (const t of get().data.trips) {
+      if ((t.parsedV ?? 0) >= PARSER_V || t.mode !== 'flight' || !t.files?.some(f => /pdf/i.test(f.mime))) continue;
+      const texts: string[] = [];
+      for (const f of t.files.filter(f => /pdf/i.test(f.mime))) {
+        try { const bytes = await loadBlob(dek, f.blobId); if (!bytes) continue; const pdf = await extractPdfText(bytes, get().data.identity); if (!pdf.locked) texts.push(normalizeGlyphs(pdf.text)); } catch { /* missing blob */ }
+      }
+      const b = texts.length ? parseFlightBooking(texts) : null;
+      await get().update(d => {
+        const tr = d.trips.find(x => x.id === t.id);
+        if (!tr) return;
+        tr.parsedV = PARSER_V;
+        if (!b) return;
+        const n = bookingToTrip(b, bookedVia(texts.join('\n')) ?? tr.provider ?? '');
+        const old = tr.legs ?? [];
+        n.legs!.forEach(l => { const o = old.find(x => x.number === l.number && x.depart.slice(0, 10) === l.depart.slice(0, 10)); if (o?.cancelled) l.cancelled = true; if (o?.seat && !l.seat) l.seat = o.seat; });
+        Object.assign(tr, { title: n.title, from: n.from, to: n.to, start: n.start, end: n.end, carrier: n.carrier, number: n.number, legs: n.legs, pnr: n.pnr ?? tr.pnr, bookingNo: n.bookingNo ?? tr.bookingNo, baggage: n.baggage, provider: n.provider || tr.provider, amount: tr.amount ?? n.amount, currency: tr.currency ?? n.currency });
+        if (n.passengers?.length) tr.passengers = n.passengers.map(p => ({ ...p, seat: p.seat ?? tr.passengers?.find(x => x.name === p.name)?.seat }));
+      });
     }
   },
 

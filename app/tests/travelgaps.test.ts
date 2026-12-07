@@ -129,3 +129,68 @@ describe('bookings are never parked in Ignored', () => {
     expect(r.ignored).toBe(1);
   });
 });
+
+// Outbound and return on different airlines with different allowances (purchased extra bag out,
+// standard allowance back) and an e-ticket number only on the return.
+const MIXED = `Itinerary
+Booking No. 1700000000000003
+Abu Dhabi - Kolkata
+Name   Class   E-ticket No.   Airline
+Booking
+Reference
+NEHA (First   Economy   --   2AB345
+name) VERMA (Last
+name)
+Kolkata - Abu Dhabi
+Name   Class   E-ticket No.   Airline
+Booking
+Reference
+NEHA (First   Economy   607-4444444444   QWERTY
+name) VERMA (Last
+name)
+Flight Information
+Abu Dhabi - Kolkata
+Departure   17∶45, December 3, 2026, Zayed International Airport A
+Arrival   23∶45, December 3, 2026, Netaji Subhash Chandra Bose International Airport
+Airline   Air Arabia Abu Dhabi 3L166
+Kolkata - Abu Dhabi
+Departure   21∶00, December 7, 2026, Netaji Subhash Chandra Bose International Airport
+Arrival   00∶55, December 8, 2026, Zayed International Airport A
+Airline   Etihad Airways EY223
+Baggage Allowance
+Abu Dhabi - Kolkata
+NEHA VERMA (Adults)
+Personal item   1 piece per person, 3 kg each
+Carry-on baggage   1 piece per person, 7 kg each
+Checked baggage   No free baggage allowance
+Additional Baggage Allowance (Purchased)
+NEHA VERMA   Checked Baggage: 1 piece, 30 kg total   Successful
+Kolkata - Abu Dhabi
+NEHA VERMA (Adults)
+Personal item   No free baggage allowance
+Carry-on baggage   1 piece per person, 7 kg each
+Checked baggage   1 piece per person, 25 kg each
+Trip.com`;
+
+describe('each journey keeps its own PNR, e-ticket and baggage', () => {
+  it('reads them per flight', () => {
+    const b = parseFlightBooking([MIXED])!;
+    expect(b.legs.map(l => `${l.number} ${l.pnr}`)).toEqual(['3L166 2AB345', 'EY223 QWERTY']);
+    expect(b.pnr).toBe('2AB345, QWERTY');
+    expect(b.legs[0].baggage).toEqual({ cabin: '1 piece · 7 kg each', checked: '1 piece · 30 kg total (purchased)', personal: '1 piece · 3 kg each' });
+    expect(b.legs[1].baggage).toEqual({ cabin: '1 piece · 7 kg each', checked: '1 piece · 25 kg each', personal: 'Not included' });
+    expect(b.baggage).toBeUndefined();
+    expect(b.legs[0].etickets).toBeUndefined();
+    expect(b.legs[1].etickets).toEqual(['607-4444444444']);
+    expect(b.legs[1].arrive).toBe('2026-12-08T00:55');
+  });
+  it('a later full itinerary replaces an older single PNR on merge', async () => {
+    const { mergeTrip, bookingToTrip } = await import('../src/lib/ingest/flights');
+    const b = parseFlightBooking([MIXED])!;
+    const old: any = { id: 'x', title: 't', start: '2026-12-03T17:45', pnr: '2AB345', legs: b.legs.map(l => ({ ...l, pnr: '2AB345', baggage: undefined })), baggage: { checked: '30 kg' } };
+    mergeTrip(old, bookingToTrip(b, 'Trip.com') as any, '2026-12-07');
+    expect(old.pnr).toBe('2AB345, QWERTY');
+    expect(old.legs.map((l: any) => l.pnr)).toEqual(['2AB345', 'QWERTY']);
+    expect(old.legs[1].baggage.checked).toBe('1 piece · 25 kg each');
+  });
+});

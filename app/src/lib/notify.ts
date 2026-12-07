@@ -13,7 +13,7 @@ import { legsOf } from './ingest/flights';
 import { upcomingEmis, loanStatus } from './finance';
 import { occurrences, REPEAT_LABEL } from './repeat';
 
-import { cityOf, tzOf } from './ingest/airports';
+import { cityOf, tzOf, isDomestic } from './ingest/airports';
 
 /** Is this medicine scheduled on that day (date range + chosen weekdays)? */
 export function medDueOn(m: { startDate: string; endDate?: string; days?: number[] }, day: string): boolean {
@@ -73,10 +73,19 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
       const dep = tz != null && l.depart.length > 10 ? new Date(Date.parse(`${l.depart}:00Z`) - tz * 3600e3) : new Date(l.depart);
       const route = `${cityOf(l.from)} → ${cityOf(l.to)}`;
       const who = ownerOf(tr);   // someone else's trip shared with you: "Vinayak's …"
-      const bag = tr.baggage?.checked ? ` · bag ${tr.baggage.checked}` : '';
-      if (tr.mode === 'flight') add(`checkin-${tr.id}-${i}-${l.depart}`, `Web check-in open: ${who}${l.number ?? route}`, `${route} · PNR ${tr.pnr ?? '—'}`, new Date(+dep - 48 * 3600e3));
+      const checkedBag = (l.baggage ?? tr.baggage)?.checked;
+      const bag = checkedBag ? ` · checked bag ${checkedBag}` : '';
+      if (tr.mode === 'flight') add(`checkin-${tr.id}-${i}-${l.depart}`, `Web check-in open: ${who}${l.number ?? route}`, `${route} · PNR ${l.pnr ?? tr.pnr ?? '—'}`, new Date(+dep - 48 * 3600e3));
       add(`trip-${tr.id}-${i}-${l.depart}`, `Tomorrow ${l.depart.slice(11, 16)}: ${who}${route}`, `${[l.number, l.fromTerminal && `Terminal ${l.fromTerminal}`].filter(Boolean).join(' · ')}${bag}`, new Date(+dep - 24 * 3600e3));
-      if (l.depart.length > 10) add(`dep3h-${tr.id}-${i}-${l.depart}`, `✈ ${who}${l.number ?? route} departs at ${l.depart.slice(11, 16)}`, `${route}${l.fromTerminal ? ` · Terminal ${l.fromTerminal}` : ''} · PNR ${l.pnr ?? tr.pnr ?? '—'} · ${who ? 'shared with you' : 'time to leave for the airport'}`, new Date(+dep - 3 * 3600e3));
+      // Leave for the airport: domestic 3 h before take-off (be there 2 h before),
+      // international 4 h before (be there 3 h before).
+      if (l.depart.length > 10) {
+        const dom = isDomestic(l.from, l.to);
+        const reach = new Date(Date.parse(`${l.depart}:00Z`) - (dom ? 2 : 3) * 3600e3).toISOString().slice(11, 16);
+        add(`leave-${tr.id}-${i}-${l.depart}`, who ? `✈ ${who}${l.number ?? route} departs at ${l.depart.slice(11, 16)}` : `✈ Leave for the airport now · ${l.number ?? route} at ${l.depart.slice(11, 16)}`,
+          `${route}${l.fromTerminal ? ` · Terminal ${l.fromTerminal}` : ''} · ${who ? 'shared with you' : `be at the airport by ${reach} (${dom ? '2 h before a domestic flight' : '3 h before an international flight'})`} · PNR ${l.pnr ?? tr.pnr ?? '—'}`,
+          new Date(+dep - (dom ? 3 : 4) * 3600e3));
+      }
     });
   }
   for (const p of v.people) {

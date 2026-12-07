@@ -265,7 +265,7 @@ function allowance(seg: string): string | undefined {
   const pcs = seg.match(/(\d+)\s*(?:x\s*)?(?:pieces?|pcs?|PC)\b/i)?.[1];
   const kg = seg.match(/(\d+(?:\.\d)?)\s*kgs?\b/i)?.[1];
   if (!pcs && !kg) return undefined;
-  return [pcs && `${pcs} piece${+pcs > 1 ? 's' : ''}`, kg && `${kg} kg${pcs ? ' each' : ''}`].filter(Boolean).join(' · ');
+  return [pcs && `${pcs} piece${+pcs > 1 ? 's' : ''}`, kg && `${kg} kg${pcs ? (/\btotal\b/i.test(seg) ? ' total' : ' each') : ''}`].filter(Boolean).join(' · ');
 }
 
 function findBaggage(t: string): Trip['baggage'] | undefined {
@@ -278,7 +278,12 @@ function findBaggage(t: string): Trip['baggage'] | undefined {
     return undefined;
   };
   const cabin = grab(/\b(?:carry-?on|cabin|hand)\s*(?:baggage|bag|luggage)?\b/gi);
-  const checked = grab(/\b(?:checked|check-?in)\s*(?:baggage|bag|luggage)\b/gi);
+  let checked = grab(/\b(?:checked|check-?in)\s*(?:baggage|bag|luggage)\b(?!\s*:)/gi);
+  // Extra baggage bought with the ticket ("Additional Baggage Allowance (Purchased) … Checked Baggage: 1 piece, 30 kg total").
+  const extra = /(?:additional|extra|purchased|pre-?paid|excess)\s+(?:baggage|luggage)|baggage[^\n]{0,30}\(purchased\)/i.test(t)
+    ? t.match(/(?:checked|check-?in)\s+(?:baggage|bag|luggage)\s*:\s*([^\n]{0,60})/i)?.[1] : undefined;
+  const bought = extra ? allowance(extra) : undefined;
+  if (bought) checked = !checked || checked === 'Not included' ? `${bought} (purchased)` : `${checked} + ${bought} purchased`;
   const personal = grab(/\bpersonal\s+item\b/gi);
   return cabin || checked || personal ? { cabin, checked, personal } : undefined;
 }
@@ -325,7 +330,7 @@ function tableRefs(lines: string[]): string[] {
 
 /** "Kolkata - Abu Dhabi" / "DEL → DXB" headings split an itinerary into one-way journeys, each
  *  with its own airline reference and e-tickets when the outbound and return are separate tickets. */
-interface Journey { from: string; to: string; pnrs: string[]; tickets: string[] }
+interface Journey { from: string; to: string; pnrs: string[]; tickets: string[]; text: string }
 export function journeySections(text: string): Journey[] {
   const lines = text.split(/\r?\n/);
   const heads: { at: number; from: string; to: string }[] = [];
@@ -344,8 +349,8 @@ export function journeySections(text: string): Journey[] {
     const pnrs = [...new Set([...tableRefs(body), ...findPnrs(txt)])];
     const tickets = findTickets(txt);
     const same = out.find(j => j.from === h.from && j.to === h.to);
-    if (same) { pnrs.forEach(p => !same.pnrs.includes(p) && same.pnrs.push(p)); tickets.forEach(t => !same.tickets.includes(t) && same.tickets.push(t)); }
-    else out.push({ from: h.from, to: h.to, pnrs, tickets });
+    if (same) { pnrs.forEach(p => !same.pnrs.includes(p) && same.pnrs.push(p)); tickets.forEach(t => !same.tickets.includes(t) && same.tickets.push(t)); same.text += '\n' + txt; }
+    else out.push({ from: h.from, to: h.to, pnrs, tickets, text: txt });
   });
   return out;
 }
@@ -361,6 +366,18 @@ export function journeysOf(legs: FlightLeg[]): FlightLeg[][] {
   });
   return groups;
 }
+
+/** The trip's baggage when every flight has the same allowance (else each flight shows its own). */
+function uniformBaggage(legs: FlightLeg[]): Trip['baggage'] | undefined {
+  const keys = legs.map(l => JSON.stringify(l.baggage ?? null));
+  if (!legs.length || new Set(keys).size !== 1 || !legs[0].baggage) return undefined;
+  const b = legs[0].baggage;
+  legs.forEach(l => { delete l.baggage; });
+  return b;
+}
+
+/** Bump when the ticket reader improves: trips with attached tickets are re-read on the phone. */
+export const PARSER_V = 3;
 
 /** Read a flight booking from the email body plus its attachment texts. Returns null if no leg was found. */
 export function parseFlightBooking(input: string[]): FlightBooking | null {
@@ -403,6 +420,10 @@ export function parseFlightBooking(input: string[]): FlightBooking | null {
     if (sec) g.forEach(l => { l.pnr ??= sec.pnrs[0]; });
     const tk = sections.find(s => s.tickets.length && city(s.from) === city(from) && city(s.to) === city(to));
     if (tk) g.forEach(l => { l.etickets ??= tk.tickets; });
+    // Baggage allowance printed under this journey's heading (it can differ out and back).
+    const own = sections.filter(s => city(s.from) === city(from) && city(s.to) === city(to)).map(s => s.text).join('\n');
+    const bag = own ? findBaggage(own) : undefined;
+    if (bag) g.forEach(l => { l.baggage ??= bag; });
   });
   const labelled = [...new Set([...tableRefs(all.split(/\r?\n/)), ...findPnrs(all)])];
   if (!legs.some(l => l.pnr) && labelled.length > 1) {
@@ -414,14 +435,16 @@ export function parseFlightBooking(input: string[]): FlightBooking | null {
   // One reference for the whole booking: no need to repeat it on every flight.
   if (legPnrs.length === 1 && legs.every(l => l.pnr === legPnrs[0])) legs.forEach(l => { delete l.pnr; });
   const tix = [...new Set(legs.flatMap(l => l.etickets ?? []))];
-  if (tix.length <= passengers.length) legs.forEach(l => { delete l.etickets; });
+  // Per-journey e-tickets matter when journeys differ (one has a ticket number, the other another or none).
+  const ticketSets = groups.map(g => JSON.stringify(g[0].etickets ?? []));
+  if (tix.length <= passengers.length && new Set(ticketSets).size <= 1) legs.forEach(l => { delete l.etickets; });
   else for (const t of tix) if (!passengers.some(p => p.eticket === t || p.etickets?.includes(t))) { const p = passengers.find(x => x.eticket); if (p) (p.etickets ??= [p.eticket!]).push(t); }
   const money = findAmount(all);
   const cancelled = /\b(?:booking|flight|reservation|ticket)\s+(?:has\s+been\s+|is\s+)?cancel{1,2}ed\b|cancel{1,2}ation\s+confirm/i.test(all) || legs.every(l => l.cancelled);
   const changed = /schedule\s+change|time\s+change|flight\s+(?:has\s+been\s+|was\s+)?(?:changed|rescheduled|re-?timed|delayed)|reschedul|new\s+(?:departure|flight)\s+time|revised\s+itinerary/i.test(all);
   return {
     legs, pnr, bookingNo: findBookingNo(all), passengers,
-    baggage: findBaggage(all), amount: money?.amount, currency: money?.currency,
+    baggage: uniformBaggage(legs) ?? (legs.some(l => l.baggage) ? undefined : findBaggage(all)), amount: money?.amount, currency: money?.currency,
     status: cancelled ? 'cancelled' : changed ? 'changed' : 'confirmed'
   };
 }
@@ -446,7 +469,7 @@ export function bookingToTrip(b: FlightBooking, provider: string): Omit<Trip, 'i
     carrier: first.carrier ?? provider, number: first.number, pnr: b.pnr ?? b.bookingNo,
     from: first.from, to: dest, start: first.depart, end: last.arrive ?? last.depart, seat: first.seat ?? b.passengers[0]?.seat,
     legs, passengers: b.passengers, baggage: b.baggage, bookingNo: b.bookingNo, provider,
-    amount: b.amount, currency: b.currency, status: b.status
+    amount: b.amount, currency: b.currency, status: b.status, parsedV: PARSER_V
   };
 }
 
@@ -466,8 +489,11 @@ export function mergeTrip(old: Trip, inc: Partial<Trip>, at: string): string[] {
       if (l.number && o.number && o.number !== l.number) notes.push(`Flight ${o.number} → ${l.number}`);
       if (l.seat && o.seat !== l.seat) notes.push(`Seat on ${l.number ?? l.from} ${o.seat ? `${o.seat} → ` : ''}${l.seat}`);
       if (l.cancelled && !o.cancelled) notes.push(`${l.number ?? `${l.from}→${l.to}`} cancelled`);
-      // Keep detail the new email doesn't repeat (terminals, aircraft, cabin).
-      for (const [k, v] of Object.entries(o)) if ((l as any)[k] == null && v != null) (l as any)[k] = v;
+      // Keep detail the new email doesn't repeat (terminals, aircraft, cabin) — but never an old
+      // airline reference / ticket / baggage when the new copy states them for the booking.
+      const fresh = new Set<string>(inc.pnr ? ['pnr', 'etickets'] : []);
+      if (inc.baggage || inc.legs.some(x => x.baggage)) fresh.add('baggage');
+      for (const [k, v] of Object.entries(o)) if ((l as any)[k] == null && v != null && !fresh.has(k)) (l as any)[k] = v;
     }
     // A partial update email (one leg) must not drop the other legs.
     const merged = [...inc.legs, ...prev.filter(o => !inc.legs!.some(l => (l.number && o.number === l.number && o.depart.slice(0, 10) === l.depart.slice(0, 10)) || (l.number && o.number === l.number) || (o.from === l.from && o.to === l.to)))];
@@ -482,7 +508,10 @@ export function mergeTrip(old: Trip, inc: Partial<Trip>, at: string): string[] {
   if (notes.length && old.status === 'confirmed') old.status = 'changed';
   // Fill identifiers and extras without overwriting what we already know.
   for (const k of ['pnr', 'bookingNo', 'amount', 'currency', 'checkInUrl', 'provider'] as const) if (inc[k] != null && old[k] == null) (old as any)[k] = inc[k];
-  if (inc.baggage) old.baggage = { ...old.baggage, ...Object.fromEntries(Object.entries(inc.baggage).filter(([, v]) => v)) };
+  // A full itinerary (flights listed) is the latest truth for references and baggage.
+  if (inc.legs?.length && inc.pnr && old.pnr !== inc.pnr) old.pnr = inc.pnr;
+  if (inc.legs?.some(l => l.baggage)) old.baggage = inc.baggage;
+  else if (inc.baggage) old.baggage = { ...old.baggage, ...Object.fromEntries(Object.entries(inc.baggage).filter(([, v]) => v)) };
   if (inc.passengers?.length) {
     const ps = old.passengers ?? [];
     for (const p of inc.passengers) {

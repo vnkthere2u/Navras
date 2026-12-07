@@ -125,6 +125,7 @@ export interface Trip extends Base {
   legs?: FlightLeg[];
   passengers?: { name: string; eticket?: string; etickets?: string[]; seat?: string }[];
   baggage?: { cabin?: string; checked?: string; personal?: string };
+  parsedV?: number;           // version of the ticket reader that last read the attached files
   bookingNo?: string;         // travel-site booking / itinerary number
   provider?: string;          // airline or travel site that sent it
   amount?: number;
@@ -151,6 +152,7 @@ export interface FlightLeg {
   meal?: string;              // "Meal", "No meals", …
   pnr?: string;               // when each direction has its own airline reference
   etickets?: string[];        // e-ticket numbers for this journey, when out and back are separate tickets
+  baggage?: { cabin?: string; checked?: string; personal?: string };   // allowance on this flight (airlines differ out and back)
   minutes?: number;           // block time, time-zone aware
   cancelled?: boolean;
 }

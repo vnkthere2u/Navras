@@ -59,3 +59,13 @@ export function airportFrom(s: string): string | undefined {
 
 export const cityOf = (code?: string) => (code && AIRPORTS[code]?.[0]) || code || '';
 export const tzOf = (code?: string) => (code ? AIRPORTS[code]?.[2] : undefined);
+
+// Country of each airport, for domestic vs international timing (reach 2 h vs 3 h before).
+const COUNTRY_GROUPS: Record<string, string> = {
+  IN: 'DEL BOM BLR MAA CCU HYD COK AMD PNQ GOI GOX TRV JAI LKO IXC ATQ GAU BBI NAG IDR VNS PAT IXB SXR CCJ IXE VTZ IXR RPR BDQ STV IXZ DED',
+  AE: 'DXB DWC AUH SHJ RKT', SA: 'RUH JED DMM MED', TH: 'BKK DMK HKT', JP: 'NRT HND', CN: 'PEK PVG', VN: 'SGN HAN',
+  GB: 'LHR LGW MAN', DE: 'FRA MUC', US: 'JFK EWR SFO LAX ORD IAD SEA', CA: 'YYZ YVR', AU: 'SYD MEL', ES: 'MAD BCN'
+};
+const COUNTRY: Record<string, string> = Object.fromEntries(Object.entries(COUNTRY_GROUPS).flatMap(([c, codes]) => codes.split(' ').map(a => [a, c])));
+/** Both airports in the same country (unknown airports count as international — the safer, earlier reminder). */
+export const isDomestic = (from?: string, to?: string) => !!(from && to && COUNTRY[from] && COUNTRY[from] === COUNTRY[to]);
