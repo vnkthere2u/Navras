@@ -96,6 +96,36 @@ Date   Transaction Details   Merchant Category   Amount (Rs.)
 14/08/2026   GOODS & SERVICES TAX - GST @ 18%   89.30 Dr
 ------------------End of the Statement------------------`;
 
+// Exact line order pdf.js produces from the real YES PDF (labels and values interleaved).
+const YES_PDF_REAL = `Credit Card Statement
+YES BANK Uni
+Your Name & Address   Click here to update your address. To update your email
+ASHA KAPOOR   Registered Mobile Number
+12 PARK STREET   +9190XXXXXX11
+KOLKATA 700016
+Overview   Statement Summary
+Statement for YES BANK Card Number 5471XXXXXXXX5678
+Previous Balance :
+Rs. 0.00
+Statement Period:   Credit Limit:
+15/07/2026 To 14/08/2026   Rs. 4,00,000.00
+Current Purchases / Cash Advance
+Available Credit Limit:   & Other Charges :
+Statement Date : 14/08/2026
+Rs. 3,49,805.04   Rs. 50,194.96 Dr
+Total Amount Due:   Cash Limit:
+Payment & Credits Received :
+Rs. 50,194.96   Rs. 1,20,000.00
+Rs. 0.00
+Minimum Amount Due:   Available Cash Limit:
+Rs. 1,577.59   Rs. 1,20,000.00
+Payment Due Date: 03/09/2026   YES ONLINE   Other Mode
+(NetBanking)
+Statement Details
+Date   Transaction Details   Merchant Category   Amount (Rs.)
+03/08/2026 SBB CFF FFS Mobile Tic Bern CHE - Ref No: MT262160478000010000046   Transportation Services   13,974.76 Dr
+Page 1 of 5`;
+
 const mail = (from: string, subject: string, date: string, body: string) => ['From: ' + from, 'To: x@navras.org', 'Subject: ' + subject, `Message-ID: <${Math.random()}@t>`, 'Date: ' + date, 'Content-Type: text/plain; charset=utf-8', '', body, ''].join('\r\n');
 const doc = (t: string, from: string) => { const a: any[] = []; ingestDocumentText(t, from, 'Credit Card Statement', (...x: any[]) => a.push(x), '2026-08-15T10:00:00Z'); return a[0]; };
 const id = { fullName: 'Asha Kapoor', dob: '1990-03-21' };
@@ -122,6 +152,9 @@ describe('YES Bank', () => {
   });
   it('statement PDF', () => {
     expect(doc(YES_PDF, 'estatement <estatement@yes.bank.in>')[4]).toMatchObject({ institution: 'YES Bank', last4: '1234', outstanding: 50194.96, minDue: 1577.59, dueDate: '2026-09-03', statementDate: '2026-08-14', limit: 400000 });
+  });
+  it('real YES PDF line order (labels and values interleaved) reads the same', () => {
+    expect(doc(YES_PDF_REAL, 'estatement <estatement@yes.bank.in>')[4]).toMatchObject({ institution: 'YES Bank', last4: '5678', outstanding: 50194.96, minDue: 1577.59, dueDate: '2026-09-03', statementDate: '2026-08-14', limit: 400000 });
   });
   it('mail without a card number and the PDF land on the same card (no duplicates)', () => {
     const v = emptyVault();
