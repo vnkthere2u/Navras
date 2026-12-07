@@ -12,8 +12,8 @@ type Base = Omit<SharePackage, 'files' | 'sharedAt' | 'from' | 'v'>;
 
 /** The item as data, minus this phone's own bookkeeping (files travel separately, encrypted). */
 const rec = (x: object): Record<string, unknown> => {
-  const { source, createdAt, files, file, sharedBy, sharedRef, ...rest } = x as Record<string, unknown>;
-  void source; void createdAt; void files; void file;
+  const { source, createdAt, files, file, sharedBy, sharedRef, sourceText, ...rest } = x as Record<string, unknown>;
+  void source; void createdAt; void files; void file; void sourceText;
   // Forwarding something you were sent keeps the original owner's name on it.
   return { ...rest, ...(sharedBy ? { sharedBy, sharedRef } : {}) };
 };

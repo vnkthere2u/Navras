@@ -377,7 +377,7 @@ function uniformBaggage(legs: FlightLeg[]): Trip['baggage'] | undefined {
 }
 
 /** Bump when the ticket reader improves: trips with attached tickets are re-read on the phone. */
-export const PARSER_V = 3;
+export const PARSER_V = 4;
 
 /** Read a flight booking from the email body plus its attachment texts. Returns null if no leg was found. */
 export function parseFlightBooking(input: string[]): FlightBooking | null {
@@ -520,6 +520,8 @@ export function mergeTrip(old: Trip, inc: Partial<Trip>, at: string): string[] {
     }
     old.passengers = ps;
   }
+  if (inc.sourceText) old.sourceText = [old.sourceText, inc.sourceText].filter(Boolean).join('\n\f\n').slice(-120000);
+  if (inc.parsedV) old.parsedV = inc.parsedV;
   if (inc.files?.length) old.files = [...(old.files ?? []), ...inc.files.filter(f => !(old.files ?? []).some(o => o.name === f.name))];
   if (notes.length) old.updates = [...(old.updates ?? []), ...notes.map(note => ({ at, note }))];
   return notes;

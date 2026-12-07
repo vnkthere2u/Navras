@@ -185,6 +185,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
         }
         if (files.length) flight.files = files;
       }
+      flight.sourceText = [body, ...pdfTexts].join('\n\f\n').slice(0, 80000);
       drafts.length = 0;
       pdfNotes.length = 0;
       push('travel', flightSummary(flight), 0.95, 'trip', flight);
@@ -273,7 +274,7 @@ export function ingestDocumentText(rawText: string, from: string | undefined, su
   }
   {
     const flight = flightTrip([text], subject, from && !/@/.test(from) ? '' : senderName(from));
-    if (flight) { push('travel', flightSummary(flight), 0.9, 'trip', flight); return; }
+    if (flight) { flight.sourceText = text.slice(0, 80000); push('travel', flightSummary(flight), 0.9, 'trip', flight); return; }
   }
   const g = extractGeneric(from, subject, `${subject}\n${text}`, receivedAt, forced === 'investments' ? undefined : forced, readLayout(cells));
   if (g) push(g.section, g.summary, Math.min(0.95, g.confidence + 0.05), g.entity.type, g.entity.data, { missing: g.missing });

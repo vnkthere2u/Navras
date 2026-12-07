@@ -78,6 +78,7 @@ interface State {
   /** Once a day after market close (8 pm IST), when the app is opened. */
   dailyPrices(): Promise<void>;
   rereadTickets(): Promise<void>;
+  updateTripFromFile(tripId: string, file: File): Promise<boolean>;
   /** Check locked-screen reminder delivery with the relay and repair it if broken. */
   repairPush(force?: boolean): Promise<string | undefined>;
 }
@@ -843,9 +844,10 @@ export const useStore = create<State>((set, get) => ({
     const { extractPdfText } = await import('./ingest/pdf');
     const { normalizeGlyphs } = await import('./ingest/extract');
     for (const t of get().data.trips) {
-      if ((t.parsedV ?? 0) >= PARSER_V || t.mode !== 'flight' || !t.files?.some(f => /pdf/i.test(f.mime))) continue;
-      const texts: string[] = [];
-      for (const f of t.files.filter(f => /pdf/i.test(f.mime))) {
+      if ((t.parsedV ?? 0) >= PARSER_V || t.mode !== 'flight' || !(t.sourceText || t.files?.some(f => /pdf/i.test(f.mime)))) continue;
+      // The text it was read from (email body + tickets), plus any ticket PDF saved with it.
+      const texts: string[] = t.sourceText ? t.sourceText.split('\n\f\n') : [];
+      for (const f of (t.files ?? []).filter(f => /pdf/i.test(f.mime))) {
         try { const bytes = await loadBlob(dek, f.blobId); if (!bytes) continue; const pdf = await extractPdfText(bytes, get().data.identity); if (!pdf.locked) texts.push(normalizeGlyphs(pdf.text)); } catch { /* missing blob */ }
       }
       const b = texts.length ? parseFlightBooking(texts) : null;
@@ -861,6 +863,23 @@ export const useStore = create<State>((set, get) => ({
         if (n.passengers?.length) tr.passengers = n.passengers.map(p => ({ ...p, seat: p.seat ?? tr.passengers?.find(x => x.name === p.name)?.seat }));
       });
     }
+  },
+
+  async updateTripFromFile(tripId, file) {
+    const d = get().data;
+    const r = await ingestFile({ name: file.name, type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) }, { channel: 'share', identity: d.identity, senders: [], seen: new Set(), saveBlob: blobSaver(get().dek) });
+    const draft = [...r.autoCommit, ...r.items].find(p => p.entity.type === 'trip' && p.entity.data.legs?.length);
+    if (!draft) return false;
+    await get().update(v => {
+      const tr = v.trips.find(x => x.id === tripId);
+      if (!tr) return;
+      const notes = mergeTrip(tr, draft.entity.data, new Date().toISOString());
+      // This file is the ticket for this trip: its references and baggage are the truth.
+      tr.pnr = draft.entity.data.pnr ?? tr.pnr;
+      if (draft.entity.data.bookingNo) tr.bookingNo = draft.entity.data.bookingNo;
+      addUpdate(v, { kind: 'changed', route: 'travel', itemId: tr.id, title: `Trip updated from ticket: ${tr.title}`, detail: notes.slice(0, 2).join(' · ') || undefined }, file.name);
+    });
+    return true;
   },
 
   async dailyPrices() {

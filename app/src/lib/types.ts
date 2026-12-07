@@ -126,6 +126,7 @@ export interface Trip extends Base {
   passengers?: { name: string; eticket?: string; etickets?: string[]; seat?: string }[];
   baggage?: { cabin?: string; checked?: string; personal?: string };
   parsedV?: number;           // version of the ticket reader that last read the attached files
+  sourceText?: string;        // text the booking was read from (email body + ticket PDFs), kept encrypted so later reader fixes can re-read it
   bookingNo?: string;         // travel-site booking / itinerary number
   provider?: string;          // airline or travel site that sent it
   amount?: number;

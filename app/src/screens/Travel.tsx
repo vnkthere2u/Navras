@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { Plane, ExternalLink, Luggage, Ticket, History, Copy, Check } from 'lucide-react';
+import { Plane, ExternalLink, Luggage, Ticket, History, Copy, Check, FileUp } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { relDay, shortDate, timeOf, ticketTime, todayIso, longDate, localIso } from '../lib/format';
@@ -253,8 +253,30 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
           </div>
         ) : null}
         {t.checkInUrl && <Button full onClick={() => window.open(t.checkInUrl, '_blank')}><ExternalLink size={16} /> Web check-in</Button>}
+        {t.mode === 'flight' && <UpdateFromTicket id={t.id} />}
         <ShareButton build={() => tripPackage(t)} files={t.files} />
       </>}
       onDelete={onDelete} />
   );
+}
+
+/** Pick the ticket / itinerary PDF (or a photo of it): it is read on this phone and this trip
+ *  takes every detail from it — per-flight PNR, e-tickets, baggage, times. */
+function UpdateFromTicket({ id }: { id: string }) {
+  const [busy, setBusy] = useState(false);
+  const pick = () => {
+    const inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = 'application/pdf,.pdf';
+    inp.onchange = async () => {
+      const f = inp.files?.[0];
+      if (!f) return;
+      setBusy(true);
+      const ok = await useStore.getState().updateTripFromFile(id, f).catch(() => false);
+      setBusy(false);
+      useStore.getState().toast(ok ? 'Trip updated from the ticket' : 'No flights found in that file', ok ? 'ok' : 'err');
+    };
+    inp.click();
+  };
+  return <Button full variant="secondary" disabled={busy} onClick={pick}><FileUp size={16} /> {busy ? 'Reading the ticket…' : 'Update from ticket PDF'}</Button>;
 }
