@@ -5,7 +5,7 @@ import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { relDay, shortDate, timeOf, ticketTime, todayIso, longDate, localIso } from '../lib/format';
 import { cityOf } from '../lib/ingest/airports';
-import { fmtMinutes, legsOf, tripUpcoming, tripNextDate } from '../lib/ingest/flights';
+import { fmtMinutes, legsOf, tripUpcoming, tripNextDate, journeysOf } from '../lib/ingest/flights';
 import { Screen, SectionTitle, Empty, Button, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { DetailSheet } from '../components/Detail';
 import { Amt } from '../components/Amt';
@@ -60,7 +60,6 @@ function LegBlock({ l, first }: { l: FlightLeg; first?: boolean }) {
             {l.aircraft && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{l.aircraft}</span>}
             {l.meal && <span className="rounded-full bg-[#191714]/[.06] px-2 py-0.5">{l.meal}</span>}
             {l.seat && <span className="rounded-full bg-[#C9D9EE] px-2 py-0.5">Seat {l.seat}</span>}
-            {l.pnr && <span className="rounded-full bg-white px-2 py-0.5 font-mono">PNR {l.pnr}</span>}
           </div>
         </div>
         <div className="num whitespace-nowrap text-[16px] font-bold leading-tight">{l.arrive ? ticketTime(l.arrive) : '—'}{extra > 0 && <sup className="ml-0.5 text-[10px] text-[#B4441C]">+{extra}</sup>}</div>
@@ -128,7 +127,7 @@ function TripCard({ t, onOpen }: { t: Trip; onOpen: () => void }) {
               <span className="font-bold">{l.from}</span><span className="num text-[#6E675D]">{ticketTime(l.depart)}</span>
               <span className="text-[#6E675D]">→</span>
               <span className="font-bold">{l.to}</span><span className="num text-[#6E675D]">{l.arrive ? ticketTime(l.arrive) : ''}</span>
-              <span className="ml-auto text-[12px] text-[#6E675D]">{shortDate(l.depart)}</span>
+              <span className="ml-auto text-[12px] text-[#6E675D]">{l.pnr && t.pnr?.includes(',') ? <span className="mr-1.5 font-mono">{l.pnr}</span> : null}{shortDate(l.depart)}</span>
             </div>
           ))}
         </div>
@@ -183,18 +182,35 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
     <DetailSheet open onClose={onClose} title={t.title}
       header={<>
         {(t.status === 'changed' || t.status === 'cancelled') && <div className="mb-3"><StatusChip status={t.status} /></div>}
-        {legs.length > 0 ? (
-          <div className="mb-4 rounded-2xl p-4" style={{ background: meta.soft }}>
-            {legs.map((l, i) => <LegBlock key={i} l={l} first={i === 0} />)}
-          </div>
-        ) : null}
+        {legs.length > 0 ? journeysOf(legs).map((g, gi, all) => {
+          const pnr = g.find(l => l.pnr)?.pnr ?? (all.length === 1 || !t.pnr?.includes(',') ? t.pnr : undefined);
+          const airlines = [...new Set(g.map(l => l.carrier).filter(Boolean))].join(' + ');
+          const tix = g.find(l => l.etickets?.length)?.etickets;
+          const back = all.length === 2 && gi === 1 && g[g.length - 1].to === all[0][0].from;
+          return (
+            <div key={gi} className="mb-3 rounded-2xl p-4" style={{ background: meta.soft }}>
+              {all.length > 1 && (
+                <div className="mb-3 border-b border-[#191714]/10 pb-3">
+                  <div className="kicker !text-[#191714]">{back ? 'Return' : all.length === 2 ? 'Outbound' : `Journey ${gi + 1}`} · {cityOf(g[0].from)} → {cityOf(g[g.length - 1].to)}</div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5 text-[12px] font-semibold">
+                    {airlines && <span className="rounded-full bg-white px-2 py-0.5">{airlines}</span>}
+                    {pnr && <span className="rounded-full bg-white px-2 py-0.5">PNR <Copyable text={pnr} /></span>}
+                    {tix?.map(x => <span key={x} className="rounded-full bg-white px-2 py-0.5">E-ticket <Copyable text={x} /></span>)}
+                  </div>
+                </div>
+              )}
+              {g.map((l, i) => <LegBlock key={i} l={l} first={i === 0} />)}
+            </div>
+          );
+        }) : null}
         {people.length > 0 && (
           <div className="mb-4 rounded-2xl bg-white p-4 ring-1 ring-[#191714]/[.06]">
             <div className="kicker mb-2 flex items-center gap-1.5"><Ticket size={13} /> Passengers & e-tickets</div>
             {people.map((p, i) => (
               <div key={i} className="flex items-center justify-between gap-2 border-b border-[#EAE2D7] py-2 last:border-0">
                 <span className="text-[14px] font-bold">{p.name}{p.seat ? <span className="ml-1.5 text-[12px] text-[#6E675D]">seat {p.seat}</span> : null}</span>
-                {p.eticket ? <span className="text-[13px]"><Copyable text={p.eticket} /></span> : <span className="text-[12px] text-[#6E675D]">no e-ticket no.</span>}
+                {p.etickets?.length ? <span className="flex flex-col items-end gap-0.5 text-[13px]">{p.etickets.map(x => <Copyable key={x} text={x} />)}</span>
+                  : p.eticket ? <span className="text-[13px]"><Copyable text={p.eticket} /></span> : <span className="text-[12px] text-[#6E675D]">no e-ticket no.</span>}
               </div>
             ))}
           </div>
@@ -209,7 +225,7 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
         )}
       </>}
       rows={[
-        ['PNR', t.pnr ? <Copyable text={t.pnr} /> : undefined],
+        ['PNR', t.pnr ? (t.pnr.includes(',') ? <span className="flex flex-col items-end gap-1">{t.pnr.split(/\s*,\s*/).map(x => <Copyable key={x} text={x} />)}</span> : <Copyable text={t.pnr} />) : undefined],
         ['Booking no.', t.bookingNo && t.bookingNo !== t.pnr ? <Copyable text={t.bookingNo} /> : undefined],
         ['Booked via', t.provider],
         ['Fare paid', t.amount ? <Amt inline amount={t.amount} currency={t.currency} /> : undefined],

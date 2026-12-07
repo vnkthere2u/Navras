@@ -13,7 +13,7 @@ import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
 import { lastStats, registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
-import { senderDomain } from './ingest/extract';
+import { senderDomain, isPersonalMailDomain } from './ingest/extract';
 import { scheduleAll } from './notify';
 import { fetchNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
 
@@ -157,6 +157,12 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
     case 'trip': {
       // A later email about the same booking (time change, seat, cancellation) revises that trip.
       const existing = d.trips.find(t => sameTrip(t, e));
+      // A fully read booking supersedes an earlier half-read copy of it (no flights, same travel day).
+      if (!existing && e.legs?.length) {
+        const day = e.legs[0].depart.slice(0, 10);
+        const stale = d.trips.filter(t => !t.legs?.length && (t.mode === 'flight' || !t.mode) && t.start?.slice(0, 10) === day);
+        if (stale.length) d.trips = d.trips.filter(t => !stale.includes(t));
+      }
       if (existing) {
         if (e.legs?.length || e.status === 'cancelled') { mergeTrip(existing, e, p.source.receivedAt ?? new Date().toISOString()); existing.source = p.source; }
         else for (const [k, v] of Object.entries(e)) if (v != null && (existing as any)[k] == null) (existing as any)[k] = v;
@@ -367,6 +373,9 @@ export const useStore = create<State>((set, get) => ({
       healthCheck(data);
       // v0.2 migration: earlier builds created 0-unit placeholder holdings from emails.
       data.holdings = data.holdings.filter(h => h.units > 0);
+      // Earlier builds stored rules for a whole personal-mail domain ("gmail.com"), which muted or
+      // re-filed every Gmail user's mail, including your own forwards. Drop those.
+      data.senders = (data.senders ?? []).filter(s => !isPersonalMailDomain(s.sender.split('@').pop() ?? ''));
       recordHistory(data);
       { const r = resumeRoute(); set(r ? { dek, data, phase: 'ready', route: r, history: [] } : { dek, data, phase: 'ready' }); }
       scheduleAll(data).catch(() => {});
@@ -560,7 +569,9 @@ export const useStore = create<State>((set, get) => ({
       const dom = senderDomain(p.source.sender);
       if (decision !== 'ignore' && p.entity.type !== 'locked') commit(d, p);
       if (decision === 'ignore') parkIgnored(d, [p]);
-      if (decision !== 'once' && p.source.channel === 'email' && dom !== 'unknown') {
+      // Personal mailboxes (your own Gmail forwarding a ticket, a friend's mail) never get a
+      // sender-wide rule: the choice applies to this item only.
+      if (decision !== 'once' && p.source.channel === 'email' && dom !== 'unknown' && !isPersonalMailDomain(dom.split('@').pop() ?? '')) {
         const existing = d.senders.find(s => s.sender === dom);
         const profile: SenderProfile = { ...(existing ?? { sender: dom }), decision: decision === 'track' ? 'track' : 'ignore', section: edits?.section ?? existing?.section ?? (p.entity.type === 'locked' ? undefined : p.section) };
         d.senders = [...d.senders.filter(s => s.sender !== dom), profile];

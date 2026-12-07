@@ -10,7 +10,7 @@ import { parseFlightBooking, bookingToTrip } from './flights';
 import { otpFirewall, isForwardingVerification, extractVerification, redactCodes } from './firewall';
 import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
 import { ldToOrder, STATUS_LABEL } from './orders';
-import { extractGeneric, senderDomain, senderName, classify } from './extract';
+import { extractGeneric, senderDomain, senderName, classify, normalizeGlyphs, isPersonalMailDomain } from './extract';
 import { extractPdfText, type PdfCell } from './pdf';
 import { readLayout } from './layout';
 import { readPasswordRule, ruleCandidates } from './pwrule';
@@ -89,13 +89,19 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     m.html = redactCodes(m.html);
     res.log.push('Delivery code removed from an order email');
   }
+  m.subject = normalizeGlyphs(m.subject ?? '');
+  m.text = normalizeGlyphs(m.text ?? '');
+  if (m.html) m.html = normalizeGlyphs(m.html);
   (res.mails ??= []).push({ from: m.from, subject: m.subject });
   const key = await dedupKey(m);
   if (ctx.seen.has(key)) { res.duplicates++; return; }
   ctx.seen.add(key);
 
   const domain = senderDomain(m.from);
-  const profile = ctx.senders.find(s => s.sender === domain || s.sender === m.from);
+  // Mail from a personal mailbox (you forwarding a ticket from your own Gmail, a friend sending a
+  // PDF) never follows a "this sender" rule — each one is judged on its own content.
+  const personal = isPersonalMailDomain(domain.split('@').pop() ?? '');
+  const profile = personal ? undefined : ctx.senders.find(s => s.sender === domain || s.sender === m.from);
   // Mail from an ignored sender is still read, but parked in "Ignored" (not shown for review),
   // so it can be restored if ignoring was a mistake.
   const muted = profile?.decision === 'ignore';
@@ -135,6 +141,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
         continue;
       }
       if (pdf.passwordPattern || pdf.usedPassword) res.learnedPassword = { sender: domain, pattern: pdf.passwordPattern };
+      pdf.text = normalizeGlyphs(pdf.text);
       pdfTexts.push(pdf.text);
       const before = drafts.length;
       ingestDocumentText(pdf.text, m.from, m.subject, push, m.date, forced, pdf.cells);
@@ -160,10 +167,11 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   }
 
   // 2c. Flight bookings: the body and every itinerary/e-ticket/receipt PDF are read together
-  //     into ONE trip (legs, PNR, e-tickets, passengers, baggage, fare).
-  if (!forced || forced === 'travel') {
+  //     into ONE trip (legs, PNR, e-tickets, passengers, baggage, fare). A real itinerary always
+  //     wins over a sender's usual category.
+  {
     const body = m.text.length > 200 || !m.html ? m.text : htmlToText(m.html);
-    const flight = flightTrip([body, ...pdfTexts], m.subject, senderName(m.from));
+    const flight = flightTrip([body, ...pdfTexts], m.subject, personal ? '' : senderName(m.from));
     if (flight) {
       const ld = drafts.find(d => d.entity.type === 'trip')?.entity.data;
       if (ld?.checkInUrl) flight.checkInUrl = ld.checkInUrl;
@@ -201,10 +209,19 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     const body = (m.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
     push(forced ?? 'notes', `Couldn’t tell what this is: ${m.subject || '(no subject)'}`, 0.2, 'note', { title: m.subject || 'Email', body });
   }
-  if (muted) { res.ignored++; (res.ignoredItems ??= []).push(...drafts.filter(d => !d.locked)); return; }
-  if (profile?.decision === 'track' && drafts.every(d => !d.locked && !(d.missing?.length))) res.autoCommit.push(...drafts);
+  // A confirmed booking is never silently parked, even from a sender you once ignored
+  // (ignoring a travel site's offers must not hide your actual ticket).
+  const booking = drafts.some(d => d.entity.type === 'trip' && d.entity.data.legs?.length);
+  if (muted && !booking) { res.ignored++; (res.ignoredItems ??= []).push(...drafts.filter(d => !d.locked)); return; }
+  if (drafts.length && drafts.every(confirmedBooking)) res.autoCommit.push(...drafts);
+  else if (profile?.decision === 'track' && drafts.every(d => !d.locked && !(d.missing?.length))) res.autoCommit.push(...drafts);
   else res.items.push(...drafts);
 }
+
+/** A booking read in full (flights + an airline/booking reference): it goes straight to Travel —
+ *  there is nothing for you to confirm, and later emails about it update the same trip. */
+export const confirmedBooking = (d: PendingItem) =>
+  d.entity.type === 'trip' && !!d.entity.data.legs?.length && !!(d.entity.data.pnr || d.entity.data.bookingNo) && !d.missing?.length && !d.locked;
 
 const FLIGHT_HINT = /\b(?:flight|PNR|e-?ticket|itinerary|boarding|airlines?|airways|booking\s+reference)\b/i;
 
@@ -213,7 +230,27 @@ function flightTrip(sources: string[], subject: string, provider: string) {
   if (!FLIGHT_HINT.test(subject + '\n' + sources.join('\n'))) return null;
   const b = parseFlightBooking(sources);
   if (!b || !(b.pnr || b.bookingNo || b.passengers.some(p => p.eticket) || b.legs.some(l => l.number))) return null;
-  return bookingToTrip(b, provider);
+  return bookingToTrip(b, bookedVia(sources.join('\n')) ?? provider);
+}
+
+/** The travel site / airline that issued the booking, read from the document itself — the file
+ *  name ("DOC-20261006-WA0009") or the person who forwarded it says nothing about that. */
+const SELLERS: [RegExp, string][] = [
+  [/\btrip\.com\b/i, 'Trip.com'], [/\bmakemytrip\b/i, 'MakeMyTrip'], [/\bcleartrip\b/i, 'Cleartrip'], [/\bgoibibo\b/i, 'Goibibo'],
+  [/\beasemytrip\b/i, 'EaseMyTrip'], [/\byatra(?:\.com)?\b/i, 'Yatra'], [/\bixigo\b/i, 'ixigo'], [/\bexpedia\b/i, 'Expedia'],
+  [/\bbooking\.com\b/i, 'Booking.com'], [/\bagoda\b/i, 'Agoda'], [/\bskyscanner\b/i, 'Skyscanner'], [/\bkiwi\.com\b/i, 'Kiwi.com'],
+  [/\bmytrip\b/i, 'Mytrip'], [/\bgotogate\b/i, 'Gotogate'], [/\bhappyfares\b/i, 'HappyFares'], [/\bakbar\s+travels\b/i, 'Akbar Travels'],
+  [/\bpaytm\s+travel\b/i, 'Paytm Travel'], [/\bhopper\b/i, 'Hopper']
+];
+export function bookedVia(text: string): string | undefined {
+  return SELLERS.find(([re]) => re.test(text))?.[1];
+}
+
+/** Phone file names that carry no meaning: WhatsApp "DOC-20261006-WA0009", camera/scan names. */
+export function meaningfulName(fileName: string): string {
+  const base = fileName.replace(/\.[a-z0-9]{2,4}$/i, '');
+  if (/^(?:DOC|IMG|VID|PTT|AUD|STK)-\d{8}-WA\d+/i.test(base) || /^(?:scan|scanned|document|doc|file|download|attachment|image|img|pdf|untitled)[\s_-]*[\d_ ()-]*$/i.test(base) || /^[\d_ ()-]+$/.test(base) || /^[0-9a-f-]{20,}$/i.test(base)) return '';
+  return base;
 }
 const flightSummary = (t: ReturnType<typeof bookingToTrip>) =>
   `${t.title} · ${t.legs!.map(l => l.number ?? `${l.from}→${l.to}`).join(', ')}${t.pnr ? ' · PNR ' + t.pnr : ''}${t.status === 'cancelled' ? ' · cancelled' : t.status === 'changed' ? ' · schedule change' : ''}`;
@@ -225,7 +262,7 @@ export function fixRupeeGlyph(text: string): string {
 }
 
 export function ingestDocumentText(rawText: string, from: string | undefined, subject: string, push: Push, receivedAt?: string, forced?: SectionId, cells?: PdfCell[]) {
-  const text = fixRupeeGlyph(rawText);
+  const text = fixRupeeGlyph(normalizeGlyphs(rawText));
   const inv = parseInvestmentStatement(text);
   if (inv.holdings.length && (!forced || forced === 'investments')) {
     const platform = senderName(from);
@@ -234,8 +271,8 @@ export function ingestDocumentText(rawText: string, from: string | undefined, su
     }
     return;
   }
-  if (!forced || forced === 'travel') {
-    const flight = flightTrip([text], subject, senderName(from));
+  {
+    const flight = flightTrip([text], subject, from && !/@/.test(from) ? '' : senderName(from));
     if (flight) { push('travel', flightSummary(flight), 0.9, 'trip', flight); return; }
   }
   const g = extractGeneric(from, subject, `${subject}\n${text}`, receivedAt, forced === 'investments' ? undefined : forced, readLayout(cells));
@@ -257,6 +294,7 @@ export async function ingestFile(file: { name: string; type: string; bytes: Uint
   const name = file.name.toLowerCase();
   if (name.endsWith('.eml') || file.type === 'message/rfc822') return ingestRawEmail(file.bytes, ctx);
   const res = empty();
+  const label = meaningfulName(file.name) || 'Shared document';
   const source: SourceRef = { channel: ctx.channel, sender: file.name, subject: file.name, receivedAt: new Date().toISOString(), sample: ctx.sample || undefined };
   const push: Push = (section, summary, confidence, type, data, extra) =>
     res.items.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra });
@@ -300,8 +338,13 @@ export async function ingestFile(file: { name: string; type: string; bytes: Uint
       return res;
     }
     if (pdf.passwordPattern) res.learnedPassword = { sender: file.name, pattern: pdf.passwordPattern };
-    ingestDocumentText(pdf.text, file.name, file.name.replace(/\.pdf$/i, ''), push, undefined, undefined, pdf.cells);
+    ingestDocumentText(pdf.text, file.name, label, push, undefined, undefined, pdf.cells);
+    // A shared ticket keeps the PDF with the trip (encrypted), same as one that came by email.
+    for (const it of res.items) if (it.entity.type === 'trip' && it.entity.data.legs?.length && ctx.saveBlob && file.bytes.length <= 15e6)
+      it.entity.data.files = [{ blobId: await ctx.saveBlob(file.bytes), name: file.name || 'ticket.pdf', mime: 'application/pdf' }];
     if (!res.items.length) res.log.push(`Nothing recognisable in ${file.name}`);
+    res.autoCommit.push(...res.items.filter(confirmedBooking));
+    res.items = res.items.filter(x => !confirmedBooking(x));
     return res;
   }
   res.log.push(`Unsupported file type: ${file.name}`);

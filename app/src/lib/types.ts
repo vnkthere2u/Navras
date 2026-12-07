@@ -123,7 +123,7 @@ export interface Trip extends Base {
   checkInUrl?: string;
   // Full booking detail (flights): filled from the booking email and its PDF itinerary/receipt.
   legs?: FlightLeg[];
-  passengers?: { name: string; eticket?: string; seat?: string }[];
+  passengers?: { name: string; eticket?: string; etickets?: string[]; seat?: string }[];
   baggage?: { cabin?: string; checked?: string; personal?: string };
   bookingNo?: string;         // travel-site booking / itinerary number
   provider?: string;          // airline or travel site that sent it
@@ -150,6 +150,7 @@ export interface FlightLeg {
   seat?: string;
   meal?: string;              // "Meal", "No meals", …
   pnr?: string;               // when each direction has its own airline reference
+  etickets?: string[];        // e-ticket numbers for this journey, when out and back are separate tickets
   minutes?: number;           // block time, time-zone aware
   cancelled?: boolean;
 }

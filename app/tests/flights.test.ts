@@ -120,10 +120,12 @@ describe('flight booking email with PDF attachments (end to end)', () => {
     ].join('\r\n');
     let n = 0;
     const r = await ingestRawEmail(raw, { channel: 'email', identity: {}, senders: [], seen: new Set(), saveBlob: async () => `blob${++n}` });
-    expect(r.items).toHaveLength(1);
-    expect(r.items[0].entity.data.files.map((f: any) => f.name)).toEqual(['E-itinerary.pdf', 'E-receipt.pdf']);
-    const t = r.items[0].entity.data;
-    expect(r.items[0].section).toBe('travel');
+    // A fully read booking goes straight to Travel — nothing waits in Review.
+    expect(r.items).toHaveLength(0);
+    expect(r.autoCommit).toHaveLength(1);
+    expect(r.autoCommit[0].entity.data.files.map((f: any) => f.name)).toEqual(['E-itinerary.pdf', 'E-receipt.pdf']);
+    const t = r.autoCommit[0].entity.data;
+    expect(r.autoCommit[0].section).toBe('travel');
     expect(t.legs.map((l: any) => `${l.number} ${l.from}-${l.to} ${l.depart}→${l.arrive}`)).toEqual(['EY221 CCU-AUH 2027-01-08T03:20→2027-01-08T07:15', 'EY222 AUH-CCU 2027-01-22T14:00→2027-01-22T19:55']);
     expect(t).toMatchObject({ pnr: '7QX2LM', bookingNo: '1600000000000001', amount: 34562, currency: 'INR', provider: 'Trip.com' });
     expect(t.passengers[0]).toMatchObject({ name: 'Arjun Mehta', eticket: '607-1234567890' });

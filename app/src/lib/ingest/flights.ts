@@ -7,14 +7,14 @@
 
 import type { FlightLeg, Trip } from '../types';
 import { AIRPORTS, AIRLINES, airportFrom, cityOf, tzOf } from './airports';
-import { allDates } from './extract';
+import { allDates, normalizeGlyphs } from './extract';
 import { allMoney, parseMoney, dominantCurrency } from '../money';
 
 export interface FlightBooking {
   legs: FlightLeg[];
   pnr?: string;
   bookingNo?: string;
-  passengers: { name: string; eticket?: string; seat?: string }[];
+  passengers: { name: string; eticket?: string; etickets?: string[]; seat?: string }[];
   baggage?: Trip['baggage'];
   amount?: number;
   currency?: string;
@@ -65,6 +65,9 @@ function airportIn(line: string): { code: string; name?: string; terminal?: stri
   return { code, name: nameMatch?.[1], terminal: term };
 }
 
+/** Dates in a line, with clock times blanked first — "10:20, March 10, 2027" must not read as 20 March 2010. */
+const datesIn = (s: string) => allDates(s.replace(/\b\d{1,2}[:.]\d{2}(?:\s*(?:am|pm|hrs?))?(?=\W|$)/gi, ' '));
+
 const NOT_TRAVEL_DATE = /\b(?:book(?:ed|ing)\s+(?:on|date)|issued?|date\s+of\s+issue|payment|paid\s+on|invoice|order\s+date|birth|DOB|expiry|passport|printed|generated)\b/i;
 
 interface Point { line: number; time: string; date?: string; airport: { code: string; name?: string; terminal?: string }; role?: 'dep' | 'arr'; dayShift: number }
@@ -77,7 +80,7 @@ function parseSource(text: string): FlightLeg[] {
   // own column and looks down that column for the airport.
   const cells = raw.map(l => l.split(/\s{3,}|\t/).map(c => c.replace(/\s+/g, ' ').trim()).filter(Boolean));
   const cellAt = (r: number, c: number) => (cells[r]?.length > 1 ? cells[r][c] : c === 0 ? lines[r] : undefined);
-  const dateAt: (string | undefined)[] = lines.map(l => (NOT_TRAVEL_DATE.test(l) ? undefined : allDates(l)[0]?.date));
+  const dateAt: (string | undefined)[] = lines.map(l => (NOT_TRAVEL_DATE.test(l) ? undefined : datesIn(l)[0]?.date));
   const points: Point[] = [];
   const flights: { line: number; no: string }[] = [];
   const SKIP = /check-?in\s+(?:closes|opens|counter)|boarding\s+(?:time|closes|gate)|gate\s+closes|reporting/i;
@@ -105,7 +108,7 @@ function parseSource(text: string): FlightLeg[] {
       if (!ap) continue;
       if (!ap.terminal && i + 1 < lines.length) ap.terminal = (cellAt(i + 1, c) ?? '').match(/^\s*Terminal\s*([A-Z0-9]{1,2})\b/i)?.[1];
       // Date: in this cell, else the row, else the closest travel date above, else just below.
-      let date = NOT_TRAVEL_DATE.test(cell) ? undefined : allDates(cell)[0]?.date ?? dateAt[i];
+      let date = NOT_TRAVEL_DATE.test(cell) ? undefined : datesIn(cell)[0]?.date ?? dateAt[i];
       for (let k = 1; !date && k <= 10 && i - k >= 0; k++) date = dateAt[i - k];
       for (let k = 1; !date && k <= 2 && i + k < lines.length; k++) date = dateAt[i + k];
       // Departure / arrival: from the cell itself, or the column header above it.
@@ -235,8 +238,8 @@ function findTickets(t: string): string[] {
 
 const title = (s: string) => s.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
 
-function findPassengers(t: string): { name: string; eticket?: string }[] {
-  const out: { name: string; eticket?: string }[] = [];
+function findPassengers(t: string): { name: string; eticket?: string; etickets?: string[] }[] {
+  const out: { name: string; eticket?: string; etickets?: string[] }[] = [];
   const add = (n: string, at: number) => {
     const name = title(n.replace(/\s+/g, ' ').trim());
     if (name.length < 3 || out.some(p => p.name === name)) return;
@@ -245,9 +248,11 @@ function findPassengers(t: string): { name: string; eticket?: string }[] {
     out.push({ name, eticket: tk ? `${tk[1]}-${tk[2]}` : undefined });
   };
   for (const m of t.matchAll(/([A-Z][A-Za-z'-]+(?: [A-Z][A-Za-z'-]+)*) *\( *(?:first|given) *name *\) *([A-Z][A-Za-z'-]+(?: [A-Z][A-Za-z'-]+)*) *\( *(?:last|sur) *name *\)/gi)) add(`${m[1]} ${m[2]}`, m.index!);
+  // "RAVI KUMAR SHARMA (Adults)" — the traveller line most OTAs print above baggage/fare rows.
+  for (const m of t.matchAll(/^[ \t]*((?:MR|MRS|MS|MISS|MSTR|DR)\.?\s+)?([A-Z][A-Za-z'-]+(?: [A-Z][A-Za-z'-]+){1,4}) *\( *(?:adults?|child(?:ren)?|infants?|senior(?: citizen)?s?) *\)/gim)) add(m[2], m.index!);
   for (const m of t.matchAll(/\b([A-Z]{2,})\/([A-Z]{2,}(?:\s[A-Z]{2,})?)(?:\s?(MR|MRS|MS|MSTR|MISS|DR))?\b/g)) add(`${m[2].replace(/\s(MR|MRS|MS|MSTR|MISS|DR)$/, '')} ${m[1]}`, m.index!);
   if (!out.length) {
-    for (const m of t.matchAll(/(?:passenger|traveller|traveler|guest)(?:\s*name)?s?\s*[:\-]?\s*(?:\d\.\s*)?(?:(?:MR|MRS|MS|MISS|MSTR|DR)\.?\s+)?([A-Z][A-Za-z]+(?:\s[A-Z][A-Za-z]+){1,3})/g)) {
+    for (const m of t.matchAll(/(?:[Pp]assenger|PASSENGER|[Tt]ravell?er|TRAVELL?ER|[Gg]uest|GUEST)(?:\s*[Nn]ame)?s?[ \t]*[:\-]?[ \t]*(?:\d\.[ \t]*)?(?:(?:MR|MRS|MS|MISS|MSTR|DR|Mr|Mrs|Ms|Miss|Mstr|Dr)\.?[ \t]+)?([A-Z][A-Za-z]+(?:[ \t][A-Z][A-Za-z]+){1,3})/g)) {
       if (/\b(?:Details|Information|Name|Type|Adult)\b/.test(m[1])) continue;
       add(m[1], m.index!);
     }
@@ -290,8 +295,76 @@ function findAmount(t: string) {
   return allMoney(t).sort((a, b) => b.amount - a.amount)[0];
 }
 
+const cellsOf = (l: string) => l.split(/\s{3,}|\t/).map(c => c.trim()).filter(Boolean);
+const REF_HEAD = /\b(?:PNR|booking\s+ref(?:erence)?|airline\s+(?:booking\s+)?(?:ref(?:erence)?|PNR|confirmation|locator)|record\s+locator|reservation\s+code|confirmation\s+code)\b/i;
+const isRef = (v: string) => /^[A-Z0-9]{5,8}$/.test(v) && /[A-Z]/.test(v) && !STOP.has(v);
+
+/** Airline references printed as a table: a header row ("Name | Class | E-ticket No. | Airline
+ *  Booking Reference", the label often wrapped onto the next lines) and value rows below it. */
+function tableRefs(lines: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const cols = cellsOf(lines[i]);
+    if (cols.length < 2) continue;
+    let j = i + 1;
+    let wrap = '';
+    while (j < lines.length && j <= i + 3 && cellsOf(lines[j]).length === 1 && lines[j].trim().split(/\s+/).length <= 3 && !/\d/.test(lines[j]) && !/[A-Z0-9]{6}/.test(lines[j]) && /^[A-Z][a-z.()]*(?:\s+[A-Za-z.()]+)*$/.test(lines[j].trim())) { wrap += ' ' + lines[j].trim(); j++; }
+    const head = cols.map((c, k) => (k === cols.length - 1 ? c + wrap : c));
+    const k = head.findIndex(c => REF_HEAD.test(c));
+    if (k < 0) continue;
+    for (let r = j; r < Math.min(lines.length, j + 8); r++) {
+      const row = cellsOf(lines[r]);
+      if (row.some(c => REF_HEAD.test(c) || /^name$/i.test(c))) break;     // the next table
+      if (row.length !== cols.length) continue;
+      const v = row[k];
+      if (isRef(v) && !out.includes(v)) out.push(v);
+    }
+  }
+  return out;
+}
+
+/** "Kolkata - Abu Dhabi" / "DEL → DXB" headings split an itinerary into one-way journeys, each
+ *  with its own airline reference and e-tickets when the outbound and return are separate tickets. */
+interface Journey { from: string; to: string; pnrs: string[]; tickets: string[] }
+export function journeySections(text: string): Journey[] {
+  const lines = text.split(/\r?\n/);
+  const heads: { at: number; from: string; to: string }[] = [];
+  lines.forEach((l, i) => {
+    const t = l.replace(/\s+/g, ' ').trim();
+    if (t.length > 70 || /\d{1,2}:\d{2}/.test(t)) return;
+    const m = t.match(/^(?:(?:outbound|return|onward|departure|inbound)\s*(?:flight|journey)?\s*[:\-]?\s*)?([A-Za-z][A-Za-z .()'-]{1,40}?)\s+(?:-|→|->|to|✈)\s+([A-Za-z][A-Za-z .()'-]{1,40})$/i);
+    if (!m) return;
+    const a = airportFrom(m[1]), b = airportFrom(m[2]);
+    if (a && b && cityOf(a) !== cityOf(b)) heads.push({ at: i, from: a, to: b });
+  });
+  const out: Journey[] = [];
+  heads.forEach((h, n) => {
+    const body = lines.slice(h.at + 1, heads[n + 1]?.at ?? lines.length);
+    const txt = body.join('\n');
+    const pnrs = [...new Set([...tableRefs(body), ...findPnrs(txt)])];
+    const tickets = findTickets(txt);
+    const same = out.find(j => j.from === h.from && j.to === h.to);
+    if (same) { pnrs.forEach(p => !same.pnrs.includes(p) && same.pnrs.push(p)); tickets.forEach(t => !same.tickets.includes(t) && same.tickets.push(t)); }
+    else out.push({ from: h.from, to: h.to, pnrs, tickets });
+  });
+  return out;
+}
+
+/** Legs grouped into one-way journeys: a stop longer than 24 h (or going back) starts a new one. */
+export function journeysOf(legs: FlightLeg[]): FlightLeg[][] {
+  const groups: FlightLeg[][] = [];
+  legs.forEach((l, i) => {
+    const prev = legs[i - 1];
+    const gap = prev ? utcMin(l.depart, l.from) - utcMin(prev.arrive ?? prev.depart, prev.to) : Infinity;
+    const back = prev && groups[groups.length - 1].some(x => cityOf(x.from) === cityOf(l.to));
+    if (!prev || gap > 24 * 60 || back) groups.push([l]); else groups[groups.length - 1].push(l);
+  });
+  return groups;
+}
+
 /** Read a flight booking from the email body plus its attachment texts. Returns null if no leg was found. */
-export function parseFlightBooking(sources: string[]): FlightBooking | null {
+export function parseFlightBooking(input: string[]): FlightBooking | null {
+  const sources = input.map(normalizeGlyphs);
   const all = sources.join('\n');
   // Each source separately (the body and the PDF usually repeat the itinerary), merged by flight + date.
   const legs: FlightLeg[] = [];
@@ -308,28 +381,46 @@ export function parseFlightBooking(sources: string[]): FlightBooking | null {
   const tickets = findTickets(all);
   const passengers = findPassengers(all);
   passengers.forEach((p, i) => { p.eticket ??= tickets[i]; });
-  if (!passengers.length && tickets.length) tickets.forEach((tk, i) => passengers.push({ name: `Passenger ${i + 1}`, eticket: tk }));
+  if (!passengers.length && tickets.length) {
+    // Separate tickets out and back belong to the same people: count travellers per journey.
+    const per = sources.flatMap(journeySections).filter(j => j.tickets.length).map(j => j.tickets.length);
+    const n = per.length > 1 && per.every(x => x === per[0]) ? per[0] : tickets.length;
+    for (let i = 0; i < n; i++) passengers.push({ name: `Passenger ${i + 1}`, eticket: tickets[i] });
+  }
   const seats = findSeats(all);
   if (seats.length === legs.length) legs.forEach((l, i) => { l.seat = seats[i]; });
   else if (seats.length && passengers.length === 1) legs[0].seat = seats[0];
 
-  // Separate airline references per direction (different airlines out and back).
-  const pnrs = findPnrs(all);
-  if (pnrs.length > 1) {
-    const groups: FlightLeg[][] = [];
-    legs.forEach((l, i) => {
-      const prev = legs[i - 1];
-      const gap = prev ? utcMin(l.depart, l.from) - utcMin(prev.arrive ?? prev.depart, prev.to) : Infinity;
-      if (!prev || gap > 24 * 60) groups.push([l]); else groups[groups.length - 1].push(l);
-    });
-    if (groups.length === pnrs.length) groups.forEach((g, i) => g.forEach(l => { l.pnr = pnrs[i]; }));
-    else if (legs.length === pnrs.length) legs.forEach((l, i) => { l.pnr = pnrs[i]; });
+  // Airline references per one-way journey (different airlines / tickets out and back).
+  const groups = journeysOf(legs);
+  const sections = sources.flatMap(journeySections);
+  const city = (c: string) => cityOf(c).toLowerCase();
+  groups.forEach((g, gi) => {
+    const from = g[0].from, to = g[g.length - 1].to;
+    const sec = sections.find(s => s.pnrs.length && city(s.from) === city(from) && city(s.to) === city(to))
+      ?? sections.find(s => s.pnrs.length && (city(s.from) === city(from) || city(s.to) === city(to)))
+      ?? (sections.filter(s => s.pnrs.length).length === groups.length ? sections.filter(s => s.pnrs.length)[gi] : undefined);
+    if (sec) g.forEach(l => { l.pnr ??= sec.pnrs[0]; });
+    const tk = sections.find(s => s.tickets.length && city(s.from) === city(from) && city(s.to) === city(to));
+    if (tk) g.forEach(l => { l.etickets ??= tk.tickets; });
+  });
+  const labelled = [...new Set([...tableRefs(all.split(/\r?\n/)), ...findPnrs(all)])];
+  if (!legs.some(l => l.pnr) && labelled.length > 1) {
+    if (groups.length === labelled.length) groups.forEach((g, i) => g.forEach(l => { l.pnr = labelled[i]; }));
+    else if (legs.length === labelled.length) legs.forEach((l, i) => { l.pnr = labelled[i]; });
   }
+  const legPnrs = [...new Set(legs.map(l => l.pnr).filter((x): x is string => !!x))];
+  const pnr = legPnrs.length ? legPnrs.join(', ') : labelled.length ? labelled.join(', ') : findPnr(all);
+  // One reference for the whole booking: no need to repeat it on every flight.
+  if (legPnrs.length === 1 && legs.every(l => l.pnr === legPnrs[0])) legs.forEach(l => { delete l.pnr; });
+  const tix = [...new Set(legs.flatMap(l => l.etickets ?? []))];
+  if (tix.length <= passengers.length) legs.forEach(l => { delete l.etickets; });
+  else for (const t of tix) if (!passengers.some(p => p.eticket === t || p.etickets?.includes(t))) { const p = passengers.find(x => x.eticket); if (p) (p.etickets ??= [p.eticket!]).push(t); }
   const money = findAmount(all);
   const cancelled = /\b(?:booking|flight|reservation|ticket)\s+(?:has\s+been\s+|is\s+)?cancel{1,2}ed\b|cancel{1,2}ation\s+confirm/i.test(all) || legs.every(l => l.cancelled);
   const changed = /schedule\s+change|time\s+change|flight\s+(?:has\s+been\s+|was\s+)?(?:changed|rescheduled|re-?timed|delayed)|reschedul|new\s+(?:departure|flight)\s+time|revised\s+itinerary/i.test(all);
   return {
-    legs, pnr: pnrs.length ? pnrs.join(', ') : findPnr(all), bookingNo: findBookingNo(all), passengers,
+    legs, pnr, bookingNo: findBookingNo(all), passengers,
     baggage: findBaggage(all), amount: money?.amount, currency: money?.currency,
     status: cancelled ? 'cancelled' : changed ? 'changed' : 'confirmed'
   };

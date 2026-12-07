@@ -305,7 +305,13 @@ export function findLast4(t: string): string | undefined {
   return t.match(/(?:(?:[x*•]{2,}[\s-]*)+|ending\s+(?:in|with)?\s*|card\s+no\.?\s*[:\-]?\s*(?:\d{4,6}[\s*x•-]*)?)(\d{4})\b/i)?.[1];
 }
 export function findPnr(t: string): string | undefined {
-  return t.match(/\b(?:PNR|booking\s+(?:ref(?:erence)?|id|code)|confirmation\s+(?:no|number|code))\s*[:#\-]?\s*([A-Z0-9]{5,10})\b/i)?.[1]?.toUpperCase();
+  // The value must be a printed code (capitals/digits, not a word), and the label must end
+  // as a word: "Booking\nReference" must never yield "ERENCE".
+  for (const m of t.matchAll(/\b(?:PNR|booking\s+(?:ref(?:erence)?|id|code)|confirmation\s+(?:no|number|code))\b\.?(?:\s*\(\s*PNR\s*\))?\s*[:#\-]?[ \t]*([A-Za-z0-9]{5,10})\b/gi)) {
+    const v = m[1];
+    if (/^[A-Z0-9]+$/.test(v) && /\d/.test(v) || /^[A-Z]{6}$/.test(v) && !/^(?:NUMBER|STATUS|DETAIL|TICKET|AIRLINE|FLIGHT|BOOKING|PLEASE|ISSUED)$/.test(v)) return v;
+  }
+  return undefined;
 }
 export function findFlight(t: string): { number: string; from?: string; to?: string } | undefined {
   const num = t.match(/\b(6E|AI|UK|SG|QP|IX|I5|G8|EK|QR|EY|SQ|LH|BA|AF|KL|TK|UA|AA|DL|[A-Z]{2})[\s-]?(\d{2,4})\b/);
@@ -352,8 +358,29 @@ export function senderName(from: string | undefined): string {
   return core.charAt(0).toUpperCase() + core.slice(1);
 }
 
+/** Personal mailbox providers: one person's address there says nothing about anyone else's. */
+const PERSONAL_MAIL = /^(?:g(?:oogle)?mail\.com|yahoo\.[a-z.]+|ymail\.com|rocketmail\.com|outlook\.[a-z.]+|hotmail\.[a-z.]+|live\.[a-z.]+|msn\.com|icloud\.com|me\.com|mac\.com|aol\.com|proton(?:mail)?\.[a-z.]+|pm\.me|zoho(?:mail)?\.[a-z.]+|rediff(?:mail)?\.com|gmx\.[a-z.]+|mail\.com|yandex\.[a-z.]+|fastmail\.[a-z.]+|tutanota\.[a-z.]+|hey\.com)$/;
+export const isPersonalMailDomain = (d: string) => PERSONAL_MAIL.test(d.toLowerCase());
+
+/** Who a "track / ignore this sender" decision applies to: the company's domain — but for a
+ *  personal mailbox (gmail.com, outlook.com…) only that one address, so ignoring one friend's
+ *  mail never mutes every Gmail user (including your own forwards). */
 export function senderDomain(from: string | undefined): string {
-  return (from?.match(/@([^>\s]+)/)?.[1] ?? from ?? 'unknown').toLowerCase();
+  const addr = from?.match(/<([^>\s]+@[^>\s]+)>/)?.[1] ?? from?.match(/([^\s<>"]+@[^\s<>"]+)/)?.[1];
+  const dom = addr?.split('@')[1]?.toLowerCase();
+  if (dom && isPersonalMailDomain(dom)) return addr!.toLowerCase();
+  return (dom ?? from ?? 'unknown').toLowerCase();
+}
+
+/** PDFs and HTML mails print look-alike characters: "03∶20" (ratio sign), full-width digits,
+ *  non-breaking spaces, unicode dashes. Fold them to plain ASCII before reading anything. */
+export function normalizeGlyphs(s: string): string {
+  return s
+    .replace(/[\u2236\uFF1A\uA789\uFE13\uFE55\u02D0]/g, ':')
+    .replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
+    .replace(/[\u200B-\u200D\u2060\uFEFF]/g, '')
+    .replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, '-')
+    .replace(/[\uFF10-\uFF19]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFF10 + 48));
 }
 
 export interface Extracted {
