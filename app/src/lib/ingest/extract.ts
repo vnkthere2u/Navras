@@ -191,7 +191,7 @@ function tableValue(header: string, labelIndex: number, row: string, kind: Kind,
 
 const L = {
   totalDue: [/total\s+(?:amount\s+)?(?:due|payable|outstanding)/, /total\s+payment\s+due/, /current\s+outstanding/, /total\s+outstanding/, /statement\s+balance/, /new\s+balance/, /outstanding\s+balance/, /current\s+balance/, /total\s+dues?/, /net\s+(?:amount\s+)?payable/, /amount\s+(?:due|payable)/, /payable\s+amount/, /bill\s+amount/, /current\s+(?:bill|dues)/, /closing\s+balance/, /premium\s+(?:amount|due|payable)/, /installment\s+amount|emi\s+amount/, /total\s+amount/, /balance\s+due/],
-  minDue: [/min(?:imum)?\.?\s+(?:amount\s+)?(?:due|payable)/, /minimum\s+payment(?:\s+due)?/, /min(?:imum)?\.?\s+monthly\s+payment/, /min\.?\s*pay(?:ment)?/],
+  minDue: [/min(?:imum)?\.?\s+(?:amount|amt\.?)?\s*(?:due|payable)/, /minimum\s+payment(?:\s+due)?/, /min(?:imum)?\.?\s+monthly\s+payment/, /min\.?\s*pay(?:ment)?/],
   dueDate: [/(?:payment\s+)?due\s+date/, /due\s+(?:on|by)/, /pay(?:able)?\s+(?:by|before|on\s+or\s+before)/, /on\s+or\s+before/, /last\s+date(?:\s+(?:of|for)\s+payment)?/, /payment\s+date/, /premium\s+due/, /due\s+for\s+payment\s+on/],
   statementDate: [/statement\s+date/, /bill(?:ing)?\s+date/, /invoice\s+date/, /statement\s+period/],
   creditLimit: [/(?:total\s+)?credit\s+limit/],
@@ -410,6 +410,25 @@ export function detectCycle(t: string): 'weekly' | 'monthly' | 'quarterly' | 'ye
   return 'unknown';
 }
 
+// Card issuers by sender domain, then by name in the text ("estatement@yes.bank.in" is YES Bank).
+const ISSUERS: [RegExp, string][] = [
+  [/hdfcbank/i, 'HDFC Bank'], [/icicibank/i, 'ICICI Bank'], [/sbicard|sbi\s*card/i, 'SBI Card'], [/axisbank|axis\s+bank/i, 'Axis Bank'],
+  [/kotak/i, 'Kotak Mahindra Bank'], [/yes\.?bank|yesbank/i, 'YES Bank'], [/rblbank|rbl\s+bank/i, 'RBL Bank'], [/idfcfirst|idfc\s+first/i, 'IDFC FIRST Bank'],
+  [/indusind/i, 'IndusInd Bank'], [/aubank|au\s+small\s+finance/i, 'AU Small Finance Bank'], [/americanexpress|aexp|amex/i, 'American Express'],
+  [/hsbc/i, 'HSBC'], [/\bsc\.com|standard\s*chartered/i, 'Standard Chartered'], [/citi(?:bank)?\b/i, 'Citibank'], [/bobcard|bank\s+of\s+baroda|bobfinancial/i, 'BOBCARD'],
+  [/federalbank|federal\s+bank/i, 'Federal Bank'], [/getonecard|onecard/i, 'OneCard'], [/dbs\b|digibank/i, 'DBS Bank'], [/bankofindia|bank\s+of\s+india/i, 'Bank of India'],
+  [/canarabank|canara\s+bank/i, 'Canara Bank'], [/pnb|punjab\s+national/i, 'PNB'], [/unionbank|union\s+bank/i, 'Union Bank'], [/hsbc/i, 'HSBC'], [/scapia/i, 'Scapia'], [/slice/i, 'slice']
+];
+export function institutionOf(from: string | undefined, text: string): string | undefined {
+  const dom = from?.match(/@([^>\s]+)/)?.[1] ?? '';
+  return ISSUERS.find(([re]) => re.test(dom))?.[1] ?? ISSUERS.find(([re]) => re.test(text.slice(0, 1500)))?.[1];
+}
+/** "Card number XXXX98" / "XXXXXXXXXXXXXX98": the visible digits when fewer than four are shown. */
+const maskedTail = (t: string) => t.match(/(?:card\s*(?:number|no\.?)?[^\n\d]{0,30}?)(?:[x*•]{2,}[\s-]*)+(\d{2,3})\b/i)?.[1];
+const explicitStatementDate = (t: string) => { const m = t.match(/statement\s+date\s*[:\-]?\s*([0-9]{1,2}[\/\-. ][0-9A-Za-z]{1,9}[\/\-. ][0-9]{2,4})/i); return m ? parseDate(m[1]) : undefined; };
+/** "Statement Period 15/07/2026 To 14/08/2026" → the statement is dated at the end of the period. */
+const periodEnd = (t: string) => { const m = t.match(/statement\s+period\s*[:\-]?\s*\S+\s+(?:to|-|–)\s+([0-9]{1,2}[\/\-. ][0-9A-Za-z]{1,9}[\/\-. ][0-9]{2,4})/i); return m ? parseDate(m[1]) : undefined; };
+
 /** Build a draft entity for a given section from free text. */
 /** Figures read by position from the PDF layout (see layout.ts); they win over text heuristics. */
 export interface Hints { totalDue?: Money; minDue?: Money; dueDate?: string; statementDate?: string }
@@ -422,14 +441,20 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
 
   if (section === 'money') {
     const smart = scoredDue(all, cur, receivedAt);
-    const total = hints.totalDue ?? ((smart.amountScore ?? 0) >= 8 ? smart.amount : undefined) ?? labeled.totalDue(all, cur) ?? smart.amount;
+    // A card statement's own "Total Amount Due" line is the truth, even when it is 0.00.
+    const stated = findLabeled(all, [/total\s+amount\s+due/, /total\s+(?:payment\s+)?due\b/, /total\s+outstanding/], 'money', cur) as Money | undefined;
+    const total = hints.totalDue ?? stated ?? ((smart.amountScore ?? 0) >= 8 ? smart.amount : undefined) ?? labeled.totalDue(all, cur) ?? smart.amount;
+    // "Payment Due Date: Not Applicable" / nothing due → there is no due date to ask for.
+    const noDue = /payment\s+due\s+date\s*[:\-]?\s*(?:not\s+applicable|n\.?\s?a\.?(?![a-z])|nil|-{1,3}\s*$)/im.test(all) || total?.amount === 0;
+    const bank = institutionOf(from, all) ?? who;
     const data = {
-      kind: 'credit_card', institution: who, last4: findLast4(all), currency: total?.currency ?? cur,
+      kind: 'credit_card', institution: bank, last4: findLast4(all) ?? maskedTail(all), currency: total?.currency ?? cur,
       outstanding: total?.amount, minDue: hints.minDue?.amount ?? labeled.minDue(all, cur)?.amount,
-      dueDate: hints.dueDate ?? labeled.dueDate(all) ?? smart.dueDate, statementDate: hints.statementDate ?? labeled.statementDate(all), limit: labeled.creditLimit(all, cur)?.amount
+      dueDate: noDue && total?.amount === 0 ? undefined : hints.dueDate ?? labeled.dueDate(all) ?? (noDue ? undefined : smart.dueDate),
+      statementDate: hints.statementDate ?? explicitStatementDate(all) ?? periodEnd(all) ?? labeled.statementDate(all), limit: labeled.creditLimit(all, cur)?.amount
     };
-    const missing = (['outstanding', 'dueDate'] as const).filter(k => data[k] == null);
-    return { section, confidence: missing.length ? 0.55 : 0.85, entity: { type: 'card', data }, summary: `${who} card${data.last4 ? ' ••' + data.last4 : ''} statement`, missing };
+    const missing = (['outstanding', 'dueDate'] as const).filter(k => data[k] == null && !(k === 'dueDate' && noDue));
+    return { section, confidence: missing.length ? 0.55 : 0.85, entity: { type: 'card', data }, summary: `${bank} card${data.last4 ? ' ••' + data.last4 : ''} statement${data.outstanding === 0 ? ' · nothing due' : ''}`, missing };
   }
   if (section === 'subscriptions') {
     const store = /google\s*play/i.test(all) ? 'google_play' : /app\s*store|apple/i.test(all) ? 'app_store' : 'direct';

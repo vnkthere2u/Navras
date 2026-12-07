@@ -98,9 +98,17 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
   const C = (kind: Change['kind'], route: string, itemId: string, title: string, detail?: string, tab?: [string, string]) => { ch = { kind, route, itemId, title, detail, tab }; };
   switch (p.entity.type) {
     case 'card': {
-      const existing = d.cards.find(c => c.institution === e.institution && c.last4 && c.last4 === e.last4);
-      if (existing) Object.assign(existing, Object.fromEntries(Object.entries(e).filter(([, v]) => v != null)), { source: p.source, paid: false });
-      else d.cards.push({ ...base, kind: 'credit_card', ...e } as Card);
+      // Same card: same bank and the visible digits agree ("98" is the tail of "6798"). A mail that
+      // shows no card number (statement PDF still locked) belongs to the bank's only card.
+      const sameBank = d.cards.filter(c => c.institution && e.institution && c.institution.toLowerCase() === String(e.institution).toLowerCase());
+      const tailMatch = (a?: string, b?: string) => !!a && !!b && (a.endsWith(b) || b.endsWith(a));
+      const existing = sameBank.find(c => tailMatch(c.last4, e.last4)) ?? (!e.last4 && sameBank.length === 1 ? sameBank[0] : undefined) ?? (e.last4 && sameBank.length === 1 && !sameBank[0].last4 ? sameBank[0] : undefined);
+      if (existing) {
+        const keepLonger = existing.last4 && e.last4 && existing.last4.length > e.last4.length ? existing.last4 : undefined;
+        Object.assign(existing, Object.fromEntries(Object.entries(e).filter(([, v]) => v != null)), { source: p.source, paid: e.outstanding === 0 ? true : false });
+        if (keepLonger) existing.last4 = keepLonger;
+      }
+      else d.cards.push({ ...base, kind: 'credit_card', ...e, ...(e.outstanding === 0 ? { paid: true } : {}) } as Card);
       const c = existing ?? d.cards[d.cards.length - 1];
       C(existing ? 'changed' : 'new', 'money', c.id, `${c.institution}${c.last4 ? ` ••${c.last4}` : ''} statement`, amtDue(c.outstanding, c.currency, c.dueDate));
       break;
