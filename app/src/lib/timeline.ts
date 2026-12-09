@@ -1,10 +1,11 @@
-import type { VaultData, SectionId, SourceRef } from './types';
+import type { VaultData, SectionId, SourceRef, Bill } from './types';
 import { ownerOf } from './types';
 import { daysUntil, nextAnnual, todayIso, addDays } from './format';
 import { holdingValue } from './market';
 import { toINR, addTotal, type Totals } from './money';
 import { legsOf, tripUpcoming, tripNextDate } from './ingest/flights';
 import { upcomingEmis, loanStatus, maturityOf } from './finance';
+import { billDues, billCalendar, liveSubscription, SUB_PER_MONTH } from './dues';
 import { nextOccurrence, occurrences } from './repeat';
 import { cityOf } from './ingest/airports';
 
@@ -34,18 +35,13 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso(),
     if ((c.paid && !calendar) || !(c.outstanding! > 0) || !inRange(c.dueDate)) continue;
     out.push({ key: `c${c.id}`, date: c.dueDate!, section: 'money', title: `${c.institution} ••${c.last4 ?? ''}`, detail: 'Card bill', amount: c.outstanding, currency: c.currency, source: c.source, urgent: (daysUntil(c.dueDate) ?? 99) <= 3 });
   }
-  for (const b of v.bills) {
-    if (!b.dueDate) continue;
-    // Repeating bills show their next due date; one-off bills only until paid.
-    const rep = b.recurring && b.recurring !== 'none' ? b.recurring : undefined;
-    if (calendar) {
-      for (const d of occurrences(b.dueDate, rep, from, end, 60, b.until))
-        out.push({ key: `b${b.id}${d}`, date: d, section: 'bills', title: b.payee, detail: b.category === 'loan' ? 'EMI' : b.category === 'insurance' ? 'Premium' : 'Bill', amount: b.amount, currency: b.currency, source: b.source, urgent: !b.paid && d === b.dueDate && d < today });
-      continue;
-    }
-    const due = rep ? (b.paid ? nextOccurrence(b.dueDate, rep, addDays(b.dueDate, 1) > from ? addDays(b.dueDate, 1) : from, b.until) : b.dueDate) : b.paid ? undefined : b.dueDate;
-    if (!due || !inRange(due)) continue;
-    out.push({ key: `b${b.id}${due}`, date: due, section: 'bills', title: b.payee, detail: b.category === 'loan' ? 'EMI' : b.category === 'insurance' ? 'Premium' : 'Bill', amount: b.amount, currency: b.currency, source: b.source, urgent: (daysUntil(b.dueDate) ?? 99) <= 2 });
+  const billDetail = (b: Bill) => (b.category === 'loan' ? 'EMI' : b.category === 'insurance' ? 'Premium' : 'Bill');
+  if (calendar) {
+    for (const b of v.bills) for (const d of billCalendar(b, v.bills, from, end))
+      out.push({ key: `b${b.id}${d}`, date: d, section: 'bills', title: b.payee, detail: billDetail(b), amount: b.amount, currency: b.currency, source: b.source, urgent: !b.paid && d === b.dueDate && d < today });
+  } else {
+    for (const x of billDues(v.bills, from, end, today, addDays(from, -3)))
+      out.push({ key: `b${x.bill.id}${x.date}`, date: x.date, section: 'bills', title: x.bill.payee, detail: x.expected ? `${billDetail(x.bill)} · expected${x.estimate ? ', amount as last time' : ''}` : billDetail(x.bill), amount: x.amount, currency: x.currency, source: x.bill.source, urgent: !x.expected && (daysUntil(x.date) ?? 99) <= 2 });
   }
   for (const s of v.subscriptions) {
     const until = s.validTill ?? s.renewsOn;
@@ -101,20 +97,20 @@ export function snapshot(v: VaultData) {
   const fx = v.fx;
   const dueWeek = [
     ...v.cards.filter(c => !c.paid && c.dueDate && c.dueDate <= week).map(c => toINR(c.outstanding, c.currency, fx)),
-    ...v.bills.filter(b => !b.paid && b.dueDate && b.dueDate <= week).map(b => toINR(b.amount, b.currency, fx))
+    ...billDues(v.bills, '0000-01-01', week, t).map(x => toINR(x.amount, x.currency, fx))
   ].reduce((a, b) => a + b, 0);
   const cardOutstanding = v.cards.reduce((s, c) => s + (c.paid ? 0 : toINR(c.outstanding, c.currency, fx)), 0);
   const invested = v.holdings.reduce((s, h) => s + h.invested, 0);
   const value = v.holdings.reduce((s, h) => s + holdingValue(h), 0);
-  const subsMonthly = v.subscriptions.filter(s => s.active).reduce((s, x) => s + toINR(x.amount, x.currency, fx) * ({ weekly: 4.33, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12, unknown: 1 }[x.cycle]), 0);
+  const subsMonthly = v.subscriptions.filter(s => liveSubscription(s, t)).reduce((s, x) => s + toINR(x.amount, x.currency, fx) * SUB_PER_MONTH[x.cycle], 0);
   const ahead = v.trips.filter(x => tripUpcoming(x, t)).sort((a, b) => tripNextDate(a, t).localeCompare(tripNextDate(b, t)));
   const nextTrip = ahead.find(x => x.mode !== 'hotel') ?? ahead[0];
   // The same figures kept in each item's own currency (shown as AED … with ~₹ underneath).
   const dueWeekBy: Totals = {};
   for (const c of v.cards) if (!c.paid && c.dueDate && c.dueDate <= week) addTotal(dueWeekBy, c.outstanding, c.currency ?? 'INR');
-  for (const b of v.bills) if (!b.paid && b.dueDate && b.dueDate <= week) addTotal(dueWeekBy, b.amount, b.currency ?? 'INR');
+  for (const x of billDues(v.bills, '0000-01-01', week, t)) addTotal(dueWeekBy, x.amount, x.currency);
   const subsMonthlyBy: Totals = {};
-  for (const x of v.subscriptions) if (x.active) addTotal(subsMonthlyBy, x.amount, x.currency ?? 'INR', ({ weekly: 4.33, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12, unknown: 1 })[x.cycle]);
+  for (const x of v.subscriptions) if (liveSubscription(x, t)) addTotal(subsMonthlyBy, x.amount, x.currency ?? 'INR', SUB_PER_MONTH[x.cycle]);
   const hasForeign = [...v.cards, ...v.bills, ...v.subscriptions].some(x => (x as { currency?: string }).currency && (x as { currency?: string }).currency !== 'INR');
   return { dueWeek, dueWeekBy, subsMonthlyBy, cardOutstanding, invested, value, gain: value - invested, subsMonthly, nextTrip, hasForeign };
 }

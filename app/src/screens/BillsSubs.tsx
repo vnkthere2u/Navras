@@ -2,7 +2,8 @@ import { useState } from 'react';
 import { ReceiptText, Repeat, CheckCircle2, ExternalLink, CalendarCheck2 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
-import { daysUntil, relDay, shortDate, todayIso, longDate } from '../lib/format';
+import { daysUntil, relDay, shortDate, todayIso, longDate, addDays } from '../lib/format';
+import { billDues, SUB_PER_MONTH, subUntil, liveSubscription } from '../lib/dues';
 import { fmtMoney, addTotal, type Totals } from '../lib/money';
 import { Screen, SectionTitle, Empty, Button, Segmented, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { Art } from '../components/Art';
@@ -22,6 +23,8 @@ export function Bills() {
   const meta = section('bills');
   const due = bills.filter(b => !b.paid).sort((a, b) => (a.dueDate ?? '9').localeCompare(b.dueDate ?? '9'));
   const paid = bills.filter(b => b.paid);
+  // Next cycles of paid repeating bills (no bill for them yet) — the same ones Today shows.
+  const expected = billDues(bills, todayIso(), addDays(todayIso(), 31)).filter(x => x.expected);
   const list = tab === 'due' ? due : paid;
   const totalDue = due.reduce((t, b) => addTotal(t, b.amount, b.currency), {} as Totals);
   const overdue = due.filter(b => (daysUntil(b.dueDate) ?? 1) < 0).length;
@@ -53,6 +56,19 @@ export function Bills() {
                 );
               })}
             </Ledger>
+          )}
+          {tab === 'due' && expected.length > 0 && (
+            <>
+              <SectionTitle>Expected next</SectionTitle>
+              <Ledger>
+                {expected.map(x => (
+                  <LedgerRow key={x.bill.id + x.date} onClick={() => setOpen(x.bill)} name={x.bill.payee}
+                    detail={<>expected · {relDay(x.date)}{x.estimate ? ' · amount as last time' : ''}</>}
+                    tag={x.bill.source.sample ? <SampleTag /> : undefined}
+                    amount={<Amt amount={x.amount} currency={x.currency} />} amountClass="text-[#6E675D]" />
+                ))}
+              </Ledger>
+            </>
           )}
           {noDate > 0 && tab === 'due' && (
             <div className="rise relative flex items-center gap-3 rounded-[24px] bg-[#F3D9A4] p-4">
@@ -96,8 +112,8 @@ const STORE_LINK: Record<string, string> = {
   google_play: 'https://play.google.com/store/account/subscriptions',
   app_store: 'https://apps.apple.com/account/subscriptions'
 };
-const PER_MONTH = { weekly: 4.33, monthly: 1, quarterly: 1 / 3, yearly: 1 / 12, unknown: 1 };
-const until = (s: Subscription) => s.validTill ?? s.renewsOn;
+const PER_MONTH = SUB_PER_MONTH;
+const until = subUntil;
 
 export function Subscriptions() {
   const subs = useStore(s => s.data.subscriptions);
@@ -105,7 +121,7 @@ export function Subscriptions() {
   const [open, setOpen] = useState<Subscription | null>(() => takeFocus(useStore.getState().data.subscriptions));
   const meta = section('subscriptions');
   const t = todayIso();
-  const isLive = (s: Subscription) => s.active && (!until(s) || until(s)! >= t);
+  const isLive = (s: Subscription) => liveSubscription(s, t);
   const live = subs.filter(isLive).sort((a, b) => (until(a) ?? '9').localeCompare(until(b) ?? '9'));
   const ended = subs.filter(s => !isLive(s));
   const perMonth = live.reduce((t, x) => addTotal(t, x.amount, x.currency, PER_MONTH[x.cycle]), {} as Totals);

@@ -3,6 +3,7 @@ import clsx from 'clsx';
 import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck, CalendarDays, Bell } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
 import { buildTimeline, snapshot } from '../lib/timeline';
+import { billDues } from '../lib/dues';
 import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, addDays, ampm, ticketTime } from '../lib/format';
 import { SECTIONS, section, SUBTEXT } from '../lib/sections';
 import { Card, SectionTitle, SampleTag, LedgerRow, Ledger, Sparkline } from '../components/ui';
@@ -74,8 +75,12 @@ export function Today() {
     const soon = (d?: string, n = 3) => d && (daysUntil(d) ?? 99) <= n;
     for (const c of data.cards) if (!c.paid && (c.outstanding ?? 0) > 0 && soon(c.dueDate))
       out.push({ key: `c${c.id}`, section: 'money', art: 'card', title: `${c.institution.replace(/ Bank$/, '')} card due`, sub: `${(daysUntil(c.dueDate) ?? 0) < 0 ? 'overdue' : relDay(c.dueDate).toLowerCase()} · ${fmtMoney(c.outstanding, c.currency)}${approx(c.outstanding, c.currency) ? ` (${approx(c.outstanding, c.currency)})` : ''}`, onTap: goS('money'), urgent: (daysUntil(c.dueDate) ?? 9) <= 1 });
-    for (const b of data.bills) if (!b.paid && soon(b.dueDate))
-      out.push({ key: `b${b.id}`, section: 'bills', art: 'bulb', title: `Pay ${b.payee.split(/[—-]/)[0].trim()}`, sub: `${(daysUntil(b.dueDate) ?? 0) < 0 ? 'overdue' : relDay(b.dueDate).toLowerCase()} · ${fmtMoney(b.amount, b.currency)}${approx(b.amount, b.currency) ? ` (${approx(b.amount, b.currency)})` : ''}`, onTap: goS('bills'), urgent: (daysUntil(b.dueDate) ?? 9) <= 0 });
+    // Bills: the same list the Bills screen, timeline and reminders use (see lib/dues).
+    for (const x of billDues(data.bills, t, addDays(t, 3), t)) {
+      const b = x.bill;
+      const amt = x.amount != null ? `${x.estimate ? 'about ' : ''}${fmtMoney(x.amount, x.currency)}${approx(x.amount, x.currency) ? ` (${approx(x.amount, x.currency)})` : ''}` : '';
+      out.push({ key: `b${b.id}${x.date}`, section: 'bills', art: 'bulb', title: `Pay ${b.payee.split(/\s[—–-]\s/)[0].trim()}`, sub: [(daysUntil(x.date) ?? 0) < 0 ? 'overdue' : relDay(x.date).toLowerCase(), amt, x.expected ? 'expected' : ''].filter(Boolean).join(' · '), onTap: goS('bills'), urgent: (daysUntil(x.date) ?? 9) <= 0 });
+    }
     for (const o of data.orders ?? []) if (arrivingToday(o, t))
       out.push({ key: `o${o.id}`, section: 'orders', art: 'parcel', title: `${o.items.split(' ').slice(0, 3).join(' ')} arriving`, sub: `today · ${o.merchant}`, onTap: goS('orders') });
     for (const p of data.people) {
@@ -98,12 +103,6 @@ export function Today() {
     const tab = (s: SectionId, key: string, val: string) => () => { sessionStorage.setItem(key, val); go({ name: s } as Route); };
     const money = (a?: number, cur = 'INR') => (a ? ` · ${fmtMoney(a, cur)}${approx(a, cur) ? ` (${approx(a, cur)})` : ''}` : '');
     const when = (d: string) => ((daysUntil(d) ?? 0) < 0 ? 'overdue' : relDay(d).toLowerCase());
-    // Repeating bills already paid this cycle: show the next cycle when it comes round.
-    for (const b of data.bills) {
-      if (!b.paid || !b.dueDate || !b.recurring || b.recurring === 'none') continue;
-      const nx = nextOccurrence(b.dueDate, b.recurring, addDays(b.dueDate, 1) > t ? addDays(b.dueDate, 1) : t, b.until);
-      if (nx && soon(nx, 3)) out.push({ key: `br${b.id}`, section: 'bills', art: 'bulb', title: `Pay ${b.payee.split(/[—-]/)[0].trim()}`, sub: `${when(nx)}${money(b.amount, b.currency)}`, onTap: goS('bills'), urgent: nx <= t });
-    }
     for (const l of data.loans ?? []) {
       if (l.closed) continue;
       const due = upcomingEmis(l, 1, t)[0];

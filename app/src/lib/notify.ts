@@ -2,6 +2,7 @@
 // Native (Capacitor): OS-scheduled local notifications that fire even when the app is closed.
 // Web/PWA: notifications fired while the app (or its service worker) is alive.
 
+import { newerBill } from './dues';
 import { ownerOf } from './types';
 import { Capacitor } from '@capacitor/core';
 import type { VaultData } from './types';
@@ -54,7 +55,9 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
   for (const b of v.bills) {
     if (!b.dueDate) continue;
     const rep = b.recurring && b.recurring !== 'none' ? b.recurring : undefined;
-    const dates = rep ? occurrences(b.dueDate, rep, b.paid ? addDays(b.dueDate, 1) : t, addDays(horizon, 3), 4, b.until) : b.paid ? [] : [b.dueDate];
+    // A newer bill from the same payee replaces this one's repeats (its own amount, its own reminders).
+    const replaced = rep && newerBill(b, v.bills);
+    const dates = rep && !replaced ? occurrences(b.dueDate, rep, b.paid ? addDays(b.dueDate, 1) : t, addDays(horizon, 3), 4, b.until) : b.paid ? [] : [b.dueDate];
     for (const due of dates) dueSoon(due, `bill-${b.id}`, b.payee, fmtMoney(b.amount, b.currency), tm(b));
   }
   for (const s of v.subscriptions) { const until = s.validTill ?? s.renewsOn; if (s.active && until) add(`sub-${s.id}`, `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'} in 2 days`, `${fmtMoney(s.amount, s.currency)} · manage it in the app if not needed`, atTime(addDays(until, -2), tm(s))); }

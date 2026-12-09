@@ -1,3 +1,4 @@
+import { samePayee } from './dues';
 import { create } from 'zustand';
 import { sameTrip, mergeTrip, parseFlightBooking, bookingToTrip, PARSER_V } from './ingest/flights';
 import { parseTrainTicket, TRAIN_V } from './ingest/trains';
@@ -114,8 +115,7 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
       break;
     }
     case 'bill': {
-      const norm = (x?: string) => (x ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      const same = (b: Bill) => (e.reference && b.reference && norm(b.reference) === norm(e.reference)) || norm(b.payee) === norm(e.payee);
+      const same = (b: Bill) => samePayee(b, { payee: String(e.payee ?? ''), reference: e.reference });
       const near = (a?: string, b?: string) => !!a && !!b && Math.abs(Date.parse(a) - Date.parse(b)) <= 10 * 864e5;
       // A payment confirmation settles the matching unpaid bill instead of adding a new one.
       if (e.paid) {
