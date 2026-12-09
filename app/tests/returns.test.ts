@@ -41,7 +41,7 @@ describe('daily price refresh', () => {
   });
   it('keeps the previous NAV as the previous close when the date moves on', () => {
     const navs = new Map([['INF1', { schemeCode: '1', isins: ['INF1'], name: 'F', nav: 101, date: '02-Dec-2026' }]]);
-    const [h] = revalue([H({ isin: 'INF1', price: 100, pricedAt: '2026-12-01' })], navs).holdings;
+    const [h] = revalue([H({ isin: 'INF1', price: 100, pricedAt: '2026-12-01', priceSrc: 'market' })], navs).holdings;
     expect(h).toMatchObject({ price: 101, pricedAt: '2026-12-02', prevPrice: 100, prevPricedAt: '2026-12-01' });
     const [same] = revalue([h], navs).holdings;
     expect(same.prevPrice).toBe(100);

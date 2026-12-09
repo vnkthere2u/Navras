@@ -107,6 +107,7 @@ export interface Holding extends Base {
   asOf?: string;              // statement date the units are valid for
   prevPrice?: number;         // previous close / previous NAV — for the day's change
   prevPricedAt?: string;
+  priceSrc?: 'market';        // price came from the daily market file (not a statement or sample)
 }
 
 export interface Trip extends Base {
@@ -351,7 +352,10 @@ export interface Settings {
   theme?: string;
   relayDomain: string;
   morningBriefTime: string;
-  currency: 'INR';
+  /** Voice input language/accent ('auto' = from the phone). */
+  voiceLang?: string;
+  /** Display currency: other currencies are shown with their equivalent in this one. */
+  currency: string;
   demo: boolean;
 }
 

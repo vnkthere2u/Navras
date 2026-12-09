@@ -27,14 +27,22 @@ export interface VoiceState {
 
 export const useVoice = create<VoiceState>(() => ({ status: 'idle', finals: '', interim: '', tick: 0 }));
 
-/** The recogniser's language: Indian English for Indian users unless the phone says otherwise. */
+/** Accents/languages offered in Settings → Voice. Instructions are understood in English. */
+export const VOICE_LANGS: [string, string][] = [['auto', 'Automatic (from this phone)'], ['en-IN', 'English · India'], ['en-US', 'English · US'], ['en-GB', 'English · UK'], ['en-AU', 'English · Australia'], ['en-AE', 'English · UAE'], ['en-SG', 'English · Singapore']];
+let chosenLang = 'auto';
+/** Set from Settings (stored in the vault). */
+export const setVoiceLang = (l?: string) => { chosenLang = l || 'auto'; };
+
+/** The recogniser's language: the one chosen in Settings, else Indian English for Indian users unless the phone says otherwise. */
 export function voiceLang(): string {
+  return chosenLang !== 'auto' ? chosenLang : autoVoiceLang();
+}
+/** English for this phone: Indian English for Indian users or phones set to an Indian language. */
+export function autoVoiceLang(): string {
   const langs = typeof navigator === 'undefined' ? [] : [...(navigator.languages ?? []), navigator.language].filter(Boolean);
   const india = /Calcutta|Kolkata/.test(Intl.DateTimeFormat().resolvedOptions().timeZone ?? '');
-  const inLang = langs.find(l => /-IN$/i.test(l));
-  if (inLang) return inLang;
-  if (india && (!langs[0] || /^en/i.test(langs[0]))) return 'en-IN';
-  return langs[0] || 'en-IN';
+  if (india || langs.some(l => /-IN$/i.test(l))) return 'en-IN';
+  return langs.find(l => /^en-/i.test(l)) || 'en-IN';
 }
 
 let rec: Rec | null = null;
@@ -44,7 +52,7 @@ let session: string[] = [];
 let lastHeard = 0, startedAt = 0;
 let timer: ReturnType<typeof setInterval> | undefined;
 /** Stop after this long without new words. */
-const QUIET_MS = 9000, NOTHING_MS = 10000;
+const QUIET_MS = 9000, NOTHING_MS = 12000;
 
 const join = (a: string[]) => a.join(' ').replace(/\s+/g, ' ').trim();
 const publish = (interim = '') => useVoice.setState(s => ({ finals: join([...committed, ...session]), interim: interim.trim(), tick: s.tick + 1 }));
@@ -115,29 +123,63 @@ function finish(err?: string) {
   useVoice.setState(s => ({ status: err ? 'error' : 'idle', error: err, interim: '', finals: s.finals, tick: s.tick + 1 }));
 }
 
+/** Words only — for comparing what two results said, ignoring case and punctuation. */
+const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+
+/** Words that matter in instructions: a guess that has them is more likely right. */
+const DOMAIN = /\b(?:remind|pay|bill|rent|due|by|on|at|every|tomorrow|today|tonight|next|am|pm|morning|evening|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|rupees?|thousand|lakh|note|save|call|renew|insurance|emi|fees?|recharge|electricity|doctor|appointment|\d+)\b/gi;
+/** The best of the recogniser's guesses for one phrase: its confidence, nudged by instruction words. */
+export function bestAlternative(alts: { transcript: string; confidence?: number }[]): string {
+  let best = '', score = -Infinity;
+  alts.forEach((a, i) => {
+    const t = String(a?.transcript ?? '').trim();
+    if (!t) return;
+    const hits = (t.match(DOMAIN) ?? []).length;
+    const s = (a.confidence && a.confidence > 0 ? a.confidence : 1 - i * 0.1) + hits * 0.04;
+    if (s > score) { score = s; best = t; }
+  });
+  return best;
+}
+
+/** Final phrases of one session, without the repeats some Android builds send
+ *  (each result repeating everything so far, sometimes with different capitals or punctuation). */
+export function mergeFinals(list: string[]): string[] {
+  const out: string[] = [];
+  for (const t of list) {
+    const last = out[out.length - 1];
+    const nt = norm(t), nl = last ? norm(last) : '';
+    if (!nt) continue;
+    if (last && nt.startsWith(nl)) out[out.length - 1] = t;          // grew: keep the longer one
+    else if (last && nl.startsWith(nt)) continue;                    // a shorter repeat
+    else if (out.some(x => norm(x) === nt)) continue;                // an exact repeat further back
+    else out.push(t);
+  }
+  return out;
+}
+
+let lastInterim = '';
 function session_(): Rec {
   const C = Ctor();
   const r = new C();
   r.lang = voiceLang();
   r.continuous = true;
   r.interimResults = true;
-  r.maxAlternatives = 1;
+  r.maxAlternatives = 5;
   session = [];
+  lastInterim = '';
   r.onresult = (e: any) => {
     if (r !== rec) return;
     const finals: string[] = [];
     let interim = '';
     for (let i = 0; i < e.results.length; i++) {
-      const t = String(e.results[i][0]?.transcript ?? '').trim();
+      const res = e.results[i];
+      const alts = Array.from({ length: res.length ?? 1 }, (_, k) => res[k]).filter(Boolean);
+      const t = res.isFinal ? bestAlternative(alts) : String(res[0]?.transcript ?? '').trim();
       if (!t) continue;
-      if (e.results[i].isFinal) {
-        // Some Android builds repeat the whole phrase so far in each result; keep the longest.
-        const last = finals[finals.length - 1];
-        if (last && t.toLowerCase().startsWith(last.toLowerCase())) finals[finals.length - 1] = t;
-        else if (!last || !last.toLowerCase().startsWith(t.toLowerCase())) finals.push(t);
-      } else interim += ' ' + t;
+      if (res.isFinal) finals.push(t); else interim += ' ' + t;
     }
-    session = finals;
+    session = mergeFinals(finals);
+    lastInterim = interim.trim();
     lastHeard = Date.now();
     publish(interim);
   };
@@ -150,8 +192,11 @@ function session_(): Rec {
   };
   r.onend = () => {
     if (r !== rec) return;
-    committed = [...committed, ...session];
+    // Chrome sometimes ends a session before the last words are confirmed; keep them.
+    const pending = lastInterim && !session.some(x => norm(x).endsWith(norm(lastInterim))) ? [lastInterim] : [];
+    committed = mergeFinals([...committed, ...session, ...pending]);
     session = [];
+    lastInterim = '';
     publish();
     if (!wanted) return finish();
     // Chrome ends a session after a pause; carry on listening until the user stops or goes quiet.

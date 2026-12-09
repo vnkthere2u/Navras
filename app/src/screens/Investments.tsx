@@ -4,10 +4,12 @@ import { TrendingUp, Info, FileUp, Lock, ChevronRight } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { inr, pct, shortDate, timeOf } from '../lib/format';
-import { holdingValue, portfolioReturns, isoDay } from '../lib/market';
+import { holdingValue, portfolioReturns, isoDay, dayMove } from '../lib/market';
+import { DayTotal, DayBreakdown, dayPeriod } from '../components/DayChange';
 import { Screen, Card, Donut, Empty, Button, Segmented, Sparkline, StatTile, SampleTag } from '../components/ui';
 import { fmtMoney } from '../lib/money';
 import { DetailSheet } from '../components/Detail';
+import { useApproxInr } from '../components/Amt';
 import { DepositsPanel, LoansPanel } from './DepositsLoans';
 import type { Holding } from '../lib/types';
 import { takeFocus } from '../lib/search';
@@ -50,6 +52,16 @@ function HoldingCard({ x, onOpen }: { x: Holding; onOpen: () => void }) {
         {cell('Current value', inr(v))}
         {cell('Gain / loss', known ? `${inr(gain)} · ${pct(gain / x.invested)}` : '—', known ? toneOf(gain) : undefined)}
       </div>
+      {(() => {
+        const m = dayMove(x);
+        const day = (iso: string) => shortDate(iso);
+        return (
+          <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-[#EDE6DB] pt-2 text-[11.5px]">
+            <span className="font-semibold text-[#6E675D]">Day’s change{m ? ` · ${day(m.on)} vs ${day(m.from)}` : ''}</span>
+            <span className={clsx('num font-bold', m ? toneOf(m.change) : 'text-[#6E675D]')}>{m ? `${m.change >= 0 ? '+' : ''}${inr(m.change)} · ${pct(m.pct, 2)}` : 'needs two prices'}</span>
+          </div>
+        );
+      })()}
     </button>
   );
 }
@@ -82,6 +94,7 @@ export function Investments() {
   };
 
   const totals = useMemo(() => portfolioReturns(h), [h]);
+  const approx = useApproxInr();
   const tone = (n?: number) => (n == null ? undefined : n >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]');
   const sign = (n: number) => (n >= 0 ? '+' : '−');
 
@@ -119,15 +132,30 @@ export function Investments() {
       ) : (
         <>
           <div className="grid grid-cols-[1.3fr_1fr] gap-2">
-            <StatTile big label="Current value" value={fmtMoney(totals.value, 'INR', { compact: true })} sub={`cost ${fmtMoney(gl(h).cost, 'INR', { compact: true })}`} bg={meta.pastel} art="plant" />
+            <StatTile big label="Current value" value={fmtMoney(totals.value, 'INR', { compact: true })} sub={`cost ${fmtMoney(gl(h).cost, 'INR', { compact: true })}${approx(totals.value, 'INR') ? ` · value ${approx(totals.value, 'INR')}` : ''}`} bg={meta.pastel} art="plant" />
             <StatTile big label="Gain / loss" value={<span className={tone(gl(h).gain)}>{sign(gl(h).gain)}{fmtMoney(Math.abs(gl(h).gain), 'INR', { compact: true })}</span>}
               sub={<span className={tone(gl(h).gain)}>{gl(h).pct != null ? pct(gl(h).pct) : '—'} of cost{h.some(x => x.costUnknown) ? ' · excl. cost n/a' : ''}</span>} bg="#CBE4DD" />
+          </div>
+          <div className="rise rounded-[24px] bg-white p-4">
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="kicker">Day’s change</div>
+              <div className="serif num text-[22px] leading-tight"><DayTotal day={totals.day} /></div>
+            </div>
+            <div className="mb-2.5 text-right text-[11.5px] font-semibold text-[#6E675D]">{dayPeriod(totals.day)}</div>
+            <DayBreakdown day={totals.day} />
           </div>
           <div className="px-2 text-[12px] font-medium leading-snug text-[#6E675D]">
             Valued at closing prices of {totals.pricesOn ? shortDate(isoDay(totals.pricesOn)) : '—'}{data.prices?.at ? ` · checked ${shortDate(data.prices.at.slice(0, 10))}, ${timeOf(data.prices.at)}` : ''}. Updates once a day after the market closes.
           </div>
           {history.length > 1 && (
-            <div className="rise rounded-[24px] bg-white p-4"><div className="kicker mb-2">Value over time</div><Sparkline points={history.map(x => x.value)} color="#191714" width={330} height={60} /></div>
+            <div className="rise rounded-[24px] bg-white p-4">
+              <div className="kicker mb-2">Value over time</div>
+              <Sparkline points={history.map(x => x.value)} color="#191714" width={330} height={60} />
+              <div className="mt-1.5 flex justify-between text-[11.5px] font-semibold text-[#6E675D]">
+                <span>{shortDate(history[0].date)} · {fmtMoney(history[0].value, 'INR', { compact: true })}</span>
+                <span className="text-right">{shortDate(history[history.length - 1].date)} · {fmtMoney(history[history.length - 1].value, 'INR', { compact: true })}</span>
+              </div>
+            </div>
           )}
           <div className="rise rounded-[26px] bg-white p-4">
             <Segmented value={view} onChange={setView} options={[{ value: 'class', label: 'By type' }, { value: 'platform', label: 'By AMC / broker' }]} />

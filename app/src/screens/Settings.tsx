@@ -15,6 +15,31 @@ import { TICKER_OPTIONS, TICKER_DEFAULT } from '../components/MarketStrip';
 import { APP_VERSION } from '../lib/update';
 import { linkUrl, linkCode, pendingLink } from '../lib/sync';
 import QRCode from 'qrcode';
+import { BASE_CURRENCIES, FALLBACK_INR_PER, fmtMoney } from '../lib/money';
+import { VOICE_LANGS, autoVoiceLang } from '../lib/voice';
+
+/** Amounts in other currencies are shown with their equivalent in this one; totals add up in it. */
+function CurrencyCard() {
+  const data = useStore(s => s.data);
+  const update = useStore(s => s.update);
+  const base = data.settings.currency || 'INR';
+  const rate = (c: string) => data.fx?.inrPer[c] ?? FALLBACK_INR_PER[c];
+  const sample = base === 'INR' ? 'USD' : 'INR';
+  const oneSample = base === 'INR' ? rate('USD') : 1 / rate(base);
+  return (
+    <Card className="space-y-2.5 p-5">
+      <Field label="Show equivalents and totals in">
+        <select className="field" value={base} onChange={e => { const c = e.target.value; update(d => { d.settings.currency = c; }).then(() => useStore.getState().toast(`Equivalents now shown in ${c}`)); }}>
+          {BASE_CURRENCIES.map(([c, n]) => <option key={c} value={c}>{c} · {n}</option>)}
+        </select>
+      </Field>
+      <div className="text-[11.5px] leading-relaxed text-slate-500">
+        Each amount stays in its own currency, with “~ {fmtMoney(1, base)}…” beside it when it is in another one. Amounts you type without a currency are taken as {base}.
+        <span className="mt-1 block font-semibold text-slate-600">1 {sample} = {fmtMoney(oneSample, base, { decimals: oneSample < 10 ? 4 : 2 })} · {data.fx?.source === 'live' && data.fx.at ? `rates of ${shortDate(data.fx.at.slice(0, 10))}` : 'approximate rates until today’s are fetched'}</span>
+      </div>
+    </Card>
+  );
+}
 
 export function Settings() {
   const data = useStore(s => s.data);
@@ -61,6 +86,19 @@ export function Settings() {
       <Card className="space-y-3 p-5">
         <Field label="Morning brief time"><input className="field" type="time" value={data.settings.morningBriefTime} onChange={e => update(d => { d.settings.morningBriefTime = e.target.value; })} /></Field>
         <div className="text-[11.5px] text-slate-400">Next: {planNotifications(data).slice(0, 3).map(p => `${p.title} (${shortDate(p.at.toISOString())} ${timeOf(p.at.toISOString())})`).join(' · ') || 'nothing scheduled'}</div>
+      </Card>
+
+      <SectionTitle>Display currency</SectionTitle>
+      <CurrencyCard />
+
+      <SectionTitle>Voice</SectionTitle>
+      <Card className="space-y-2 p-5">
+        <Field label="Speech recognition accent">
+          <select className="field" value={data.settings.voiceLang ?? 'auto'} onChange={e => { const v = e.target.value; update(d => { d.settings.voiceLang = v; }); }}>
+            {VOICE_LANGS.map(([v, n]) => <option key={v} value={v}>{n}{v === 'auto' ? ` — now ${autoVoiceLang()}` : ''}</option>)}
+          </select>
+        </Field>
+        <div className="text-[11.5px] leading-relaxed text-slate-500">Pick the accent closest to yours if words are misheard. Instructions are read in English; Hindi words like “kal” and “aaj” still work.</div>
       </Card>
 
       <SectionTitle>Market strip</SectionTitle>

@@ -4,7 +4,8 @@ import { Share2, ChevronRight, Mail, Inbox, Settings as SettingsIcon, ShieldChec
 import { useStore } from '../lib/store';
 import { SECTIONS, SUBTEXT } from '../lib/sections';
 import { snapshot, buildTimeline } from '../lib/timeline';
-import { inr, todayIso } from '../lib/format';
+import { todayIso } from '../lib/format';
+import { fmtMoney, fromINR } from '../lib/money';
 import { tripUpcoming } from '../lib/ingest/flights';
 import { Screen, SectionTitle } from '../components/ui';
 import { Art } from '../components/Art';
@@ -13,13 +14,15 @@ export function More() {
   const data = useStore(s => s.data);
   const go = useStore(s => s.go);
   const snap = snapshot(data);
+  const base = data.settings.currency || 'INR';
+  const inBase = (inrAmount: number, compact = true) => fmtMoney(fromINR(inrAmount, data.fx, base), base, { compact, decimals: 0 });
   const upcoming = buildTimeline(data, 30);
   const stat: Record<string, string> = {
     today: `${upcoming.filter(x => x.date === new Date().toISOString().slice(0, 10)).length} today`,
-    money: inr(snap.cardOutstanding, { compact: true }),
-    investments: inr(snap.value, { compact: true }),
+    money: inBase(snap.cardOutstanding),
+    investments: inBase(snap.value),
     bills: `${data.bills.filter(b => !b.paid).length} due`,
-    subscriptions: `${inr(snap.subsMonthly)}/mo`,
+    subscriptions: `${inBase(snap.subsMonthly, false)}/mo`,
     travel: `${data.trips.filter(t => tripUpcoming(t, todayIso())).length} upcoming`,
     health: `${data.medicines.length} medicines`,
     people: `${data.people.length} people`,

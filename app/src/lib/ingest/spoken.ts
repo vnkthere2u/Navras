@@ -21,9 +21,43 @@ const ORD_UNITS: Record<string, number> = { first: 1, second: 2, third: 3, fourt
 const sfx = (n: number) => (n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th');
 const numStr = (n: number) => String(Math.round(n * 100) / 100);
 
+const SMALL: Record<string, number> = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19 };
+const TENS: Record<string, number> = { twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90 };
+const SCALE: Record<string, number> = { hundred: 100, thousand: 1e3, lakh: 1e5, lakhs: 1e5, lac: 1e5, lacs: 1e5, crore: 1e7, crores: 1e7 };
+const NUM_WORD = new RegExp(String.raw`\b(?:(?:${[...Object.keys(SMALL), ...Object.keys(TENS), ...Object.keys(SCALE), 'a', 'and'].join('|')})\b[\s-]*)+`, 'gi');
+/** "twenty five thousand" → 25000, "two thousand five hundred" → 2500, "one lakh fifty thousand" → 150000.
+ *  Words without a tens or scale word ("one thing", "ten", "two three") stay as they are. */
+export function spokenNumbers(s: string): string {
+  return s.replace(NUM_WORD, (run: string, at: number, all: string) => {
+    // "25 thousand" is handled with the digits ("25" × 1000), not as a word number.
+    if (/\d[\d.,]*\s*$/.test(all.slice(0, at)) && SCALE[run.trim().split(/[\s-]+/)[0].toLowerCase()]) return run;
+    const words = run.toLowerCase().trim().split(/[\s-]+/).filter(Boolean);
+    // Leading/trailing "and"/"a" belong to the sentence, except "a hundred", "a thousand".
+    const keepHead: string[] = [], keepTail: string[] = [];
+    const orig = run.trim().split(/[\s-]+/);
+    while (words.length && (words[0] === 'and' || (words[0] === 'a' && !SCALE[words[1]]))) { words.shift(); keepHead.push(orig.shift()!); }
+    while (words.length && (words[words.length - 1] === 'and' || words[words.length - 1] === 'a')) { words.pop(); keepTail.unshift(orig.pop()!); }
+    if (!words.some(w => TENS[w] != null || SCALE[w] != null)) return run;
+    let total = 0, cur = 0;
+    for (const w of words) {
+      if (w === 'and') continue;
+      if (w === 'a') cur = cur || 1;
+      else if (SMALL[w] != null) cur += SMALL[w];
+      else if (TENS[w] != null) cur += TENS[w];
+      else if (w === 'hundred') cur = (cur || 1) * 100;
+      else if (SCALE[w]) { total += (cur || 1) * SCALE[w]; cur = 0; }
+    }
+    const lead = run.match(/^\s*/)![0], tail = /\s$/.test(run) ? ' ' : '';
+    return lead + [...keepHead, String(total + cur), ...keepTail].join(' ') + tail;
+  });
+}
+
 /** What speech engines write, in the forms the instruction reader knows. */
 export function normalizeSpeech(raw: string): string {
   let s = ' ' + raw.replace(/[‘’]/g, "'").replace(/\s+/g, ' ') + ' ';
+  // Common mishearings in instructions.
+  s = s.replace(/\bremind me (?:too|two|2)\b/gi, 'remind me to').replace(/\bto morrow\b/gi, 'tomorrow').replace(/\b(\d{1,2})\s+([ap])\s?m\b/gi, '$1 $2m');
+  s = s.replace(/^\s*(?:hey |ok |okay )?(?:tell )?navras[,.]?\s+/i, ' ');
   // Times: "6 p.m.", "6 P.M", "6 o'clock", "half past six", "quarter past 5", "six thirty pm".
   s = s.replace(/\b([ap])\.\s?m\.?(?=[\s,;!?]|$)/gi, (_, x) => x.toLowerCase() + 'm');
   s = s.replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?=\s*(?:am|pm|o'?\s?clock|thirty|fifteen|forty[\s-]five)\b)/gi, w => String(NUM_WORDS[w.toLowerCase()]));
@@ -38,6 +72,7 @@ export function normalizeSpeech(raw: string): string {
   s = s.replace(/\b(twenty|thirty)[\s-](first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)\b/gi, (_, t, u) => { const n = (/twenty/i.test(t) ? 20 : 30) + ORD_UNITS[u.toLowerCase()]; return n + sfx(n); });
   s = s.replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth)\b(?=\s+(?:of\b|' + MON + ')|\s*$|[\s,.]+(?:every|each|at|by|before|and)\b)/gi, w => { const n = ORD_WORDS[w.toLowerCase()]; return n + sfx(n); });
   s = s.replace(new RegExp(`\\b(on|by|before|due|from|till|until|the)\\s+(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|eleventh|twelfth|thirteenth|fourteenth|fifteenth|sixteenth|seventeenth|eighteenth|nineteenth|twentieth|thirtieth)\\b`, 'gi'), (_, p, w) => { const n = ORD_WORDS[w.toLowerCase()]; return `${p} ${n}${sfx(n)}`; });
+  s = ' ' + spokenNumbers(s) + ' ';
   // "18,500" / "1,50,000" → plain digits (speech engines group thousands).
   s = s.replace(/\b\d{1,3}(?:,\d{2,3})+\b/g, n => n.replace(/,/g, ''));
   // "on the 5th" → "on 5th".

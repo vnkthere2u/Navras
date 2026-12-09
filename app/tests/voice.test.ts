@@ -109,6 +109,15 @@ describe('recogniser wrapper', () => {
     v.resetVoice();
     expect(v.useVoice.getState().finals).toBe('');
   });
+  it('words still being heard when Chrome ends a session are kept', async () => {
+    const v = await import('../src/lib/voice');
+    v.startVoice();
+    FakeRec.last.emit([['remind me to call mom', true], ['at 6 pm', false]]);
+    FakeRec.last.onend?.();
+    FakeRec.last.emit([['tomorrow', true]]);
+    expect(v.useVoice.getState().finals).toBe('remind me to call mom at 6 pm tomorrow');
+    v.resetVoice();
+  });
   it('Android repeating the phrase so far is not doubled', async () => {
     const v = await import('../src/lib/voice');
     v.startVoice();
@@ -173,5 +182,28 @@ describe('recogniser wrapper', () => {
     const v = await import('../src/lib/voice');
     expect(v.startVoice()).toBe(false);
     expect(v.useVoice.getState().error).toMatch(/isn’t available/);
+  });
+});
+
+describe('better hearing', () => {
+  it('spoken number words become digits; lone small words stay words', async () => {
+    const { spokenNumbers } = await import('../src/lib/ingest/spoken');
+    expect(spokenNumbers('pay rent twenty five thousand on 5th')).toBe('pay rent 25000 on 5th');
+    expect(spokenNumbers('bill two thousand five hundred')).toBe('bill 2500');
+    expect(spokenNumbers('premium one lakh fifty thousand')).toBe('premium 150000');
+    expect(spokenNumbers('a hundred and twenty')).toBe('120');
+    expect(spokenNumbers('buy one thing for mom')).toBe('buy one thing for mom');
+    expect(spokenNumbers('ten')).toBe('ten');
+    expect(said('Pay maid five thousand on first of every month')[0].data).toMatchObject({ payee: 'Maid', amount: 5000, recurring: 'monthly' });
+  });
+  it('common mishearings', () => {
+    expect(normalizeSpeech('remind me too call mom to morrow at 6 p m')).toBe('remind me to call mom tomorrow at 6 pm');
+    expect(normalizeSpeech('Tell Navras pay rent')).toBe('pay rent');
+  });
+  it('picks the guess with instruction words, and drops Android repeats', async () => {
+    const { bestAlternative, mergeFinals } = await import('../src/lib/voice');
+    expect(bestAlternative([{ transcript: 'pay rant twenty', confidence: 0.6 }, { transcript: 'pay rent 20', confidence: 0.58 }])).toBe('pay rent 20');
+    expect(bestAlternative([{ transcript: 'call mom', confidence: 0.9 }, { transcript: 'call mum', confidence: 0.5 }])).toBe('call mom');
+    expect(mergeFinals(['Pay rent', 'pay rent, 25000', 'Pay rent 25000 on 5th.', 'remind me'])).toEqual(['Pay rent 25000 on 5th.', 'remind me']);
   });
 });

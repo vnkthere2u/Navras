@@ -85,19 +85,27 @@ function untilOf(line: string, start: string | undefined, rec: Repeat, now: Date
 const tidy = (s: string) => s.replace(UNTIL, ' ').replace(STRIP, ' ').replace(/\b(?:of\s+every|of\s+each|from|starting)\b/gi, ' ').replace(/^\s*(?:to|for)\s+/i, '').replace(/\s+(?:of|on|from|every|each)\s*$/i, '').replace(/^\s*(?:note|todo|track|add)\s*[:\-]?\s*/i, '').replace(/\s+/g, ' ').replace(/^[\s,.:;-]+|[\s,.:;-]+$/g, '').trim();
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
-export function parseQuick(input: string, now = new Date()): QuickItem[] {
+export function parseQuick(input: string, now = new Date(), currency = 'INR'): QuickItem[] {
   const lines = input.split(/\r?\n|;\s*/).map(l => l.trim()).filter(l => l.length > 1);
   return lines.map(line => {
     const date = quickDate(line.replace(UNTIL, ' '), now);
     const time = quickTime(line);
-    const money = parseMoney(line, 'INR') ?? (/\b(pay|bill|emi|rent|fee|salary|due)\b/i.test(line) ? (() => { const n = line.match(/\b(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{2,7}(?:\.\d{1,2})?)\b(?!\s*(?:am|pm|st|nd|rd|th|:|[/.-]\d))/i)?.[1]?.replace(/,/g, ''); return n && !/^(19|20)\d\d$/.test(n) ? { amount: +n, currency: 'INR' } : undefined; })() : undefined);
+    const money = parseMoney(line, currency) ?? (/\b(pay|bill|emi|rent|fee|salary|due)\b/i.test(line) ? (() => {
+      // A 19xx/20xx number is a year only right after a month or "in"/"year" ("15 March 2027", "in 2027").
+      for (const m of line.matchAll(/\b(\d{1,3}(?:,\d{2,3})+(?:\.\d{1,2})?|\d{2,7}(?:\.\d{1,2})?)\b(?!\s*(?:am|pm|st|nd|rd|th|:|[/.-]\d))/gi)) {
+        const n = m[1].replace(/,/g, '');
+        const year = /^(19|20)\d\d$/.test(n) && /(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?$|\b(?:in|year|of)\s+$/i.test(line.slice(0, m.index));
+        if (!year) return { amount: +n, currency };
+      }
+      return undefined;
+    })() : undefined);
     const rec = recurrence(line);
     // Dates inside "till …" / "until …" are the end, not the start.
     const isBill = !!money && /\b(pay|bill|emi|rent|fee|fees|premium|due|maid|cook|driver|society|maintenance|electricity|water|gas|internet|wifi|recharge)\b/i.test(line);
     if (isBill) {
       const digits = String(Math.trunc(money!.amount)).split('').join(',?');
       const payee = cap(tidy(line.replace(/\b(pay|bill|for)\b/gi, ' ').replace(new RegExp(`(?:₹|rs\\.?|inr)?\\s?(?<![\\d,])${digits}(?:\\.\\d+)?\\b`, 'i'), ' '))) || 'Payment';
-      return { section: 'bills', type: 'bill', summary: `${payee} · ₹${money!.amount}`, data: { payee, amount: money!.amount, currency: money!.currency, dueDate: date, recurring: rec, until: untilOf(line, date, rec, now), category: /electric|water|gas|internet|wifi|recharge/i.test(line) ? 'utility' : /rent/i.test(line) ? 'rent' : /\bemi\b|\bloan\b/i.test(line) ? 'loan' : 'other', paid: false }, missing: date ? [] : ['dueDate'] };
+      return { section: 'bills', type: 'bill', summary: `${payee} · ${money!.currency === 'INR' ? '₹' : money!.currency + ' '}${money!.amount}`, data: { payee, amount: money!.amount, currency: money!.currency, dueDate: date, recurring: rec, until: untilOf(line, date, rec, now), category: /electric|water|gas|internet|wifi|recharge/i.test(line) ? 'utility' : /rent/i.test(line) ? 'rent' : /\bemi\b|\bloan\b/i.test(line) ? 'loan' : 'other', paid: false }, missing: date ? [] : ['dueDate'] };
     }
     const title = cap(tidy(line)) || line;
     const deadline = /\b(by|before|deadline|expires?|renew)\b/i.test(line) && !time;

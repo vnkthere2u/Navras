@@ -91,6 +91,23 @@ export function toINR(amount: number | undefined, currency: string | undefined, 
   return rate ? amount * rate : amount;
 }
 
+/** Currencies the app can show everything in (Settings → Display currency). */
+export const BASE_CURRENCIES: [string, string][] = [
+  ['INR', 'Indian rupee'], ['USD', 'US dollar'], ['EUR', 'Euro'], ['GBP', 'British pound'], ['AED', 'UAE dirham'], ['SAR', 'Saudi riyal'],
+  ['QAR', 'Qatari riyal'], ['OMR', 'Omani rial'], ['KWD', 'Kuwaiti dinar'], ['BHD', 'Bahraini dinar'], ['SGD', 'Singapore dollar'],
+  ['AUD', 'Australian dollar'], ['CAD', 'Canadian dollar'], ['HKD', 'Hong Kong dollar'], ['JPY', 'Japanese yen'], ['CHF', 'Swiss franc']
+];
+
+/** An amount in the display currency (INR unless changed in Settings). */
+export function toBase(amount: number | undefined, currency: string | undefined, fx: FxTable | undefined, base = 'INR'): number {
+  const inr = toINR(amount, currency, fx);
+  if (base === 'INR') return inr;
+  const rate = fx?.inrPer[base] ?? FALLBACK_INR_PER[base];
+  return rate ? inr / rate : inr;
+}
+/** A rupee sum (e.g. a snapshot total) in the display currency. */
+export const fromINR = (inr: number, fx: FxTable | undefined, base = 'INR') => toBase(inr, 'INR', fx, base);
+
 /** Parses the relay's /v1/market/fx payload ({ base: 'INR', rates: { USD: 0.0113, … } }). */
 export function fxFromRates(payload: { rates: Record<string, number>; time?: string }): FxTable {
   const inrPer: Record<string, number> = { INR: 1 };
@@ -103,6 +120,9 @@ export type Totals = Record<string, number>;
 export function addTotal(t: Totals, amount: number | undefined, currency = 'INR', factor = 1): Totals {
   if (amount) t[currency] = (t[currency] ?? 0) + amount * factor;
   return t;
+}
+export function totalsIn(t: Totals, fx: FxTable | undefined, base = 'INR'): number {
+  return Object.entries(t).reduce((s, [c, v]) => s + toBase(v, c, fx, base), 0);
 }
 export function totalsINR(t: Totals, fx: FxTable | undefined): number {
   return Object.entries(t).reduce((s, [c, v]) => s + toINR(v, c, fx), 0);

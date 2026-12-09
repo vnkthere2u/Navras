@@ -3,7 +3,7 @@ import clsx from 'clsx';
 import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck, CalendarDays, Bell } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
 import { buildTimeline, snapshot } from '../lib/timeline';
-import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, addDays, ampm, ticketTime, pct } from '../lib/format';
+import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, addDays, ampm, ticketTime } from '../lib/format';
 import { SECTIONS, section, SUBTEXT } from '../lib/sections';
 import { Card, SectionTitle, SampleTag, LedgerRow, Ledger, Sparkline } from '../components/ui';
 import { Art, NavrasMark, type ArtName } from '../components/Art';
@@ -22,8 +22,9 @@ import { InstallSheet } from '../components/InstallApp';
 import { DidYouKnow } from '../components/DidYouKnow';
 import { MarketStrip } from '../components/MarketStrip';
 import { QuickTell, TellBar } from '../components/QuickTell';
-import { Amt, TotalAmt, MoneyText, useApproxInr } from '../components/Amt';
-import { portfolioReturns, isoDay } from '../lib/market';
+import { Amt, TotalAmt, useApproxInr } from '../components/Amt';
+import { portfolioReturns } from '../lib/market';
+import { DayTotal, dayPeriod } from '../components/DayChange';
 import type { SectionId } from '../lib/types';
 
 interface Action { key: string; section: SectionId; title: string; sub: string; art: ArtName; onTap: () => void; urgent?: boolean }
@@ -43,7 +44,6 @@ export function Today() {
   const snap = useMemo(() => snapshot(data), [data]);
   const setup = setupState(data);
   const ret = useMemo(() => portfolioReturns(data.holdings), [data.holdings]);
-  const asOf = ret.pricesOn ? new Date(`${isoDay(ret.pricesOn)}T12:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : undefined;
   const timeline = useMemo(() => buildTimeline(data, 14), [data]);
   const next5 = useMemo(() => timeline.filter(it => it.date <= addDays(todayIso(), 4)), [timeline]);
   const name = data.identity.fullName?.split(' ')[0];
@@ -222,7 +222,7 @@ export function Today() {
         {/* Key numbers strip */}
         <div className="rise grid grid-cols-3 rounded-[26px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">
           <button onClick={() => go({ name: 'bills' })} className="min-w-0 overflow-hidden text-left"><div className="kicker">Due 7d</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.dueWeekBy} compact /></div></button>
-          <button onClick={() => go({ name: 'investments' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Day’s change</div><div className={clsx('serif num text-[20px] leading-tight', ret.day ? (ret.day.change >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]') : undefined)}>{ret.day ? <>{ret.day.change >= 0 ? '+' : ''}<MoneyText amount={ret.day.change} compact /></> : '—'}</div><div className="mt-0.5 text-[11.5px] font-semibold text-[#6E675D]">{asOf ? `as of ${asOf}` : 'no prices yet'}</div></button>
+          <button onClick={() => go({ name: 'investments' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Day’s change</div><div className="serif num text-[20px] leading-tight"><DayTotal day={ret.day} compact /></div><div className="mt-0.5 truncate text-[11.5px] font-semibold text-[#6E675D]">{dayPeriod(ret.day, true)}</div></button>
           <button onClick={() => go({ name: 'subscriptions' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
         </div>
 
@@ -286,7 +286,7 @@ export function Today() {
 
         {data.holdings.length > 0 && (data.history?.length ?? 0) > 1 && (
           <Card onClick={() => go({ name: 'investments' })} className="flex items-center justify-between p-4">
-            <div><div className="kicker">Investments · day’s change</div><div className={clsx('serif num text-[24px] leading-tight', ret.day ? (ret.day.change >= 0 ? 'text-[#2F6B2A]' : 'text-[#B4441C]') : undefined)}>{ret.day ? <>{ret.day.change >= 0 ? '+' : ''}<MoneyText amount={ret.day.change} /> <span className="text-[14px]">({pct(ret.day.pct, 2)})</span></> : '—'}</div><div className="num text-[12px] font-semibold text-[#6E675D]">{asOf ? `Prices as of ${asOf}` : 'Prices update after market close'}</div></div>
+            <div className="min-w-0 flex-1"><div className="kicker">Investments · day’s change</div><div className="serif num text-[24px] leading-tight"><DayTotal day={ret.day} /></div><div className="num text-[12px] font-semibold text-[#6E675D]">{dayPeriod(ret.day)}</div></div>
             <Sparkline points={data.history.map(x => x.value)} color="#191714" width={110} height={44} />
           </Card>
         )}

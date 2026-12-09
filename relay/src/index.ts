@@ -31,8 +31,10 @@ interface AliasRecord { pub: JsonWebKey; tokenHash: string; createdAt: string }
 
 import { buildTicker, type Ticker } from './ticker';
 import { handleSync } from './sync';
+import { rollPrev } from './amfi';
 const AMFI_URL = 'https://www.amfiindia.com/spages/NAVAll.txt';
 const AMFI_KEY = 'market/amfi/NAVAll.txt';
+const AMFI_PREV_KEY = 'market/amfi/prev.txt';
 const EQ_KEY = 'market/equity/latest.csv';
 const FX_KEY = 'market/fx/latest.json';
 const TICKER_KEY = 'market/ticker.json';
@@ -172,6 +174,11 @@ async function refreshAmfi(env: Env): Promise<string> {
   if (!r.ok) throw new Error(`AMFI ${r.status}`);
   const text = await r.text();
   if (!text.includes('Scheme Code')) throw new Error('AMFI format changed');
+  // Keep each scheme's previous NAV (the one before its latest), so phones can show a true
+  // one-day change even if they were not opened yesterday. Same public file for everyone.
+  const old = await env.BLOBS.get(AMFI_KEY).then(o => o?.text()).catch(() => undefined);
+  const oldPrev = await env.BLOBS.get(AMFI_PREV_KEY).then(o => o?.text()).catch(() => undefined);
+  if (old) await env.BLOBS.put(AMFI_PREV_KEY, rollPrev(old, text, oldPrev ?? ''), { httpMetadata: { contentType: 'text/plain; charset=utf-8' } });
   await env.BLOBS.put(AMFI_KEY, text, { httpMetadata: { contentType: 'text/plain; charset=utf-8' }, customMetadata: { fetchedAt: new Date().toISOString() } });
   return text;
 }
@@ -237,6 +244,12 @@ export default {
       const text = obj ? await obj.text() : await refreshAmfi(env).catch(() => '');
       if (!text) return json({ error: 'unavailable' }, 503);
       return new Response(text, { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600', ...cors } });
+    }
+
+    // GET /v1/market/amfi-prev — each scheme's previous NAV ("code;nav;date"), public, identical for everyone.
+    if (req.method === 'GET' && parts[1] === 'market' && parts[2] === 'amfi-prev') {
+      const obj = await env.BLOBS.get(AMFI_PREV_KEY);
+      return new Response(obj ? obj.body : '', { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'public, max-age=3600', ...cors } });
     }
 
     // ---- Owner: storage usage ----

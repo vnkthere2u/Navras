@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { MessageSquareText, ReceiptText, Bell, NotebookPen, Check, Repeat, Search, ChevronRight, Mic, MicOff, Square, RotateCcw } from 'lucide-react';
-import { useVoice, startVoice, stopVoice, resetVoice } from '../lib/voice';
+import { useVoice, startVoice as startVoiceRaw, stopVoice, resetVoice, setVoiceLang } from '../lib/voice';
+/** Starts listening in the language chosen in Settings. */
+const startVoice = () => { setVoiceLang(useStore.getState().data.settings.voiceLang); return startVoiceRaw(); };
 import { resolveSpoken, voiceCommand, searchTerms, type SpokenChange } from '../lib/ingest/spoken';
 import { searchVault, focusOn } from '../lib/search';
 import { parseShareLink } from '../lib/sharelink';
@@ -46,6 +48,7 @@ const CHANGE_LABEL: Record<SpokenChange['what'], string> = { time: 'Time', date:
 export function QuickTell({ initial = '', shared = false, voice = false, onClose }: { initial?: string; shared?: boolean; voice?: boolean; onClose: () => void }) {
   const [text, setText] = useState(initial);
   const [changes, setChanges] = useState<SpokenChange[]>([]);
+  const cur = useStore(s => s.data.settings.currency || 'INR');
   const v = useVoice();
   const base = useRef(initial);
   const listening = v.status === 'listening';
@@ -59,7 +62,7 @@ export function QuickTell({ initial = '', shared = false, voice = false, onClose
   const shown = live ? live.text : text;
   const shareLink = useMemo(() => parseShareLink(shown), [shown]);
   const terms = useMemo(() => searchTerms(shown), [shown]);
-  const items = useMemo(() => (shareLink || terms.explicit ? [] : parseQuick(shown)), [shown, shareLink, terms.explicit]);
+  const items = useMemo(() => (shareLink || terms.explicit ? [] : parseQuick(shown, undefined, cur)), [shown, shareLink, terms.explicit, cur]);
   const data = useStore(s => s.data);
   // Search uses the text when it is a single short line.
   const query = !shareLink && !shown.includes('\n') && terms.query.length >= 2 && terms.query.length <= 60 ? terms.query : '';
@@ -67,7 +70,7 @@ export function QuickTell({ initial = '', shared = false, voice = false, onClose
   const plainNote = items.length === 1 && items[0].type !== 'bill' && !items[0].data.remindAt && !items[0].data.expiry;
   const open = (h: ReturnType<typeof searchVault>[number]) => { focusOn(h); onClose(); useStore.getState().go({ name: h.section } as Route); };
   const saveText = async (t: string) => {
-    const list = parseQuick(t);
+    const list = parseQuick(t, undefined, cur);
     if (!list.length) return;
     await useStore.getState().addQuick(list, shared ? 'share' : 'manual');
     useStore.getState().toast(`${list.length} saved — ${list.map(i => (i.type === 'bill' ? 'bill' : i.data.remindAt ? 'reminder' : 'note')).join(', ')}`);
@@ -91,7 +94,7 @@ export function QuickTell({ initial = '', shared = false, voice = false, onClose
     setText(t);
     setChanges(r.changes);
     resetVoice();
-    if (command === 'save' && !searchTerms(t).explicit && parseQuick(t).length) saveText(t);
+    if (command === 'save' && !searchTerms(t).explicit && parseQuick(t, undefined, cur).length) saveText(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listening, v.finals]);
   // Stop the mic when the box closes (deferred, so a remount in development doesn't cut it off).

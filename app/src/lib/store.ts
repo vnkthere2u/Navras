@@ -17,7 +17,7 @@ import { randomId } from './crypto';
 import { senderDomain, isPersonalMailDomain } from './ingest/extract';
 import { cleanSharedText } from './share';
 import { scheduleAll } from './notify';
-import { fetchNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
+import { fetchNavs, fetchPrevNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
 
 type Phase = 'loading' | 'welcome' | 'locked' | 'ready';
 
@@ -915,12 +915,12 @@ export const useStore = create<State>((set, get) => ({
     let mf = 0, eq = 0;
     const errors: string[] = [];
     let holdings = data.holdings;
-    try { const r = revalue(holdings, await fetchNavs(data.settings.relayUrl)); holdings = r.holdings; mf = r.updated; } catch (e: any) { errors.push(e.message); }
+    try { const [navs, prev] = await Promise.all([fetchNavs(data.settings.relayUrl), fetchPrevNavs(data.settings.relayUrl)]); const r = revalue(holdings, navs, prev); holdings = r.holdings; mf = r.updated; } catch (e: any) { errors.push(e.message); }
     try { const r = revalueEquity(holdings, await fetchEquity(data.settings.relayUrl)); holdings = r.holdings; eq = r.updated; } catch (e: any) { errors.push(e.message); }
     await get().update(d => {
       // Holdings may have changed while prices were downloading: apply prices by id.
       const byId = new Map(holdings.map(x => [x.id, x]));
-      d.holdings = d.holdings.map(x => { const n = byId.get(x.id); return n ? { ...x, price: n.price, pricedAt: n.pricedAt, prevPrice: n.prevPrice, prevPricedAt: n.prevPricedAt, schemeCode: n.schemeCode, symbol: n.symbol } : x; });
+      d.holdings = d.holdings.map(x => { const n = byId.get(x.id); return n ? { ...x, price: n.price, pricedAt: n.pricedAt, priceSrc: n.priceSrc, prevPrice: n.prevPrice, prevPricedAt: n.prevPricedAt, schemeCode: n.schemeCode, symbol: n.symbol } : x; });
       const latest = (pred: (x: Holding) => boolean) => d.holdings.filter(pred).map(x => isoDay(x.pricedAt) ?? '').sort().pop() || undefined;
       if (!errors.length || mf + eq) d.prices = { day: marketDay(), at: new Date().toISOString(), nav: latest(x => x.assetClass === 'mutual_fund'), eq: latest(x => x.assetClass !== 'mutual_fund' && !!x.isin) };
       recordHistory(d);
