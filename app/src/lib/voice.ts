@@ -18,6 +18,9 @@ export interface VoiceState {
   /** Words still being heard (may change). */
   interim: string;
   error?: string;
+  /** The mic (or the phone's dictation) is switched off for Navras; `help` says where to turn it on. */
+  blocked?: 'mic' | 'dictation';
+  help?: { where: string; steps: string[] };
   /** Bumped on every result so the UI can pulse. */
   tick: number;
 }
@@ -47,12 +50,61 @@ const join = (a: string[]) => a.join(' ').replace(/\s+/g, ' ').trim();
 const publish = (interim = '') => useVoice.setState(s => ({ finals: join([...committed, ...session]), interim: interim.trim(), tick: s.tick + 1 }));
 
 const ERRORS: Record<string, string> = {
-  'not-allowed': 'Microphone access is blocked for Navras. Allow it in the browser’s site settings.',
-  'service-not-allowed': 'This browser doesn’t allow voice input here.',
+  'not-allowed': 'The microphone is off for Navras.',
+  'service-not-allowed': 'Voice input is switched off on this device.',
   'audio-capture': 'No microphone was found.',
   network: 'The speech service on this phone is not reachable right now.',
   'language-not-supported': 'Voice input doesn’t support this phone’s language yet.'
 };
+
+const ua = () => (typeof navigator === 'undefined' ? '' : navigator.userAgent);
+const isIOS = () => /iPhone|iPad|iPod/.test(ua()) || (/Macintosh/.test(ua()) && typeof navigator !== 'undefined' && navigator.maxTouchPoints > 1);
+const installed = () => typeof window !== 'undefined' && (window.matchMedia?.('(display-mode: standalone)').matches || (navigator as any).standalone === true);
+
+/** Where this particular phone/browser keeps the switch, step by step. */
+export function micHelp(kind: 'mic' | 'dictation' = 'mic'): { where: string; steps: string[] } {
+  const host = typeof location === 'undefined' ? 'navras.org' : location.hostname;
+  if (isIOS()) {
+    if (kind === 'dictation') return { where: 'iPhone Settings', steps: ['Open Settings → General → Keyboard.', 'Turn on Enable Dictation.', 'Come back to Navras and tap the mic.'] };
+    return { where: 'iPhone Settings', steps: ['Open Settings → Apps → Safari (on older iPhones: Settings → Safari).', 'Tap Microphone and choose Allow (or Ask).', 'Also check Settings → Privacy & Security → Speech Recognition → Safari is on.', 'Come back to Navras and tap the mic.'] };
+  }
+  if (/SamsungBrowser/.test(ua())) return { where: 'Samsung Internet', steps: ['Open Samsung Internet → ☰ menu → Settings → Sites and downloads → Site permissions → Microphone.', `Tap ${host} and choose Allow.`, 'Come back to Navras.'] };
+  if (/Android/.test(ua())) {
+    if (installed()) return { where: 'Chrome settings', steps: ['Open the Chrome app → ⋮ (top right) → Settings → Site settings → Microphone.', `Under Blocked, tap ${host} → Allow.`, 'If Chrome itself is blocked there: phone Settings → Apps → Chrome → Permissions → Microphone → Allow.', 'Come back to Navras.'] };
+    return { where: 'this browser', steps: [`Tap the icon just left of ${host} in the address bar.`, 'Tap Permissions → Microphone → Allow (or Reset permissions).', 'Come back to this page.'] };
+  }
+  if (/Firefox/.test(ua())) return { where: 'Firefox', steps: ['Click the microphone/lock icon left of the address.', 'Remove the “Blocked” microphone permission.', 'Tap the mic again and choose Allow.'] };
+  return { where: 'this browser', steps: [`Click the icon just left of ${host} in the address bar.`, 'Set Microphone to Allow.', 'Tap the mic again.'] };
+}
+
+let watching = false;
+/** Once blocked, keep an eye on the permission: when it is turned on, start listening by itself. */
+async function watchPermission() {
+  if (watching || typeof document === 'undefined') return;
+  const q = (navigator as any).permissions?.query;
+  const retry = async () => {
+    const st = useVoice.getState();
+    if (!st.blocked || wanted) return;
+    if (!document.querySelector('[data-tell-box]')) return;          // the box was closed
+    const state = await micState();
+    if (state === 'granted') startVoice();
+  };
+  watching = true;
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') retry(); });
+  window.addEventListener('focus', () => { retry(); });
+  if (q) try { const ps = await (navigator as any).permissions.query({ name: 'microphone' }); ps.onchange = () => { if (ps.state === 'granted') retry(); }; } catch { /* not queryable */ }
+}
+
+/** 'granted' | 'denied' | 'prompt' | 'unknown' — without asking. */
+export async function micState(): Promise<string> {
+  try { const ps = await (navigator as any).permissions?.query({ name: 'microphone' }); return ps?.state ?? 'unknown'; } catch { return 'unknown'; }
+}
+
+function blockedBy(kind: 'mic' | 'dictation') {
+  finish(ERRORS[kind === 'mic' ? 'not-allowed' : 'service-not-allowed']);
+  useVoice.setState({ blocked: kind, help: micHelp(kind) });
+  watchPermission();
+}
 
 function finish(err?: string) {
   wanted = false;
@@ -92,6 +144,8 @@ function session_(): Rec {
   r.onerror = (e: any) => {
     const code = String(e?.error ?? '');
     if (code === 'no-speech' || code === 'aborted') return; // onend decides
+    if (code === 'not-allowed') return blockedBy('mic');
+    if (code === 'service-not-allowed') return blockedBy(isIOS() ? 'dictation' : 'mic');
     if (ERRORS[code]) finish(ERRORS[code]);
   };
   r.onend = () => {
@@ -116,15 +170,37 @@ export function startVoice(): boolean {
   committed = []; session = [];
   wanted = true;
   lastHeard = startedAt = Date.now();
-  useVoice.setState(s => ({ status: 'listening', finals: '', interim: '', error: undefined, tick: s.tick + 1 }));
+  useVoice.setState(s => ({ status: 'listening', finals: '', interim: '', error: undefined, blocked: undefined, help: undefined, tick: s.tick + 1 }));
   try { navigator.vibrate?.(12); } catch { /* no haptics */ }
-  try { rec = session_(); rec.start(); } catch { finish('Couldn’t start the microphone. Try again.'); return false; }
   timer = setInterval(() => {
     const st = useVoice.getState();
     const quiet = Date.now() - lastHeard;
     if (st.interim) return;
     if ((st.finals && quiet > QUIET_MS) || (!st.finals && Date.now() - startedAt > NOTHING_MS)) stopVoice();
   }, 500);
+  const go = () => {
+    if (!wanted) return;
+    lastHeard = startedAt = Date.now();
+    try { rec = session_(); rec.start(); } catch { finish('Couldn’t start the microphone. Try again.'); }
+  };
+  // iPhone only allows speech recognition straight from the tap, and asks for the mic itself.
+  if (isIOS() || !navigator.mediaDevices?.getUserMedia) { go(); return true; }
+  // Elsewhere, ask for the microphone first: this always brings up the browser's Allow prompt
+  // (the recogniser alone sometimes fails silently), and tells a refusal apart from other errors.
+  micState().then(async state => {
+    if (!wanted) return;
+    if (state === 'granted') return go();
+    if (state === 'denied') return blockedBy('mic');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach(t => t.stop());
+      go();
+    } catch (e: any) {
+      if (/NotAllowed|Security|Permission/i.test(String(e?.name ?? e))) blockedBy('mic');
+      else if (/NotFound|Overconstrained/i.test(String(e?.name ?? e))) finish(ERRORS['audio-capture']);
+      else go();
+    }
+  });
   return true;
 }
 
@@ -147,5 +223,5 @@ export function stopVoice() {
 export function resetVoice() {
   if (wanted || rec) finish();
   committed = []; session = [];
-  useVoice.setState({ status: 'idle', finals: '', interim: '', error: undefined });
+  useVoice.setState({ status: 'idle', finals: '', interim: '', error: undefined, blocked: undefined, help: undefined });
 }

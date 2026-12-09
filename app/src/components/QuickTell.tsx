@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquareText, ReceiptText, Bell, NotebookPen, Check, Repeat, Search, ChevronRight, Mic, Square, RotateCcw } from 'lucide-react';
+import { MessageSquareText, ReceiptText, Bell, NotebookPen, Check, Repeat, Search, ChevronRight, Mic, MicOff, Square, RotateCcw } from 'lucide-react';
 import { useVoice, startVoice, stopVoice, resetVoice } from '../lib/voice';
 import { resolveSpoken, voiceCommand, searchTerms, type SpokenChange } from '../lib/ingest/spoken';
 import { searchVault, focusOn } from '../lib/search';
@@ -117,7 +117,14 @@ export function QuickTell({ initial = '', shared = false, voice = false, onClose
           {listening ? <Square size={14} fill="currentColor" /> : <Mic size={18} strokeWidth={1.9} />}
         </button>
       </div>
-      {v.status === 'error' && v.error && <div className="mt-1.5 text-[12px] font-semibold text-[#B3261E]">{v.error}</div>}
+      {v.status === 'error' && v.blocked && v.help ? (
+        <div className="mt-2 rounded-2xl bg-[#FFE4DC] p-3" role="alert">
+          <div className="flex items-center gap-2 text-[13.5px] font-bold"><MicOff size={16} /> {v.blocked === 'dictation' ? 'Dictation is off on this phone' : 'The microphone is off for Navras'}</div>
+          <div className="mt-0.5 text-[12px] text-[#3d352f]">Turn it on in {v.help.where} — listening starts by itself once it’s on:</div>
+          <ol className="mt-1.5 list-decimal space-y-1 pl-5 text-[12.5px] leading-snug">{v.help.steps.map((t, i) => <li key={i}>{t}</li>)}</ol>
+          <Button full className="mt-2.5" onClick={speak}><Mic size={15} /> Try again</Button>
+        </div>
+      ) : v.status === 'error' && v.error ? <div className="mt-1.5 text-[12px] font-semibold text-[#B3261E]">{v.error}</div> : null}
       {shareLink && (
         <div className="mt-3 rounded-2xl bg-[#CBE4DD] p-3">
           <div className="text-[13.5px] font-bold">A shared Navras link</div>

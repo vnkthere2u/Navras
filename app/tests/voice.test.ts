@@ -116,12 +116,57 @@ describe('recogniser wrapper', () => {
     expect(v.useVoice.getState().finals).toBe('pay rent 25000 on 5th');
     v.resetVoice();
   });
-  it('a blocked microphone is reported', async () => {
+  it('a refusal from the recogniser shows where to turn the mic on', async () => {
     const v = await import('../src/lib/voice');
     v.startVoice();
     FakeRec.last.onerror?.({ error: 'not-allowed' });
-    expect(v.useVoice.getState()).toMatchObject({ status: 'error' });
-    expect(v.useVoice.getState().error).toMatch(/Microphone access is blocked/);
+    expect(v.useVoice.getState()).toMatchObject({ status: 'error', blocked: 'mic' });
+    expect(v.useVoice.getState().help?.steps.length).toBeGreaterThan(1);
+  });
+  it('asks for the mic first; if already blocked it explains and starts by itself once allowed', async () => {
+    const perm: any = { state: 'denied', onchange: null };
+    const listeners: Record<string, () => void> = {};
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/140 Mobile', languages: ['en-IN'], language: 'en-IN', maxTouchPoints: 5,
+      permissions: { query: async () => perm }, mediaDevices: { getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop() {} }] })) } });
+    vi.stubGlobal('document', { visibilityState: 'visible', querySelector: () => ({}), addEventListener: (n: string, f: () => void) => { listeners[n] = f; } });
+    (globalThis as any).addEventListener = (n: string, f: () => void) => { listeners['w' + n] = f; };
+    (globalThis as any).matchMedia = () => ({ matches: false });
+    const v = await import('../src/lib/voice');
+    const before = FakeRec.count;
+    v.startVoice();
+    await new Promise(r => setTimeout(r, 0));
+    expect(v.useVoice.getState()).toMatchObject({ status: 'error', blocked: 'mic' });
+    expect(v.useVoice.getState().help).toMatchObject({ where: 'this browser' });
+    expect(v.useVoice.getState().help!.steps[0]).toMatch(/left of/);
+    expect(FakeRec.count).toBe(before); // never started against a blocked mic
+    // The user allows it in settings and comes back.
+    perm.state = 'granted';
+    perm.onchange?.();
+    await new Promise(r => setTimeout(r, 5));
+    expect(v.useVoice.getState()).toMatchObject({ status: 'listening', blocked: undefined });
+    expect(FakeRec.count).toBe(before + 1);
+    v.resetVoice();
+    // First time ever (state "prompt"): the browser's Allow prompt is raised before listening.
+    perm.state = 'prompt';
+    v.startVoice();
+    await new Promise(r => setTimeout(r, 5));
+    expect((navigator as any).mediaDevices.getUserMedia).toHaveBeenCalledWith({ audio: true });
+    expect(v.useVoice.getState().status).toBe('listening');
+    v.resetVoice();
+    vi.unstubAllGlobals();
+  });
+  it('installed app on Android points to Chrome site settings; iPhone to Safari settings', async () => {
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/140 Mobile', maxTouchPoints: 5 });
+    (globalThis as any).matchMedia = (q: string) => ({ matches: /standalone/.test(q) });
+    let v = await import('../src/lib/voice');
+    expect(v.micHelp().steps.join(' ')).toMatch(/Chrome app → ⋮ .*Site settings → Microphone/);
+    vi.resetModules();
+    vi.stubGlobal('navigator', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) Safari/604.1', maxTouchPoints: 5 });
+    v = await import('../src/lib/voice');
+    expect(v.micHelp().steps[0]).toMatch(/Settings → Apps → Safari/);
+    expect(v.micHelp('dictation').steps.join(' ')).toMatch(/Enable Dictation/);
+    vi.unstubAllGlobals();
+    (globalThis as any).matchMedia = undefined;
   });
   it('without speech recognition it says so', async () => {
     delete (globalThis as any).webkitSpeechRecognition;
