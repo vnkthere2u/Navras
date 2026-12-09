@@ -36,7 +36,7 @@ export function Today() {
   const syncing = useStore(s => s.syncing);
   const update = useStore(s => s.update);
   const [wishId, setWishId] = useState<string | null>(null);
-  const [tell, setTell] = useState(false);
+  const [tell, setTell] = useState<false | 'text' | 'voice'>(false);
   const [install, setInstall] = useState(false);
   const sos = useSos();
   const t = todayIso();
@@ -176,7 +176,7 @@ export function Today() {
           </div>
         )}
 
-        <TellBar onOpen={() => setTell(true)} />
+        <TellBar onOpen={voice => setTell(voice ? 'voice' : 'text')} />
 
         {/* Medicines that are due now (time passed, not yet taken) */}
         {medsLeft.length > 0 && (
@@ -301,7 +301,7 @@ export function Today() {
         ))}
         <div className="pt-1 text-center text-[10.5px] tracking-wide text-[#191714]/25">Created by Vinayak</div>
       </div>
-      {tell && <QuickTell onClose={() => setTell(false)} />}
+      {tell && <QuickTell voice={tell === 'voice'} onClose={() => setTell(false)} />}
       {wishId && data.people.find(p => p.id === wishId) && <WishSheet person={data.people.find(p => p.id === wishId)!} onClose={() => setWishId(null)} />}
     </div>
   );

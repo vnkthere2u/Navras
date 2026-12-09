@@ -1,5 +1,7 @@
-import { useMemo, useState } from 'react';
-import { MessageSquareText, ReceiptText, Bell, NotebookPen, Check, Repeat, Search, ChevronRight } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { MessageSquareText, ReceiptText, Bell, NotebookPen, Check, Repeat, Search, ChevronRight, Mic, Square, RotateCcw } from 'lucide-react';
+import { useVoice, startVoice, stopVoice, resetVoice } from '../lib/voice';
+import { resolveSpoken, voiceCommand, searchTerms, type SpokenChange } from '../lib/ingest/spoken';
 import { searchVault, focusOn } from '../lib/search';
 import { parseShareLink } from '../lib/sharelink';
 import { receiveShare } from '../lib/receive';
@@ -38,27 +40,84 @@ export const searchExampleNow = (offset = 0) => SEARCH_EXAMPLES[(hourIndex() + o
 const hourIndex = () => Math.floor(Date.now() / 3.6e6);
 export const exampleNow = (offset = 0) => EXAMPLES[(hourIndex() + offset) % EXAMPLES.length];
 
+const CHANGE_LABEL: Record<SpokenChange['what'], string> = { time: 'Time', date: 'Date', amount: 'Amount', repeat: 'Repeat', words: 'Changed', item: 'Item' };
+
 /** "Tell Navras": type (or share from WhatsApp) plain instructions; see what was understood; save. */
-export function QuickTell({ initial = '', shared = false, onClose }: { initial?: string; shared?: boolean; onClose: () => void }) {
+export function QuickTell({ initial = '', shared = false, voice = false, onClose }: { initial?: string; shared?: boolean; voice?: boolean; onClose: () => void }) {
   const [text, setText] = useState(initial);
-  const shareLink = useMemo(() => parseShareLink(text), [text]);
-  const items = useMemo(() => (shareLink ? [] : parseQuick(text)), [text, shareLink]);
+  const [changes, setChanges] = useState<SpokenChange[]>([]);
+  const v = useVoice();
+  const base = useRef(initial);
+  const listening = v.status === 'listening';
+  // While speaking, the box shows what was typed before plus the spoken instruction, corrections applied.
+  const live = useMemo(() => {
+    const raw = `${v.finals} ${v.interim}`.trim();
+    if (!raw) return null;
+    const r = resolveSpoken(voiceCommand(raw).said);
+    return { text: [base.current.trim(), r.text].filter(Boolean).join('\n'), changes: r.changes };
+  }, [v.finals, v.interim]);
+  const shown = live ? live.text : text;
+  const shareLink = useMemo(() => parseShareLink(shown), [shown]);
+  const terms = useMemo(() => searchTerms(shown), [shown]);
+  const items = useMemo(() => (shareLink || terms.explicit ? [] : parseQuick(shown)), [shown, shareLink, terms.explicit]);
   const data = useStore(s => s.data);
   // Search uses the text when it is a single short line.
-  const query = !shareLink && !text.includes('\n') && text.trim().length >= 2 && text.trim().length <= 60 ? text.trim() : '';
+  const query = !shareLink && !shown.includes('\n') && terms.query.length >= 2 && terms.query.length <= 60 ? terms.query : '';
   const hits = useMemo(() => (query ? searchVault(data, query) : []), [data, query]);
   const plainNote = items.length === 1 && items[0].type !== 'bill' && !items[0].data.remindAt && !items[0].data.expiry;
   const open = (h: ReturnType<typeof searchVault>[number]) => { focusOn(h); onClose(); useStore.getState().go({ name: h.section } as Route); };
-  const save = async () => {
-    if (!items.length) return;
-    await useStore.getState().addQuick(items, shared ? 'share' : 'manual');
-    useStore.getState().toast(`${items.length} saved — ${items.map(i => (i.type === 'bill' ? 'bill' : i.data.remindAt ? 'reminder' : 'note')).join(', ')}`);
+  const saveText = async (t: string) => {
+    const list = parseQuick(t);
+    if (!list.length) return;
+    await useStore.getState().addQuick(list, shared ? 'share' : 'manual');
+    useStore.getState().toast(`${list.length} saved — ${list.map(i => (i.type === 'bill' ? 'bill' : i.data.remindAt ? 'reminder' : 'note')).join(', ')}`);
     onClose();
   };
+  const save = () => saveText(shown);
+  const speak = () => {
+    if (listening) return stopVoice();
+    base.current = text;
+    setChanges([]);
+    startVoice();
+  };
+  // "… save it" / "… that's all" spoken at the end.
+  useEffect(() => { if (listening && voiceCommand(v.finals).command) stopVoice(); }, [listening, v.finals]);
+  // When listening stops, the spoken words become ordinary text that can be edited or spoken over again.
+  useEffect(() => {
+    if (listening || !v.finals) return;
+    const { said, command } = voiceCommand(v.finals);
+    const r = resolveSpoken(said);
+    const t = [base.current.trim(), r.text].filter(Boolean).join('\n');
+    setText(t);
+    setChanges(r.changes);
+    resetVoice();
+    if (command === 'save' && !searchTerms(t).explicit && parseQuick(t).length) saveText(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listening, v.finals]);
+  // Stop the mic when the box closes (deferred, so a remount in development doesn't cut it off).
+  useEffect(() => () => { setTimeout(() => { if (!document.querySelector('[data-tell-box]')) resetVoice(); }, 0); }, []);
+  const shownChanges = live ? live.changes : changes;
   return (
     <Sheet open onClose={onClose} title={shared ? 'Shared to Navras' : 'Tell Navras'}>
       <p className="mb-2 text-[12.5px] text-[#6E675D]"><b>Add</b> one thing per line, e.g. “{exampleNow(1)}”, “{exampleNow(5)}”. <b>Search</b> anything you have: “{searchExampleNow()}”, “{searchExampleNow(3)}”, a name or a number.</p>
-      <textarea autoFocus className="field min-h-[96px] text-[15px]" placeholder="Add or search… (or use the mic on your keyboard)" value={text} onChange={e => setText(e.target.value)} />
+      {listening && (
+        <div className="mb-2 rounded-2xl bg-[#191714] px-3.5 py-2.5 text-white" aria-live="polite">
+          <div className="flex items-center gap-2 text-[11.5px] font-semibold text-white/70">
+            <span className="relative flex h-2.5 w-2.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#FF8A65] opacity-75" /><span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#FF8A65]" /></span>
+            Listening
+          </div>
+          <div className="mt-1 min-h-[22px] text-[15px] leading-snug">
+            {v.finals || v.interim ? <>{v.finals} <span className="italic text-white/55">{v.interim}</span></> : <span className="text-white/45">…</span>}
+          </div>
+        </div>
+      )}
+      <div className="relative" data-tell-box>
+        <textarea autoFocus={!voice} readOnly={listening} className="field min-h-[96px] pr-14 text-[15px]" placeholder="Add or search…" value={shown} onChange={e => { setText(e.target.value); setChanges([]); }} />
+        <button type="button" onClick={speak} aria-label={listening ? 'Stop listening' : 'Speak'} className={`pressable absolute bottom-2.5 right-2.5 grid h-10 w-10 place-items-center rounded-full ${listening ? 'bg-[#E5533D] text-white shadow-[0_0_0_6px_rgba(229,83,61,.18)]' : 'bg-[#191714] text-white'}`}>
+          {listening ? <Square size={14} fill="currentColor" /> : <Mic size={18} strokeWidth={1.9} />}
+        </button>
+      </div>
+      {v.status === 'error' && v.error && <div className="mt-1.5 text-[12px] font-semibold text-[#B3261E]">{v.error}</div>}
       {shareLink && (
         <div className="mt-3 rounded-2xl bg-[#CBE4DD] p-3">
           <div className="text-[13.5px] font-bold">A shared Navras link</div>
@@ -66,7 +125,7 @@ export function QuickTell({ initial = '', shared = false, onClose }: { initial?:
           <Button full className="mt-2" onClick={async () => { if (await receiveShare(shareLink)) onClose(); }}>Open shared item</Button>
         </div>
       )}
-      {query && (
+      {query && (hits.length > 0 || !items.length || plainNote) && (
         <div className="mt-3">
           <div className="mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-[#6E675D]"><Search size={13} /> {hits.length ? `${hits.length}${hits.length === 40 ? '+' : ''} found` : 'Nothing found'}</div>
           {hits.length > 0 && (
@@ -89,6 +148,13 @@ export function QuickTell({ initial = '', shared = false, onClose }: { initial?:
       {items.length > 0 && !(plainNote && hits.length) && (
         <div className="mt-3 space-y-2">
           <div className="text-[12px] font-semibold text-[#6E675D]">{query && hits.length ? 'Or add this' : 'Navras understood'}</div>
+          {shownChanges.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {shownChanges.slice(-4).map((c, i) => (
+                <span key={i} className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-[#FBE7C6] px-2 py-0.5 text-[11.5px] font-semibold"><RotateCcw size={11} /> {CHANGE_LABEL[c.what]}{c.what === 'item' ? ` ${c.to}` : ` → ${c.to}`}</span>
+              ))}
+            </div>
+          )}
           {items.map((it, i) => {
             const Icon = it.type === 'bill' ? ReceiptText : it.data.remindAt ? Bell : NotebookPen;
             const when = it.type === 'bill' ? it.data.dueDate : it.data.expiry ?? it.data.remindAt;
@@ -111,20 +177,24 @@ export function QuickTell({ initial = '', shared = false, onClose }: { initial?:
         </div>
       )}
       {shareLink ? null : plainNote && hits.length ? (
-        <button onClick={save} className="mt-3 w-full text-center text-[12.5px] font-semibold text-[#6E675D] underline">Save “{text.trim()}” as a note instead</button>
+        <button onClick={save} className="mt-3 w-full text-center text-[12.5px] font-semibold text-[#6E675D] underline">Save “{shown.trim()}” as a note instead</button>
       ) : (
-        <Button full className="mt-4" disabled={!items.length} onClick={save}><Check size={16} /> Save {items.length > 1 ? `all ${items.length}` : ''}</Button>
+        <Button full className="mt-4" disabled={!items.length || listening} onClick={save}><Check size={16} /> Save {items.length > 1 ? `all ${items.length}` : ''}</Button>
       )}
     </Sheet>
   );
 }
 
-export function TellBar({ onOpen }: { onOpen: () => void }) {
+export function TellBar({ onOpen }: { onOpen: (voice?: boolean) => void }) {
   return (
-    <button onClick={onOpen} className="pressable flex w-full items-center gap-3 rounded-[22px] bg-white px-4 py-3.5 text-left shadow-[0_10px_28px_-20px_rgba(80,50,30,.35)]">
-      <MessageSquareText size={19} strokeWidth={1.7} />
-      <span className="min-w-0 flex-1 truncate text-[14px] text-[#6E675D]">Add or search… “{hourIndex() % 2 ? exampleNow() : searchExampleNow()}”</span>
-      <Search size={16} strokeWidth={1.8} className="shrink-0 text-[#9A9183]" />
-    </button>
+    <div className="flex w-full items-center rounded-[22px] bg-white shadow-[0_10px_28px_-20px_rgba(80,50,30,.35)]">
+      <button onClick={() => onOpen(false)} className="pressable flex min-w-0 flex-1 items-center gap-3 py-3.5 pl-4 pr-2 text-left">
+        <MessageSquareText size={19} strokeWidth={1.7} className="shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-[14px] text-[#6E675D]">Add or search… “{hourIndex() % 2 ? exampleNow() : searchExampleNow()}”</span>
+      </button>
+      <button aria-label="Speak to Navras" onClick={() => { startVoice(); onOpen(true); }} className="pressable mr-2 grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#191714] text-white">
+        <Mic size={18} strokeWidth={1.9} />
+      </button>
+    </div>
   );
 }
