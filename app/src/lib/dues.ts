@@ -37,7 +37,9 @@ export const variableAmount = (b: Bill) =>
 /** A newer bill from the same payee (the next cycle that actually arrived). */
 export function newerBill(b: Bill, bills: Bill[]): Bill | undefined {
   if (!b.dueDate) return undefined;
-  return bills.find(x => x !== b && x.id !== b.id && x.dueDate && x.dueDate > b.dueDate! && samePayee(x, b));
+  return bills.find(x => x !== b && x.id !== b.id && samePayee(x, b) &&
+    // a later due date, or — when the email had no due date — received after this one
+    (x.dueDate ? x.dueDate > b.dueDate! : !!x.createdAt && !!b.createdAt && x.createdAt > b.createdAt));
 }
 
 export interface BillDue {
@@ -77,7 +79,7 @@ export function billCalendar(b: Bill, bills: Bill[], from: string, to: string): 
   if (!b.dueDate) return [];
   const rep = b.recurring && b.recurring !== 'none' ? b.recurring : undefined;
   const next = newerBill(b, bills);
-  const until = [b.until, next ? addDays(next.dueDate!, -1) : undefined].filter((x): x is string => !!x).sort()[0];
+  const until = [b.until, next ? addDays(next.dueDate ?? next.createdAt.slice(0, 10), -1) : undefined].filter((x): x is string => !!x).sort()[0];
   return occurrences(b.dueDate, rep, from, to, 60, until);
 }
 

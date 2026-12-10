@@ -88,3 +88,20 @@ describe('subscriptions: per-month total counts the same subscriptions everywher
     expect(snapshot(v).subsMonthly).toBe(649);
   });
 });
+
+describe('the newer CESC bill had no due date in its email', () => {
+  const older = bill({ payee: 'CESC ebill', category: 'utility', amount: 3257, dueDate: '2026-11-12', paid: true, recurring: 'monthly', createdAt: '2026-11-02T10:00:00Z' });
+  const newer = bill({ payee: 'CESC ebill', category: 'utility', amount: 2380, paid: true, createdAt: '2026-12-02T10:00:00Z' });
+  const v = vault([older, newer]);
+  it('received later = next cycle: no “Pay CESC ₹3,257” anywhere', () => {
+    expect(billDues(v.bills, T, '2026-12-13', T)).toEqual([]);
+    expect(amountsFor(buildTimeline(v, 30), /CESC/)).toEqual([]);
+    expect(snapshot(v).dueWeekBy).toEqual({});
+    expect(planNotifications(v, 7).filter(n => /CESC/.test(n.title))).toEqual([]);
+    expect(buildTimeline(v, 60, '2026-11-01', true).filter(i => /CESC/.test(i.title)).map(i => i.amount)).toEqual([3257]);
+  });
+  it('an old bill that arrives late does not cancel the newer cycle', () => {
+    const late = bill({ payee: 'CESC ebill', amount: 2100, dueDate: '2026-10-12', paid: true, createdAt: '2026-12-03T10:00:00Z' });
+    expect(billDues([older, late], T, '2026-12-13', T).map(x => x.amount)).toEqual([3257]);
+  });
+});

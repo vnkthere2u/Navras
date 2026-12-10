@@ -22,7 +22,8 @@ export function Bills() {
   const [open, setOpen] = useState<Bill | null>(() => takeFocus(useStore.getState().data.bills));
   const meta = section('bills');
   const due = bills.filter(b => !b.paid).sort((a, b) => (a.dueDate ?? '9').localeCompare(b.dueDate ?? '9'));
-  const paid = bills.filter(b => b.paid);
+  // Newest first, so the latest bill of each payee is on top.
+  const paid = bills.filter(b => b.paid).sort((a, b) => (b.dueDate ?? b.createdAt.slice(0, 10)).localeCompare(a.dueDate ?? a.createdAt.slice(0, 10)));
   // Next cycles of paid repeating bills (no bill for them yet) — the same ones Today shows.
   const expected = billDues(bills, todayIso(), addDays(todayIso(), 31)).filter(x => x.expected);
   const list = tab === 'due' ? due : paid;
@@ -50,7 +51,7 @@ export function Bills() {
                 const d = daysUntil(b.dueDate);
                 return (
                   <LedgerRow key={b.id} onClick={() => setOpen(b)} name={b.payee}
-                    detail={<>{b.category} · {b.paid ? 'paid' : b.dueDate ? (d! < 0 ? <span className="!text-[#B4441C]">overdue</span> : relDay(b.dueDate)) : <span className="!text-[#B4441C]">no due date</span>}</>}
+                    detail={<>{b.category} · {b.paid ? `paid · ${b.dueDate ? `due ${shortDate(b.dueDate)}` : `received ${shortDate(b.createdAt.slice(0, 10))}`}` : b.dueDate ? (d! < 0 ? <span className="!text-[#B4441C]">overdue</span> : relDay(b.dueDate)) : <span className="!text-[#B4441C]">no due date</span>}</>}
                     tag={b.source.sample ? <SampleTag /> : undefined}
                     amount={<Amt amount={b.amount} currency={b.currency} />} amountClass={!b.paid && d != null && d < 0 ? 'text-[#B4441C]' : undefined} />
                 );
@@ -82,7 +83,7 @@ export function Bills() {
         <DetailSheet open onClose={() => setOpen(null)} title={open.payee}
           rows={[
             ['Amount', <Amt inline amount={open.amount} currency={open.currency} />],
-            ['Due date', open.dueDate ? longDate(open.dueDate) : 'Not found in the email'], ['Category', <span className="capitalize">{open.category}</span>], ['Repeats', open.recurring], ['Reference', open.reference]
+            ['Due date', open.dueDate ? longDate(open.dueDate) : 'Not found in the email'], ['Received', open.createdAt ? longDate(open.createdAt.slice(0, 10)) : undefined], ['Category', <span className="capitalize">{open.category}</span>], ['Repeats', open.recurring], ['Reference', open.reference]
           ]}
           source={open.source}
           move={{ type: 'bill', id: open.id, current: 'bills' }}
