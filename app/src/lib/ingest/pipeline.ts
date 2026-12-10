@@ -157,6 +157,36 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     }
   }
 
+  // 2a. A receipt's email body is its own summary ("Amount paid AED 74.00", "Dec 10, 2026–Jan 10, 2027").
+  //     When a PDF was read as a subscription, the body's figures win and the PDF only fills gaps —
+  //     invoice PDFs list pre-tax line amounts and lay periods out in columns.
+  //     And when the body is plainly a complete subscription receipt, a PDF read as a bill is the same
+  //     payment: the subscription is what this mail is about.
+  const pdfDrafts = drafts.filter(d => !d.locked);
+  const bodyText = pdfDrafts.length ? (m.text.length > 200 || !m.html ? m.text : htmlToText(m.html)) : '';
+  const bodySub = bodyText ? extractGeneric(m.from, m.subject, bodyText, m.date, forced) : undefined;
+  if (bodySub?.entity.type === 'subscription' && !bodySub.missing?.length && pdfDrafts.length === drafts.length && drafts.every(d => d.entity.type === 'bill' && d.missing?.length)) {
+    const docText = drafts[0].docText;
+    drafts.length = 0;
+    push('subscriptions', bodySub.summary, bodySub.confidence, 'subscription', bodySub.entity.data, { missing: [], docText });
+  }
+  if (drafts.some(d => d.entity.type === 'subscription')) {
+    const g = bodyText ? extractGeneric(m.from, m.subject, bodyText, m.date, 'subscriptions') : undefined;
+    if (g?.entity.type === 'subscription') {
+      const bd = g.entity.data;
+      for (const d of drafts) {
+        if (d.entity.type !== 'subscription') continue;
+        const x = d.entity.data;
+        if (bd.amount != null) { x.amount = bd.amount; x.currency = bd.currency; }
+        if (bd.validTill && (!bd.validEstimated || !x.validTill)) { x.validTill = bd.validTill; x.renewsOn = bd.renewsOn; x.validEstimated = bd.validEstimated; }
+        if (bd.cycle && bd.cycle !== 'unknown') x.cycle = bd.cycle;
+        for (const k of ['plan', 'lastCharged'] as const) if (bd[k] && !x[k]) x[k] = bd[k];
+        d.missing = (['amount', 'validTill'] as const).filter(k => x[k] == null);
+        if (!d.missing.length) { d.note = undefined; d.confidence = Math.max(d.confidence, 0.85); }
+      }
+    }
+  }
+
   // 2b. Spreadsheet attachments (broker holdings exports)
   for (const a of m.attachments) {
     if (!/\.(xlsx|csv)$/i.test(a.filename)) continue;

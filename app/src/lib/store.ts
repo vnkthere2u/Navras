@@ -1,4 +1,4 @@
-import { samePayee } from './dues';
+import { samePayee, payeeKey } from './dues';
 import { create } from 'zustand';
 import { sameTrip, mergeTrip, parseFlightBooking, bookingToTrip, PARSER_V } from './ingest/flights';
 import { parseTrainTicket, TRAIN_V } from './ingest/trains';
@@ -15,7 +15,7 @@ import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
 import { lastStats, registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
-import { senderDomain, isPersonalMailDomain } from './ingest/extract';
+import { senderDomain, isPersonalMailDomain, addCycle } from './ingest/extract';
 import { cleanSharedText } from './share';
 import { scheduleAll } from './notify';
 import { fetchNavs, fetchPrevNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
@@ -91,6 +91,33 @@ type Change = Omit<UpdateEntry, 'id' | 'at' | 'from'>;
 const ORDER_LABEL: Record<string, string> = { ordered: 'Ordered', shipped: 'Shipped', out_for_delivery: 'Out for delivery', delivered: 'Delivered', cancelled: 'Cancelled', returned: 'Returned', refunded: 'Refunded', delayed: 'Delayed' };
 const amtDue = (amount?: number, cur?: string, due?: string, word = 'due') => [amount != null ? fmtMoney(amount, cur ?? 'INR') : '', due ? `${word} ${shortDate(due)}` : ''].filter(Boolean).join(' · ') || undefined;
 
+/** The subscription a receipt belongs to: same service, whatever the spelling ("Anthropic, PBC" = "Anthropic"). */
+export const sameSubscription = (d: VaultData, merchant: string) =>
+  d.subscriptions.find(s => s.merchant.toLowerCase() === merchant.toLowerCase()) ?? d.subscriptions.find(s => payeeKey(s.merchant) === payeeKey(merchant));
+
+/** Mail about something you already track (a renewal, a new cycle, a statement) updates it on its own:
+ *  you said yes to it once. Gaps a renewal can leave are filled from what is already known. */
+export function knownItem(d: VaultData, p: PendingItem): boolean {
+  if (p.locked) return false;
+  const e = p.entity.data;
+  if (p.entity.type === 'subscription') {
+    const s = sameSubscription(d, String(e.merchant ?? ''));
+    if (!s) return false;
+    if (e.amount == null && s.amount != null) { e.amount = s.amount; e.currency = s.currency; }
+    const cycle = e.cycle && e.cycle !== 'unknown' ? e.cycle : s.cycle;
+    if (!e.validTill && cycle && cycle !== 'unknown') {
+      const from = e.lastCharged ?? p.source.receivedAt?.slice(0, 10);
+      const till = from ? addCycle(from, cycle) : undefined;
+      if (till) { e.validTill = till; e.renewsOn = e.active === false ? undefined : till; e.validEstimated = true; e.cycle = cycle; }
+    }
+    return e.validTill != null;
+  }
+  if (p.missing?.length) return false;
+  if (p.entity.type === 'bill') return d.bills.some(b => samePayee(b, { payee: String(e.payee ?? ''), reference: e.reference }));
+  if (p.entity.type === 'card') return d.cards.some(c => !!c.institution && !!e.institution && c.institution.toLowerCase() === String(e.institution).toLowerCase() && !!c.last4 && !!e.last4 && (c.last4.endsWith(e.last4) || e.last4.endsWith(c.last4)));
+  return false;
+}
+
 /** Pending draft → typed collection item. Returns what changed, for the Updates history. */
 export function commit(d: VaultData, p: PendingItem): Change | undefined {
   const base = { id: randomId(), source: p.source, createdAt: new Date().toISOString() };
@@ -133,11 +160,21 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
       break;
     }
     case 'subscription': {
-      const existing = d.subscriptions.find(s => s.merchant.toLowerCase() === String(e.merchant).toLowerCase());
-      if (existing) Object.assign(existing, Object.fromEntries(Object.entries(e).filter(([, v]) => v != null)));
+      const existing = sameSubscription(d, String(e.merchant ?? ''));
+      // A renewal: the paid period moved forward. The old period is kept in history.
+      const renewed = !!existing && !!e.validTill && (!existing.validTill || e.validTill > existing.validTill);
+      const prev = existing ? { from: existing.lastCharged, to: existing.validTill, amount: existing.amount, currency: existing.currency } : undefined;
+      if (existing) {
+        if (renewed && prev?.to) existing.history = [prev, ...(existing.history ?? [])].slice(0, 36);
+        const keepName = existing.merchant;
+        Object.assign(existing, Object.fromEntries(Object.entries(e).filter(([, v]) => v != null)), { source: p.source });
+        existing.merchant = keepName;
+        if (renewed && e.validEstimated !== true) existing.validEstimated = false;
+      }
       else d.subscriptions.push({ ...base, cycle: 'unknown', active: true, ...e } as Subscription);
       const sb = existing ?? d.subscriptions[d.subscriptions.length - 1];
-      C(existing ? 'changed' : 'new', 'subscriptions', sb.id, existing ? `${sb.merchant} subscription updated` : `New subscription: ${sb.merchant}`, amtDue(sb.amount, sb.currency, sb.renewsOn, 'renews'));
+      if (renewed) C('changed', 'subscriptions', sb.id, `${sb.merchant} renewed`, [sb.amount != null ? `${fmtMoney(sb.amount, sb.currency ?? 'INR')} paid` : '', sb.validTill ? `valid till ${shortDate(sb.validTill)}` : '', prev?.to ? `previous period ended ${shortDate(prev.to)}` : ''].filter(Boolean).join(' · '));
+      else C(existing ? 'changed' : 'new', 'subscriptions', sb.id, existing ? `${sb.merchant} subscription updated` : `New subscription: ${sb.merchant}`, amtDue(sb.amount, sb.currency, sb.renewsOn, 'renews'));
       break;
     }
     case 'holding': {
@@ -242,6 +279,7 @@ function applyResult(d: VaultData, r: IngestResult, mailboxId?: string) {
   if (r.ignoredItems?.length) parkIgnored(d, r.ignoredItems);
   // New senders (and share-sheet files) wait in the review tray until the user confirms.
   for (const p of r.items) {
+    if (knownItem(d, p)) { const c = commit(d, p); if (c) addUpdate(d, c, p.source.sender); continue; }
     if (!d.pending.some(x => x.source.messageId && x.source.messageId === p.source.messageId && x.summary === p.summary)) {
       d.pending.unshift(p);
       if (!p.locked) addUpdate(d, { kind: 'review', route: 'inbox', title: `Waiting for you in Review: ${p.summary}`, detail: 'New sender: tap to keep or ignore' }, p.source.sender);
@@ -287,6 +325,27 @@ function recordHistory(d: VaultData) {
 }
 
 /** Mark mailboxes that normally deliver but went quiet (forwarding may have been disabled). */
+/** Items already waiting in Review that turn out to be about something you track (a renewal that
+ *  arrived before this rule existed) are applied, and leave Review. Returns how many. */
+export function settleKnownPending(d: VaultData): number {
+  let n = 0;
+  for (const p of [...d.pending]) {
+    if (p.entity.type === 'subscription') {
+      // Invoice PDFs list the pre-tax line amount; when the document also shows the amount you already
+      // pay (the total), that is the amount.
+      const s = sameSubscription(d, String(p.entity.data.merchant ?? ''));
+      if (s?.amount != null && p.entity.data.amount !== s.amount && p.docText?.includes(s.amount.toFixed(2))) { p.entity.data.amount = s.amount; p.entity.data.currency = s.currency; }
+    }
+    if (!knownItem(d, p)) continue;
+    const c = commit(d, p);
+    if (c) addUpdate(d, c, p.source.sender);
+    d.pending = d.pending.filter(x => x !== p);
+    n++;
+  }
+  return n;
+}
+const settleLater = (get: () => State) => setTimeout(() => { if (settleKnownPending(structuredClone(get().data))) get().update(d => { settleKnownPending(d); }); }, 700);
+
 function healthCheck(d: VaultData) {
   const now = Date.now();
   for (const m of d.mailboxes) {
@@ -376,6 +435,7 @@ export const useStore = create<State>((set, get) => ({
     setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
     setTimeout(() => get().repairPush().catch(() => {}), 3000);
     setTimeout(() => get().syncDevices().catch(() => {}), 800);
+    settleLater(get);
     return true as const;
   },
 
@@ -397,6 +457,7 @@ export const useStore = create<State>((set, get) => ({
       setTimeout(() => get().syncAll(true).catch(() => {}), 400);
       setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
       setTimeout(() => get().rereadTickets().catch(() => {}), 2500);
+      settleLater(get);
       setTimeout(() => get().repairPush().catch(() => {}), 3000);
       setTimeout(() => get().syncDevices().catch(() => {}), 800);
       return true;

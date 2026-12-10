@@ -88,6 +88,8 @@ export interface Subscription extends Base {
   renewsOn?: string;
   store?: 'google_play' | 'app_store' | 'direct';
   active: boolean;
+  /** Earlier paid periods, newest first (kept when a renewal arrives). */
+  history?: { from?: string; to?: string; amount?: number; currency?: string }[];
 }
 
 export interface Holding extends Base {

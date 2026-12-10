@@ -392,7 +392,7 @@ export interface Extracted {
   missing?: string[];
 }
 
-const addCycle = (iso: string, cycle: string) => {
+export const addCycle = (iso: string, cycle: string) => {
   const d = new Date(iso.slice(0, 10) + 'T00:00:00Z');
   if (cycle === 'weekly') d.setUTCDate(d.getUTCDate() + 7);
   else if (cycle === 'monthly') d.setUTCMonth(d.getUTCMonth() + 1);

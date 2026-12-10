@@ -16,7 +16,7 @@ import { addDays } from './format';
 import { nextOccurrence, occurrences } from './repeat';
 
 const norm = (x?: string) => (x ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-const NOISE = /\b(?:the|ltd|limited|pvt|private|co|company|corp|corporation|inc|llp|plc|india|bill|bills|payment|electricity|electric|power|supply|services?|utility|online)\b/gi;
+const NOISE = /\b(?:the|ltd|limited|pvt|private|co|company|corp|corporation|inc|llc|llp|plc|pbc|gmbh|india|bill|bills|payment|electricity|electric|power|supply|services?|utility|online)\b/gi;
 
 /** The payee as a key: "CESC Limited — Electricity" and "CESC Ltd" are the same. */
 export function payeeKey(payee?: string): string {

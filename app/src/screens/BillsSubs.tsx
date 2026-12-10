@@ -168,7 +168,8 @@ export function Subscriptions() {
             ['Per year', <Amt inline amount={(open.amount ?? 0) * PER_MONTH[open.cycle] * 12} currency={open.currency} />],
             ['Plan', open.plan], ['Last charged', shortDate(open.lastCharged)],
             ['Auto-renew', open.autoRenew === false ? 'Off — will expire' : 'On'],
-            ['Billed via', open.store === 'google_play' ? 'Google Play' : open.store === 'app_store' ? 'App Store' : 'Direct']
+            ['Billed via', open.store === 'google_play' ? 'Google Play' : open.store === 'app_store' ? 'App Store' : 'Direct'],
+            ...(open.history ?? []).slice(0, 6).map((h, i): [string, React.ReactNode] => [i === 0 ? 'Earlier periods' : '', <span>{h.from ? `${shortDate(h.from)} – ` : 'till '}{shortDate(h.to)}{h.amount != null ? <> · <Amt inline amount={h.amount} currency={h.currency} /></> : null} · ended</span>])
           ]}
           source={open.source}
           move={{ type: 'subscription', id: open.id, current: 'subscriptions' }}
