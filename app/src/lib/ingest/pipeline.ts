@@ -11,6 +11,7 @@ import { parseTrainTicket } from './trains';
 import { otpFirewall, isForwardingVerification, extractVerification, redactCodes } from './firewall';
 import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
 import { ldToOrder, STATUS_LABEL } from './orders';
+import { knownSender } from './knownSenders';
 import { extractGeneric, senderDomain, senderName, classify, normalizeGlyphs, isPersonalMailDomain } from './extract';
 import { extractPdfText, type PdfCell } from './pdf';
 import { readLayout } from './layout';
@@ -102,7 +103,8 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   // Mail from a personal mailbox (you forwarding a ticket from your own Gmail, a friend sending a
   // PDF) never follows a "this sender" rule — each one is judged on its own content.
   const personal = isPersonalMailDomain(domain.split('@').pop() ?? '');
-  const profile = personal ? undefined : ctx.senders.find(s => s.sender === domain || s.sender === m.from);
+  // Your own choice first; otherwise what Navras already knows about this company.
+  const profile: SenderProfile | undefined = personal ? undefined : ctx.senders.find(s => s.sender === domain || s.sender === m.from) ?? knownSender(domain);
   // Mail from an ignored sender is still read, but parked in "Ignored" (not shown for review),
   // so it can be restored if ignoring was a mistake.
   const muted = profile?.decision === 'ignore';

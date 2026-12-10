@@ -17,6 +17,7 @@ import { linkUrl, linkCode, pendingLink } from '../lib/sync';
 import QRCode from 'qrcode';
 import { BASE_CURRENCIES, FALLBACK_INR_PER, fmtMoney } from '../lib/money';
 import { VOICE_LANGS, autoVoiceLang } from '../lib/voice';
+import { shareableLearnings } from '../lib/learnings';
 
 /** Amounts in other currencies are shown with their equivalent in this one; totals add up in it. */
 function CurrencyCard() {
@@ -103,6 +104,7 @@ export function Settings() {
 
       <SectionTitle>Market strip</SectionTitle>
       <TickerCard />
+      <LearningsCard />
 
       {data.settings.demo || [data.cards, data.bills, data.subscriptions, data.holdings, data.trips, data.people, data.notes, data.medicines].some(l => (l as { source: { sample?: boolean } }[]).some(x => x.source?.sample)) ? (
         <>
@@ -545,6 +547,37 @@ function DevicesCard() {
           <div className="text-[11.5px] text-[#9A9183]">Linking merges this device’s data with the other device’s — nothing is lost.</div>
         </>
       )}
+    </Card>
+  );
+}
+
+/** Share the sender choices this phone learned, so they can be built into Navras for everyone. */
+function LearningsCard() {
+  const senders = useStore(s => s.data.senders);
+  const file = shareableLearnings(senders ?? []);
+  const n = file.senders.length;
+  const text = JSON.stringify(file, null, 1);
+  const name = `navras-learnings-${new Date().toISOString().slice(0, 10)}.json`;
+  const share = async () => {
+    const f = new File([text], name, { type: 'application/json' });
+    if (navigator.canShare?.({ files: [f] })) { await navigator.share({ files: [f], title: 'Navras learnings' }).catch(() => {}); return; }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  return (
+    <Card className="space-y-2.5 p-5">
+      <div className="text-[13.5px] font-bold">Share what Navras learned</div>
+      <p className="text-[12px] leading-relaxed text-slate-500">The companies you chose to track or ignore, and the section each one belongs in, so Navras can know them for everyone. Only company names are included: never passwords, personal email addresses or anything from your emails.</p>
+      {n ? (
+        <>
+          <details className="rounded-xl bg-slate-50 px-3 py-2">
+            <summary className="cursor-pointer text-[12.5px] font-semibold">See the {n} compan{n === 1 ? 'y' : 'ies'} included</summary>
+            <ul className="mt-2 max-h-56 space-y-1 overflow-auto text-[12px] text-slate-600">
+              {file.senders.map(x => <li key={x.sender} className="flex justify-between gap-2"><span className="truncate">{x.sender}</span><span className="shrink-0 font-semibold">{x.decision === 'track' ? `track${x.section ? ` · ${x.section}` : ''}` : 'ignore'}</span></li>)}
+            </ul>
+          </details>
+          <Button full variant="secondary" onClick={share}><Upload size={16} /> Share learnings file</Button>
+        </>
+      ) : <p className="text-[12px] font-semibold text-slate-500">Nothing learned yet. Track or ignore a few senders in Review first.</p>}
     </Card>
   );
 }
