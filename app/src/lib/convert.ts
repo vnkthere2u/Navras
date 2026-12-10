@@ -1,6 +1,7 @@
 // Move an item between categories (e.g. a bill that is really a subscription).
 
-import type { EntityType, SectionId } from './types';
+import type { EntityType, SectionId, PendingItem } from './types';
+import { extractGeneric } from './ingest/extract';
 
 export const SECTION_ENTITY: Partial<Record<SectionId, EntityType>> = {
   money: 'card', orders: 'order', bills: 'bill', subscriptions: 'subscription', travel: 'trip', health: 'note', notes: 'note', investments: 'holding', people: 'person'
@@ -28,4 +29,17 @@ export function convertEntity(data: any, to: SectionId): { type: EntityType; dat
     case 'people': return { type: 'person', data: { name, birthday: data.birthday, anniversary: data.anniversary } };
     default: return { type: SECTION_ENTITY[to] ?? 'note', data };
   }
+}
+
+/** Move a Review item to another category, reading its document again for that category, so the
+ *  new kind gets its own fields (a bill moved to Subscriptions gets the service period and the
+ *  currency from the receipt) instead of only what the first reading kept. */
+export function rereadAs(p: PendingItem, to: SectionId): { type: EntityType; data: any } {
+  const conv = convertEntity(p.entity.data, to);
+  if (!p.docText) return conv;
+  const g = extractGeneric(p.source.sender, p.source.subject ?? '', `${p.source.subject ?? ''}\n${p.docText}`, p.source.receivedAt, to);
+  if (!g || g.entity.type !== conv.type) return conv;
+  const fresh = Object.fromEntries(Object.entries(g.entity.data).filter(([, v]) => v != null && v !== ''));
+  // The reading for the new category wins where it found something; the name stays as you saw it.
+  return { type: conv.type, data: { ...conv.data, ...fresh, ...(conv.data.merchant ? { merchant: conv.data.merchant } : {}), ...(conv.data.payee ? { payee: conv.data.payee } : {}) } };
 }

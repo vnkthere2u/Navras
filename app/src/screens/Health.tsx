@@ -11,6 +11,7 @@ import { dosesOf, daysLabel } from '../lib/meds';
 import { status as cycleStatus, dayKind, logStart, logEnd, removePeriodAt, skipExpected, PHASE_META, cycleLength, variability } from '../lib/cycle';
 import type { Medicine } from '../lib/types';
 import { takeFocus } from '../lib/search';
+import { bodyPreview } from '../lib/checklist';
 
 export function Health() {
   const gender = useStore(s => s.data.identity.gender);
@@ -100,7 +101,7 @@ function Medicines() {
           {notes.map((n, i) => (
             <div key={n.id} className={clsx('flex items-center gap-3 px-4 py-3', i && 'border-t border-slate-100')}>
               <CalendarClock size={18} className="text-rose-500" />
-              <div className="min-w-0 flex-1"><div className="truncate text-[14px] font-semibold">{n.title}</div><div className="truncate text-[12px] text-slate-500">{n.body}</div></div>
+              <div className="min-w-0 flex-1"><div className="truncate text-[14px] font-semibold">{n.title}</div><div className="truncate text-[12px] text-slate-500">{bodyPreview(n.body)}</div></div>
               {n.remindAt && <Pill tone="rose">{relDay(n.remindAt)}</Pill>}
             </div>
           ))}

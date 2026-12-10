@@ -34,8 +34,9 @@ Questions? Visit our support site.`;
 
 const AS_BILL = ['Invoice', 'Invoice number QWERTY12-0004', 'Anthropic, PBC', 'Description Qty Unit price Tax Amount', 'Claude Pro 1 AED70.48 5% AED70.48', 'Price AED70.48'];
 const AS_SUB = ['Invoice', 'Receipt from Anthropic, PBC', 'Your Claude Pro subscription renews monthly', 'Description Qty Unit price Tax Amount', 'Claude Pro 1 AED70.48 5% AED70.48', 'Price AED70.48'];
-async function mail(lines = AS_BILL) {
+async function mail(lines = AS_BILL, more?: string[]) {
   const pdf = await invoicePdf(lines);
+  const pdf2 = more ? await invoicePdf(more) : '';
   return [
     'From: "Anthropic, PBC" <invoice+statements@mail.anthropic.com>',
     'To: someone@example.com',
@@ -46,6 +47,7 @@ async function mail(lines = AS_BILL) {
     'Content-Type: multipart/mixed; boundary="B"',
     '', '--B', 'Content-Type: text/plain; charset=utf-8', '', BODY,
     '--B', 'Content-Type: application/pdf; name="Invoice-QWERTY12-0004.pdf"', 'Content-Disposition: attachment; filename="Invoice-QWERTY12-0004.pdf"', 'Content-Transfer-Encoding: base64', '', pdf,
+    ...(pdf2 ? ['--B', 'Content-Type: application/pdf; name="Receipt-3901-5521-0042.pdf"', 'Content-Disposition: attachment; filename="Receipt-3901-5521-0042.pdf"', 'Content-Transfer-Encoding: base64', '', pdf2] : []),
     '--B--', ''
   ].join('\r\n');
 }
@@ -63,6 +65,13 @@ describe('renewal receipt with an invoice PDF', () => {
     const r = await ingestRawEmail(await mail(AS_SUB), ctx());
     const sub = r.items.find(p => p.entity.type === 'subscription')!;
     expect(sub.entity.data).toMatchObject({ amount: 74, currency: 'AED', validTill: '2027-01-10', validEstimated: false });
+  });
+  it('invoice PDF (reads as a bill) + receipt PDF (amount without currency): one subscription, AED 74, with end date', async () => {
+    const receiptNoCur = ['Receipt', 'Receipt from Anthropic, PBC', 'Your Claude Pro subscription renews monthly', 'Claude Pro 1 70.48', 'Amount paid 74.00'];
+    const r = await ingestRawEmail(await mail(AS_BILL, receiptNoCur), ctx());
+    const all = [...r.items, ...r.autoCommit];
+    expect(all.map(p => p.entity.type)).toEqual(['subscription']);
+    expect(all[0].entity.data).toMatchObject({ amount: 74, currency: 'AED', validTill: '2027-01-10', cycle: 'monthly' });
   });
   it('is applied without asking when the subscription is already tracked; the old period is kept', async () => {
     const v = emptyVault(); v.subscriptions.push(tracked());
@@ -100,5 +109,14 @@ describe('a renewal already waiting in Review (from before this fix)', () => {
     const p: PendingItem = { id: 'p2', source: { channel: 'email', receivedAt: '2026-12-10T06:00:00Z' }, section: 'subscriptions', summary: '', confidence: 0.85,
       entity: { type: 'subscription', data: { merchant: 'Anthropic, PBC', amount: 74, currency: 'AED', cycle: 'monthly', validTill: '2027-01-10' } } };
     expect(knownItem(v, p)).toBe(true);
+  });
+});
+
+describe('moving a Review item to Subscriptions reads the receipt again', () => {
+  it('a receipt read as a bill (no date) becomes a subscription with currency, period and amount paid', async () => {
+    const { rereadAs } = await import('../src/lib/convert');
+    const p: PendingItem = { id: 'p3', source: { channel: 'email', sender: 'Anthropic, PBC <invoice+statements@mail.anthropic.com>', subject: 'Your receipt from Anthropic, PBC #3901-5521-0042', receivedAt: '2026-12-10T06:00:00Z' }, section: 'bills', summary: 'Anthropic, PBC', confidence: 0.6,
+      entity: { type: 'bill', data: { payee: 'Anthropic, PBC', amount: 70.48, currency: 'INR', category: 'tax' } }, missing: ['dueDate'], docText: BODY };
+    expect(rereadAs(p, 'subscriptions')).toMatchObject({ type: 'subscription', data: { merchant: 'Anthropic, PBC', amount: 74, currency: 'AED', validTill: '2027-01-10', cycle: 'monthly' } });
   });
 });

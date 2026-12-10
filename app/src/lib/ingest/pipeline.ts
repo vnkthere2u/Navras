@@ -165,10 +165,13 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   const pdfDrafts = drafts.filter(d => !d.locked);
   const bodyText = pdfDrafts.length ? (m.text.length > 200 || !m.html ? m.text : htmlToText(m.html)) : '';
   const bodySub = bodyText ? extractGeneric(m.from, m.subject, bodyText, m.date, forced) : undefined;
-  if (bodySub?.entity.type === 'subscription' && !bodySub.missing?.length && pdfDrafts.length === drafts.length && drafts.every(d => d.entity.type === 'bill' && d.missing?.length)) {
-    const docText = drafts[0].docText;
+  // Receipt mails often carry two PDFs (invoice + receipt) that read as a bill and a subscription:
+  // they are all this one payment, so they become one subscription, with the body's figures.
+  if (bodySub?.entity.type === 'subscription' && !bodySub.missing?.length && pdfDrafts.length === drafts.length && drafts.every(d => d.entity.type === 'bill' || d.entity.type === 'subscription')) {
+    const docText = drafts.find(d => d.entity.type === 'subscription')?.docText ?? drafts[0].docText;
+    const fromPdf = drafts.find(d => d.entity.type === 'subscription')?.entity.data ?? {};
     drafts.length = 0;
-    push('subscriptions', bodySub.summary, bodySub.confidence, 'subscription', bodySub.entity.data, { missing: [], docText });
+    push('subscriptions', bodySub.summary, bodySub.confidence, 'subscription', { ...Object.fromEntries(Object.entries(fromPdf).filter(([, v]) => v != null)), ...Object.fromEntries(Object.entries(bodySub.entity.data).filter(([, v]) => v != null)) }, { missing: [], docText });
   }
   if (drafts.some(d => d.entity.type === 'subscription')) {
     const g = bodyText ? extractGeneric(m.from, m.subject, bodyText, m.date, 'subscriptions') : undefined;

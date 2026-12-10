@@ -1,10 +1,10 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { Sparkles, Check, X, Inbox as InboxIcon, Lock, KeyRound, Loader2, AlertCircle, ChevronDown, Info } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { senderDomain, senderName } from '../lib/ingest/extract';
-import { convertEntity } from '../lib/convert';
+import { rereadAs } from '../lib/convert';
 import { fmtMoney } from '../lib/money';
 import { useApproxInr } from '../components/Amt';
 import { Screen, Card, IconTile, Pill, Empty, SourceChip, Segmented, CopyButton } from '../components/ui';
@@ -83,7 +83,7 @@ function ReviewCard({ p }: { p: PendingItem }) {
   const decide = useStore(s => s.decide);
   const [sec, setSec] = useState<SectionId>(p.section);
   const [edits, setEdits] = useState<Record<string, any>>({});
-  const view = sec === p.section ? p.entity : convertEntity(p.entity.data, sec);
+  const view = useMemo(() => (sec === p.section ? p.entity : rereadAs(p, sec)), [sec, p]);
   const data = { ...view.data, ...edits };
   const meta = section(sec);
   const approx = useApproxInr();

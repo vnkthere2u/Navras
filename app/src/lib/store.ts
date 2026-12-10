@@ -8,7 +8,7 @@ import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
 import { demoVault } from './demo';
 import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, confirmedBooking, bookedVia, type IngestResult, type IngestContext } from './ingest/pipeline';
-import { convertEntity } from './convert';
+import { convertEntity, rereadAs } from './convert';
 import { ruleCandidates } from './ingest/pwrule';
 import type { SectionId, EntityType } from './types';
 import { fxFromRates, fmtMoney } from './money';
@@ -637,7 +637,8 @@ export const useStore = create<State>((set, get) => ({
       if (p.locked?.blobId) blobIds.push(p.locked.blobId);
       // Apply the user's corrections: a different category and/or filled-in fields.
       if (edits?.section && edits.section !== p.section) {
-        p.entity = convertEntity({ ...p.entity.data, ...(edits.data ?? {}) }, edits.section);
+        const re = rereadAs(p, edits.section);
+        p.entity = { type: re.type, data: { ...re.data, ...Object.fromEntries(Object.entries(edits.data ?? {}).filter(([, v]) => v !== '' && v != null)) } };
         p.section = edits.section;
       } else if (edits?.data) {
         p.entity = { ...p.entity, data: { ...p.entity.data, ...Object.fromEntries(Object.entries(edits.data).filter(([, v]) => v !== '' && v != null)) } };

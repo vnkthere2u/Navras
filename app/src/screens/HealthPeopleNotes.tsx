@@ -13,6 +13,8 @@ import { InsurancePanel } from './Insurance';
 import { DetailSheet } from '../components/Detail';
 import type { Note, Repeat as RepeatKind } from '../lib/types';
 import { takeFocus } from '../lib/search';
+import { NoteBodyField, NoteBodyView } from '../components/NoteBody';
+import { bodyPreview, checklistProgress, toggleCheck } from '../lib/checklist';
 
 const NOTE_COLORS: Record<NonNullable<Note['color']>, string> = { plain: '#FFFFFF', amber: '#FEF3C7', sky: '#E0F2FE', rose: '#FFE4E6', emerald: '#D1FAE5', violet: '#EDE9FE' };
 
@@ -54,7 +56,7 @@ export function Notes() {
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-[#191714]/15" style={{ background: NOTE_COLORS[n.color ?? 'plain'] }} />
                 <span className="min-w-0 flex-1">
                   <span className={clsx('flex items-center gap-1.5 text-[14.5px] font-semibold', n.done && 'line-through')}><span className="truncate">{n.title}</span>{n.pinned && <Pin size={12} className="shrink-0 text-slate-400" />}{n.repeat && n.repeat !== 'none' && <Repeat size={12} className="shrink-0 text-slate-400" />}</span>
-                  {n.body && n.body !== n.title && <span className="block truncate text-[12.5px] text-[#6E675D]">{n.body}</span>}
+                  {n.body && n.body !== n.title && (() => { const pr = checklistProgress(n.body); return <span className="block truncate text-[12.5px] text-[#6E675D]">{pr && <b className={pr.done === pr.total ? 'text-[#2F6B2A]' : 'text-[#191714]'}>☑ {pr.done}/{pr.total} · </b>}{bodyPreview(n.body)}</span>; })()}
                 </span>
                 {next ? <span className="shrink-0 text-[11.5px] font-semibold text-[#4F3F9A]"><Bell size={10} className="mr-0.5 inline" />{relDay(next)}</span>
                   : n.expiry ? <span className="shrink-0 text-[11.5px] font-semibold text-[#8A5A12]">by {shortDate(n.expiry)}</span> : null}
@@ -66,7 +68,7 @@ export function Notes() {
       </>)}
       {open && (
         <DetailSheet open onClose={() => setOpen(null)} title={open.title}
-          header={open.body ? <p className="mb-4 text-[14px] leading-relaxed whitespace-pre-wrap text-slate-700">{open.body}</p> : undefined}
+          header={open.body && open.body !== open.title ? <NoteBodyView className="mb-4" body={open.body} onToggle={i => { const body = toggleCheck(open.body, i); setOpen({ ...open, body }); update(d => { const n = d.notes.find(x => x.id === open.id); if (n) n.body = body; }); }} /> : undefined}
           rows={[['Reminder', open.remindAt ? `${longDate(open.remindAt)}${open.remindAt.length > 10 ? ` ${timeOf(open.remindAt)}` : ''}` : undefined], ['Repeats', open.repeat && open.repeat !== 'none' ? `${REPEAT_LABEL[open.repeat]}${open.until ? ` · until ${longDate(open.until)}` : ''}` : undefined], ['Also before', open.before?.length ? open.before.map(b => `${b} day${b > 1 ? 's' : ''}`).join(', ') : undefined], ['Deadline', open.expiry ? longDate(open.expiry) : undefined]]}
           source={open.source}
           move={{ type: 'note', id: open.id, current: 'notes' }}
@@ -95,7 +97,7 @@ function NoteEditor({ note, onClose }: { note: Note; onClose: () => void }) {
       const n = d.notes.find(x => x.id === note.id);
       if (!n) return;
       n.title = title.trim() || n.title;
-      n.body = body.trim();
+      n.body = body.replace(/\s+$/, '');
       n.remindAt = date ? (time ? `${date}T${time}` : date) : undefined;
       n.repeat = date ? repeat : undefined;
       if (!date) n.until = undefined;
@@ -108,7 +110,7 @@ function NoteEditor({ note, onClose }: { note: Note; onClose: () => void }) {
     <Sheet open onClose={onClose} title="Edit note">
       <div className="space-y-3">
         <Field label="Title"><input className="field" value={title} onChange={e => setTitle(e.target.value)} /></Field>
-        <Field label="Details"><textarea className="field min-h-[110px]" value={body} placeholder="Add anything else to remember" onChange={e => setBody(e.target.value)} /></Field>
+        <Field group label="Details"><NoteBodyField value={body} placeholder="Add anything else to remember" onChange={setBody} /></Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Remind on"><input type="date" className="field" value={date} onChange={e => setDate(e.target.value)} /></Field>
           <Field label="At"><input type="time" className="field" value={time} disabled={!date} onChange={e => setTime(e.target.value)} /></Field>

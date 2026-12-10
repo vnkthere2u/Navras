@@ -6,6 +6,7 @@ import { todayIso, ampm } from '../lib/format';
 import { REPEAT_LABEL } from '../lib/repeat';
 import { Sheet, Field, Button, Segmented } from './ui';
 import { MedicineForm } from './MedicineForm';
+import { NoteBodyField } from './NoteBody';
 
 type Kind = 'note' | 'reminder' | 'medicine' | 'person' | 'bill' | 'subscription' | 'holding' | 'trip' | 'card';
 
@@ -99,7 +100,7 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
     <div className="space-y-3.5">
       {kind === 'note' && <>
         <Field label="Title"><input className="field" value={f.title ?? ''} onChange={set('title')} autoFocus /></Field>
-        <Field label="Note"><textarea className="field min-h-24" value={f.body ?? ''} onChange={set('body')} /></Field>
+        <Field group label="Note"><NoteBodyField value={f.body ?? ''} onChange={v => setF(x => ({ ...x, body: v }))} /></Field>
         <div className="grid grid-cols-2 gap-3"><Field label="Deadline / expiry"><input className="field" type="date" value={f.expiry ?? ''} onChange={set('expiry')} /></Field>{f.expiry ? rtime('Remind at') : <div />}</div>
         <div className="flex gap-2">{['plain', 'amber', 'sky', 'rose', 'emerald', 'violet'].map(c => <button key={c} onClick={() => setF(x => ({ ...x, color: c }))} className="h-8 w-8 rounded-full ring-1 ring-slate-200" style={{ background: { plain: '#fff', amber: '#FEF3C7', sky: '#E0F2FE', rose: '#FFE4E6', emerald: '#D1FAE5', violet: '#EDE9FE' }[c], outline: f.color === c ? '2px solid #6366F1' : undefined, outlineOffset: 2 }} />)}</div>
       </>}
