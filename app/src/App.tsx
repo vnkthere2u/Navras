@@ -119,6 +119,23 @@ export default function App() {
       .catch(e => st.toast(e?.message ?? 'Couldn’t open the shared item', 'err'));
   }, [phase]);
 
+  // Back from one-tap Gmail connect (/?gmail=connected&to=…) or its disconnect page.
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const q = new URLSearchParams(location.search);
+    const g = q.get('gmail');
+    if (!g) return;
+    const to = (q.get('to') ?? '').toLowerCase();
+    const st = useStore.getState();
+    if (g === 'connected' && to) {
+      const mb = st.data.mailboxes.find(m => m.alias.toLowerCase() === to);
+      if (mb) st.update(d => { const m = d.mailboxes.find(x => x.id === mb.id)!; m.connected = { via: 'gmail-script', forwarding: 'accepted', filter: true, at: new Date().toISOString() }; m.setup = [...new Set([...(m.setup ?? []), 'connect'])]; }).then(() => { st.toast('Gmail connected. Recent bills are on their way.'); st.syncAll(true).catch(() => {}); });
+    } else if (g === 'disconnected') {
+      st.update(d => { for (const m of d.mailboxes) if (m.connected?.via === 'gmail-script') m.connected = undefined; }).then(() => st.toast('Gmail disconnected'));
+    }
+    history.replaceState(null, '', '/');
+  }, [phase]);
+
   // App-icon shortcuts (/?go=… or /?tell=1), applied once the app is unlocked.
   useEffect(() => {
     if (phase !== 'ready') return;

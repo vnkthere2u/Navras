@@ -196,7 +196,7 @@ export function Lock() {
         </button>
         <div className="mt-6 flex max-w-[320px] items-start gap-2 rounded-2xl bg-white/70 px-3.5 py-2.5 text-[11.5px] leading-snug text-[#4a433b] ring-1 ring-[#191714]/[.05]">
           <ShieldCheck size={15} className="mt-px shrink-0 text-[#2F6B2A]" />
-          <span><b className="text-[#2F6B2A]">Safer by design.</b> Navras never signs in to your email or asks for passwords. Your data is read and locked on this phone.</span>
+          <span><b className="text-[#2F6B2A]">Safer by design.</b> Navras never asks for passwords, takes only bills and receipts, and reads and locks them on this phone.</span>
         </div>
       </div>
     </div>

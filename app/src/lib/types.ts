@@ -24,7 +24,7 @@ export interface Mailbox {
   verification?: { code?: string; link?: string; at: string };
   relay?: { received: number; last?: string; rejected?: number; reason?: string; checkedAt: string };   // what reached the server
   recent?: { at: string; subject: string; from?: string; outcome: string }[];                          // last mails processed on this phone
-  connected?: { via: 'gmail-api'; forwarding: 'accepted' | 'pending'; filter: boolean; at: string };
+  connected?: { via: 'gmail-api' | 'gmail-script'; forwarding: 'accepted' | 'pending'; filter: boolean; at: string };
   confirmedLink?: string;     // Gmail verification link the user confirmed (a new link = Gmail wants it again)
   setup?: string[];           // setup-wizard steps the user has finished (syncs across devices)
   sample?: boolean;

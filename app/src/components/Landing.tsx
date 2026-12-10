@@ -43,10 +43,10 @@ const Kicker = ({ children, light }: { children: React.ReactNode; light?: boolea
 
 /** Safer by design: what a typical AI assistant app needs vs what Navras needs. Claims kept factual. */
 const COMPARE: { topic: string; them: string; us: string }[] = [
-  { topic: 'Your inbox', them: 'Signs in to your whole email account', us: 'Sees only the emails you choose to forward. Never signs in.' },
-  { topic: 'Passwords & OTPs', them: 'Inbox access includes OTP and password-reset mails', us: 'Never asks for a password. OTP and login mails are destroyed unread.' },
+  { topic: 'Your inbox', them: 'An AI reads your whole inbox to learn about you', us: 'Looks only for bills, statements, receipts and bookings. Or forward just what you choose.' },
+  { topic: 'Passwords & OTPs', them: 'OTP and password-reset mails are part of what it reads', us: 'Never asks for a password. OTP and login mails are skipped, and destroyed if one slips through.' },
   { topic: 'Where it’s read', them: 'On the company’s cloud servers', us: 'On your phone. Stored data is locked with your key.' },
-  { topic: 'Acting as you', them: 'Can send emails, buy and book in your name', us: 'Reads and reminds only. It can’t send, pay or log in.' },
+  { topic: 'Acting as you', them: 'Can send emails, buy and book in your name', us: 'Can’t pay, buy, log in or delete mail. It only ever sends to your own Navras address.' },
   { topic: 'AI training & ads', them: 'Your chats often train models; many are ad-funded', us: 'No cloud AI, no training on your data, no ads, no trackers.' },
   { topic: 'If servers are hacked', them: 'Your data, and access to your inbox, can be exposed', us: 'Only locked data. The keys never leave your phone.' }
 ];
@@ -56,8 +56,8 @@ export function SaferByDesign() {
     <section className="relative z-10 mx-auto max-w-6xl px-5 pt-12 sm:pt-16">
       <Reveal className="mx-auto max-w-2xl text-center">
         <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#E3EFE0] px-3 py-1 text-[12px] font-bold text-[#2F6B2A]"><ShieldCheck size={14} /> Safer by design</div>
-        <h2 className="display text-[28px] font-extrabold leading-tight sm:text-[38px]">Other AI assistants ask for your inbox. Navras doesn’t.</h2>
-        <p className="mt-3 text-[15px] leading-relaxed text-[#4a433b]">Most AI personal assistants work by signing in to your email and running it through their cloud. Navras is built the other way round, so there is far less that can go wrong.</p>
+        <h2 className="display text-[28px] font-extrabold leading-tight sm:text-[38px]">Other AI assistants take your whole inbox. Navras doesn’t.</h2>
+        <p className="mt-3 text-[15px] leading-relaxed text-[#4a433b]">Most AI personal assistants run your entire inbox through their cloud and can act in your name. Navras only picks out the bills and receipts, and reads them on your phone, so there is far less that can go wrong.</p>
       </Reveal>
       <Reveal delay={80} className="mt-7 overflow-hidden rounded-[24px] bg-white shadow-[0_18px_40px_-30px_rgba(60,40,20,.6)] ring-1 ring-[#191714]/[.06]">
         <div className="grid grid-cols-[1fr_1fr] text-[11.5px] font-bold uppercase tracking-[.1em] sm:grid-cols-[170px_1fr_1fr]">
@@ -76,7 +76,7 @@ export function SaferByDesign() {
           </div>
         ))}
       </Reveal>
-      <p className="mt-3 text-center text-[11.5px] text-[#9A9184]">Comparison with how AI assistants that connect to your email account commonly work. Features and settings vary by app.</p>
+      <p className="mt-3 text-center text-[11.5px] text-[#9A9184]">Comparison with how AI assistants that connect to your whole email account commonly work. Features and settings vary by app.</p>
     </section>
   );
 }
@@ -132,7 +132,7 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
           </p>
           <div className="mt-6">{ctas()}</div>
           <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 text-[12px] font-semibold text-[#6E675D]">
-            {['Free', 'No passwords or OTPs', 'Never signs in to your email', '5-minute setup'].map(x => <span key={x} className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-[#2F6B2A]" />{x}</span>)}
+            {['Free', 'No passwords or OTPs', 'Read on your phone', 'One-tap Gmail setup'].map(x => <span key={x} className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-[#2F6B2A]" />{x}</span>)}
           </div>
         </div>
       </section>
@@ -233,7 +233,7 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
           <div className="mt-8 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             {[
               { icon: Smartphone, t: 'Lives on your phone', d: 'Encrypted with your passcode. Without it, nobody can read it, not even us.' },
-              { icon: KeyRound, t: 'No passwords, no OTPs', d: 'You forward only bills, tickets and statements. Login and OTP mails are discarded unread.' },
+              { icon: KeyRound, t: 'No passwords, no OTPs', d: 'Only bills, tickets and statements come in. Login and OTP mails are skipped, and destroyed if one slips through.' },
               { icon: Lock, t: 'Sealed on arrival', d: 'Forwarded mail is locked to your phone’s key, collected, then deleted from the relay.' },
               { icon: Ban, t: 'No ads, no trackers', d: 'No analytics, no cloud AI, no selling data. Information only: no payments, no advice.' }
             ].map(({ icon: Icon, t, d }, i) => (
@@ -255,7 +255,7 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
           <div className="mx-auto mt-7 grid max-w-3xl gap-2.5 text-left sm:grid-cols-3">
             {[
               { icon: Smartphone, t: 'Install', d: 'Add Navras to your home screen.' },
-              { icon: Mail, t: 'Connect email', d: 'One forwarding rule. No password.' },
+              { icon: Mail, t: 'Connect Gmail', d: 'One tap. No password.' },
               { icon: Wand2, t: 'Relax', d: 'It learns your senders in a week, then runs itself.' }
             ].map(({ icon: Icon, t, d }, i) => (
               <div key={t} className="flex items-center gap-3 rounded-[18px] bg-white p-3.5 ring-1 ring-[#191714]/[.06]">

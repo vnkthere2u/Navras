@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { MailboxWizard } from '../components/SetupWizard';
+import { MailboxWizard, openInBrowser } from '../components/SetupWizard';
+import { gmailDisconnectUrl } from '../lib/connect';
+import { isIOS } from '../components/PlatformGuide';
 import { inboxReady, inboxStatus } from '../lib/setup';
 import clsx from 'clsx';
 import { Plus, ChevronRight, ShieldCheck, Loader2, Info, Trash2, ArrowRight } from 'lucide-react';
@@ -168,7 +170,7 @@ export function MailboxDetail({ id }: { id: string }) {
       </div>
 
       ) : (
-        <div className="px-1 text-[13px] leading-relaxed text-[#6E675D]">Follow the steps below once. Each one ticks itself off and the next one opens. No password is needed and Navras never reads your inbox.</div>
+        <div className="px-1 text-[13px] leading-relaxed text-[#6E675D]">Follow the steps below once. Each one ticks itself off and the next one opens. No password is needed.</div>
       )}
 
       {!relayUrl && (
@@ -180,11 +182,17 @@ export function MailboxDetail({ id }: { id: string }) {
 
       <MailboxWizard mb={mb} ignored={ignored} />
       {setupDone && <DeliveryCard mb={mb} />}
+      {mb.connected?.via === 'gmail-script' && (
+        <Card className="flex items-center justify-between gap-3 p-4 text-[12.5px] leading-relaxed text-[#6E675D]">
+          <div><b className="text-[#191714]">Connected with one tap.</b> Gmail sends bills and receipts here every 10 minutes.</div>
+          <button type="button" className="shrink-0 font-semibold text-[#B4441C] underline" onClick={() => openInBrowser(gmailDisconnectUrl(), isIOS())}>Stop</button>
+        </Card>
+      )}
       <div className="grid grid-cols-2 gap-2.5">
         <Button variant="secondary" onClick={() => update(d => { const m = d.mailboxes.find(x => x.id === id)!; m.mode = m.mode === 'auto' ? 'manual' : 'auto'; })}>Switch to {manual ? 'auto' : 'manual'}</Button>
         <Button variant="danger" onClick={async () => { if (!confirm) { setConfirm(true); return; } await removeMailbox(id); back(); }}><Trash2 size={16} /> {confirm ? 'Tap to confirm' : 'Disconnect'}</Button>
       </div>
-      <p className="px-3 text-center text-[11.5px] text-slate-400">Disconnecting deletes this address on the relay, so any further forwards bounce. Items already imported stay on this phone.</p>
+      <p className="px-3 text-center text-[11.5px] text-slate-400">{mb.connected?.via === 'gmail-script' ? 'Tap Stop above first, so Gmail stops sending. ' : ''}Disconnecting deletes this address on the relay, so any further forwards bounce. Items already imported stay on this phone.</p>
     </Screen>
   );
 }

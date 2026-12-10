@@ -12,6 +12,7 @@ import { isIOS } from './PlatformGuide';
 import { isStandalone } from '../lib/sharelink';
 import { MockThumb, N, mocks, type Mock } from './SetupMocks';
 import type { Mailbox } from '../lib/types';
+import { GMAIL_CONNECT_URL, gmailConnectUrl } from '../lib/connect';
 
 type Platform = 'android' | 'ios';
 const PKEY = 'navras.platform';
@@ -171,7 +172,31 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
   };
 
   let steps: WStep[];
-  if (mb.provider === 'gmail') {
+  const handKey = `navras.handsetup.${mb.id}`;
+  const [byHand, setByHandState] = useState(() => localStorage.getItem(handKey) === '1');
+  const setByHand = (v: boolean) => { setByHandState(v); if (v) localStorage.setItem(handKey, '1'); else localStorage.removeItem(handKey); };
+  const oneTap = mb.provider === 'gmail' && !!GMAIL_CONNECT_URL && !byHand && mb.connected?.via !== 'gmail-api' && !s.has('filter');
+  if (oneTap) {
+    const connected = mb.connected?.via === 'gmail-script' || received || s.has('connect');
+    steps = [
+      {
+        key: 'connect', title: 'Connect Gmail', done: connected,
+        body: <>
+          <p>Tap <b>Connect Gmail</b>, choose <b>{mb.address}</b> and allow access. Then tap <b>Connect</b> on the Navras page.</p>
+          <p className="mt-2">Navras looks only for bills, statements, receipts, bookings and order updates, and sends them to your Navras address. OTP and login emails are never sent. It can’t delete or change any email, and you can disconnect at any time.</p>
+          <p className="mt-2 text-[11.5px] text-[#6E675D]">If Google says it hasn’t verified the app, tap <b>Advanced</b> → <b>Go to Navras</b>.</p>
+        </>,
+        actions: <>
+          <Button onClick={() => openInBrowser(gmailConnectUrl(mb.alias), ios)}><GoogleG /> Connect Gmail</Button>
+          <Button variant="secondary" onClick={() => s.done('connect')}><CheckCircle2 size={15} /> Done, it says Connected</Button>
+          <Button variant="ghost" onClick={() => setByHand(true)}>Set up by hand instead</Button>
+        </>
+      },
+      { ...testStep, body: <>
+        <p>Bills and receipts from the last 30 days are on their way now; new ones follow every 10 minutes. This step ticks itself when the first one arrives.</p>
+      </> }
+    ];
+  } else if (mb.provider === 'gmail') {
     const confirmed = s.has('confirm') || live;
     steps = [
       copyStep,
@@ -269,6 +294,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
     ];
   }
 
+  if (mb.provider === 'gmail' && GMAIL_CONNECT_URL && byHand && !live) steps[0] = { ...steps[0], body: <>{steps[0].body}<button type="button" onClick={() => setByHand(false)} className="mt-2 text-[12.5px] font-semibold underline">Use one-tap Connect instead</button></> };
   doneFn = s.done;
   const allDone = steps.every(x => x.done);
   // Every step just finished (by a tap, or by Gmail's verification arriving later): go Home and
@@ -296,3 +322,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
   }
   return <Wizard steps={steps} onUndo={s.undo} platform={platform} setPlatform={setPlatform} showPlatform={mb.provider === 'gmail'} />;
 }
+
+const GoogleG = () => (
+  <svg width="17" height="17" viewBox="0 0 48 48" aria-hidden><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="m6.3 14.7 6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>
+);

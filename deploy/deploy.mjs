@@ -13,7 +13,7 @@
 //   6. smoke-tests the live relay
 
 import { execSync } from 'node:child_process';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -110,7 +110,11 @@ const run = (cmd, cwd, env = {}) =>
   step('Phone app');
   // Served by its own small Worker (files embedded in the script), on your domain.
   const RELAY_PUBLIC = `https://relay.${DOMAIN}`;
-  run('npm run build', join(ROOT, 'app'), { VITE_RELAY_URL: RELAY_PUBLIC, VITE_MAIL_DOMAIN: DOMAIN });
+  // One-tap Gmail: the Apps Script web app's URL (gmail-connect/url.txt, or GMAIL_CONNECT_URL).
+  const connectFile = join(ROOT, 'gmail-connect', 'url.txt');
+  const GMAIL_CONNECT = (process.env.GMAIL_CONNECT_URL ?? (existsSync(connectFile) ? readFileSync(connectFile, 'utf8') : '')).trim();
+  run('npm run build', join(ROOT, 'app'), { VITE_RELAY_URL: RELAY_PUBLIC, VITE_MAIL_DOMAIN: DOMAIN, VITE_GMAIL_CONNECT_URL: GMAIL_CONNECT });
+  ok(GMAIL_CONNECT ? 'One-tap Gmail connect is on' : 'One-tap Gmail connect is off (no gmail-connect/url.txt yet)');
   run('node build.mjs', join(ROOT, 'web'));
   const webToml = join(ROOT, 'web', 'wrangler.toml');
   writeFileSync(webToml, readFileSync(webToml, 'utf8').replace(/^account_id = .*$/m, `account_id = "${account.id}"`));
