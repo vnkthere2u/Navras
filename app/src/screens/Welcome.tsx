@@ -6,7 +6,7 @@ import { Sheet } from '../components/ui';
 import { pendingLink, parseLink } from '../lib/sync';
 import { readSosCard, passcodeLength, lockoutLeft, recordFail, clearFails, type SosCard } from '../lib/vault';
 import { SosButton } from '../components/Sos';
-import { ArrowRight, Fingerprint } from 'lucide-react';
+import { ArrowRight, Fingerprint, ShieldCheck } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { NavrasMark } from '../components/Art';
 import { Keypad } from '../components/Keypad';
@@ -194,6 +194,10 @@ export function Lock() {
         <button onClick={() => (confirmWipe ? wipe() : setConfirmWipe(true))} className="mt-10 text-[12.5px] font-semibold text-slate-400">
           {confirmWipe ? 'Tap again to erase this phone’s data and start over' : 'Forgot passcode?'}
         </button>
+        <div className="mt-6 flex max-w-[320px] items-start gap-2 rounded-2xl bg-white/70 px-3.5 py-2.5 text-[11.5px] leading-snug text-[#4a433b] ring-1 ring-[#191714]/[.05]">
+          <ShieldCheck size={15} className="mt-px shrink-0 text-[#2F6B2A]" />
+          <span><b className="text-[#2F6B2A]">Safer by design.</b> Navras never signs in to your email or asks for passwords. Your data is read and locked on this phone.</span>
+        </div>
       </div>
     </div>
   );

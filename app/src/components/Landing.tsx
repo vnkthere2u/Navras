@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
-import { ArrowRight, Sparkles, KeyRound, Lock, Smartphone, Ban, Mail, Wand2, ChevronDown, HeartPulse, Siren } from 'lucide-react';
+import { ArrowRight, Sparkles, KeyRound, Lock, Smartphone, Ban, Mail, Wand2, ChevronDown, HeartPulse, Siren, ShieldCheck, Check, X } from 'lucide-react';
 import { PhoneStage, NeverMiss, CycleRing, SosVisual, DAY, SPHERES } from './LandingStage';
 import { NavrasMark } from './Art';
 import { Button } from './ui';
@@ -40,6 +40,46 @@ function Reveal({ children, className, delay = 0 }: { children: React.ReactNode;
 
 const Kicker = ({ children, light }: { children: React.ReactNode; light?: boolean }) =>
   <div className={clsx('mb-3 text-[11.5px] font-bold uppercase tracking-[.16em]', light ? 'text-[#F3D9A4]' : 'text-[#8A5A12]')}>{children}</div>;
+
+/** Safer by design: what a typical AI assistant app needs vs what Navras needs. Claims kept factual. */
+const COMPARE: { topic: string; them: string; us: string }[] = [
+  { topic: 'Your inbox', them: 'Signs in to your whole email account', us: 'Sees only the emails you choose to forward. Never signs in.' },
+  { topic: 'Passwords & OTPs', them: 'Inbox access includes OTP and password-reset mails', us: 'Never asks for a password. OTP and login mails are destroyed unread.' },
+  { topic: 'Where it’s read', them: 'On the company’s cloud servers', us: 'On your phone. Stored data is locked with your key.' },
+  { topic: 'Acting as you', them: 'Can send emails, buy and book in your name', us: 'Reads and reminds only. It can’t send, pay or log in.' },
+  { topic: 'AI training & ads', them: 'Your chats often train models; many are ad-funded', us: 'No cloud AI, no training on your data, no ads, no trackers.' },
+  { topic: 'If servers are hacked', them: 'Your data, and access to your inbox, can be exposed', us: 'Only locked data. The keys never leave your phone.' }
+];
+
+export function SaferByDesign() {
+  return (
+    <section className="relative z-10 mx-auto max-w-6xl px-5 pt-12 sm:pt-16">
+      <Reveal className="mx-auto max-w-2xl text-center">
+        <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#E3EFE0] px-3 py-1 text-[12px] font-bold text-[#2F6B2A]"><ShieldCheck size={14} /> Safer by design</div>
+        <h2 className="display text-[28px] font-extrabold leading-tight sm:text-[38px]">Other AI assistants ask for your inbox. Navras doesn’t.</h2>
+        <p className="mt-3 text-[15px] leading-relaxed text-[#4a433b]">Most AI personal assistants work by signing in to your email and running it through their cloud. Navras is built the other way round, so there is far less that can go wrong.</p>
+      </Reveal>
+      <Reveal delay={80} className="mt-7 overflow-hidden rounded-[24px] bg-white shadow-[0_18px_40px_-30px_rgba(60,40,20,.6)] ring-1 ring-[#191714]/[.06]">
+        <div className="grid grid-cols-[1fr_1fr] text-[11.5px] font-bold uppercase tracking-[.1em] sm:grid-cols-[170px_1fr_1fr]">
+          <div className="hidden px-4 py-3 text-[#9A9184] sm:block" />
+          <div className="bg-[#F6F1EC] px-4 py-3 text-[#8A7F70]">Typical AI assistant</div>
+          <div className="bg-[#191714] px-4 py-3 text-[#F3D9A4]">Navras</div>
+        </div>
+        {COMPARE.map(r => (
+          <div key={r.topic} className="border-t border-[#191714]/[.06]">
+            <div className="px-4 pt-3 text-[12.5px] font-extrabold sm:hidden">{r.topic}</div>
+            <div className="grid grid-cols-[1fr_1fr] sm:grid-cols-[170px_1fr_1fr]">
+              <div className="hidden px-4 py-3.5 text-[13.5px] font-extrabold sm:block">{r.topic}</div>
+              <div className="flex gap-2 px-4 py-3 text-[12.5px] leading-snug text-[#6E675D] sm:py-3.5 sm:text-[13.5px]"><X size={15} className="mt-0.5 shrink-0 text-[#B4441C]" />{r.them}</div>
+              <div className="flex gap-2 bg-[#F7FBF5] px-4 py-3 text-[12.5px] font-semibold leading-snug text-[#191714] sm:py-3.5 sm:text-[13.5px]"><Check size={15} className="mt-0.5 shrink-0 text-[#2F6B2A]" />{r.us}</div>
+            </div>
+          </div>
+        ))}
+      </Reveal>
+      <p className="mt-3 text-center text-[11.5px] text-[#9A9184]">Comparison with how AI assistants that connect to your email account commonly work. Features and settings vary by app.</p>
+    </section>
+  );
+}
 
 export interface LandingProps { onStart: () => void; onDemo: () => void; onLink: () => void; onPasteShare: () => void }
 
@@ -92,11 +132,14 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
           </p>
           <div className="mt-6">{ctas()}</div>
           <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 text-[12px] font-semibold text-[#6E675D]">
-            {['Free', 'No passwords or OTPs', 'Nothing readable leaves your phone', '5-minute setup'].map(x => <span key={x} className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-[#2F6B2A]" />{x}</span>)}
+            {['Free', 'No passwords or OTPs', 'Never signs in to your email', '5-minute setup'].map(x => <span key={x} className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-[#2F6B2A]" />{x}</span>)}
           </div>
         </div>
       </section>
       <div className="relative z-10 mt-4 flex justify-center text-[#9A9184]"><ChevronDown size={20} className="animate-bounce" /></div>
+
+      {/* 1b · safer by design */}
+      <SaferByDesign />
 
       {/* 2 · a day with Navras */}
       <section className="relative z-10 mx-auto max-w-6xl px-5 py-14 sm:py-20">
@@ -185,7 +228,7 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
           <Reveal className="max-w-2xl">
             <Kicker light>Your safety comes first</Kicker>
             <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[40px]">Nothing readable ever leaves your phone.</h2>
-            <p className="mt-3 text-[15px] leading-relaxed text-white/70">No Navras account, no cloud copy of your life, and nobody at Navras who can open your data.</p>
+            <p className="mt-3 text-[15px] leading-relaxed text-white/70">No readable cloud copy of your life, and nobody at Navras who can open your data.</p>
           </Reveal>
           <div className="mt-8 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             {[
