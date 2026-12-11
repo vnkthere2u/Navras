@@ -1,3 +1,4 @@
+import { nextOccurrence } from './repeat';
 // Encrypted persistence. The vault is a single AES-GCM sealed JSON document in IndexedDB.
 // Passcode-derived key wraps a random data key; nothing is ever stored in plaintext.
 
@@ -55,6 +56,16 @@ export function normalise(data: VaultData): VaultData {
     const today = new Date().toISOString().slice(0, 10);
     for (const b of v.bills) if (b.paid && b.source?.channel === 'email' && b.dueDate && b.dueDate >= today && !b.paidBy) b.paid = false;
     done.add('bill-paid-2026-12');
+  }
+  if (!done.has('repeat-done-2026-12')) {
+    // "Mark done" on a repeating reminder used to end the whole series (e.g. monthly rent never came
+    // back). It now completes one occurrence; bring such series back from their next date.
+    const today = new Date().toISOString().slice(0, 10);
+    for (const n of v.notes) if (n.done && n.remindAt && n.repeat && n.repeat !== 'none' && (!n.until || n.until >= today)) {
+      const nx = nextOccurrence(n.remindAt.slice(0, 10), n.repeat, today, n.until);
+      if (nx) { n.remindAt = nx + n.remindAt.slice(10); n.done = false; }
+    }
+    done.add('repeat-done-2026-12');
   }
   v.migrations = [...done];
   return v;

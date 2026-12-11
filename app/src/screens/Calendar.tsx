@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
-import { buildTimeline, type TimelineItem } from '../lib/timeline';
+import { focusItem, buildTimeline, type TimelineItem } from '../lib/timeline';
 import { section } from '../lib/sections';
 import { ampm, todayIso, addDays, relDay } from '../lib/format';
 import { Screen, Ledger, LedgerRow, SampleTag, Segmented } from '../components/ui';
@@ -123,7 +123,7 @@ export function CalendarView() {
       {selItems.length === 0 ? <div className="px-3 text-[13px] text-[#6E675D]">Nothing on this day.</div> : (
         <Ledger>
           {selItems.map(it => (
-            <LedgerRow key={it.key} onClick={() => (it.eventId ? setEvt({ id: it.eventId, occ: it.occurrence }) : go({ name: it.section } as Route))} name={it.title}
+            <LedgerRow key={it.key} onClick={() => (it.eventId ? setEvt({ id: it.eventId, occ: it.occurrence }) : (focusItem(it), go({ name: it.ref?.route ?? it.section } as Route)))} name={it.title}
               detail={<><span className="mr-1 inline-block h-2 w-2 rounded-full align-middle" style={{ background: section(it.section).deep }} />{it.eventId ? 'Calendar' : section(it.section).label} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
               tag={it.source?.sample ? <SampleTag /> : undefined}
               amount={it.amount != null ? <Amt amount={it.amount} currency={it.currency} /> : undefined} />

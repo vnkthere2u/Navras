@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
 import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck, CalendarDays, Bell } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
-import { buildTimeline, snapshot } from '../lib/timeline';
+import { buildTimeline, snapshot, focusItem } from '../lib/timeline';
 import { billDues } from '../lib/dues';
 import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, addDays, ampm, ticketTime } from '../lib/format';
 import { section, SUBTEXT, shownSections, isShown } from '../lib/sections';
@@ -29,7 +29,7 @@ import { portfolioReturns } from '../lib/market';
 import { DayTotal, dayPeriod } from '../components/DayChange';
 import type { SectionId } from '../lib/types';
 
-interface Action { key: string; section: SectionId; title: string; sub: string; art: ArtName; onTap: () => void; urgent?: boolean; always?: boolean }
+interface Action { key: string; section: SectionId; title: string; sub: string; art: ArtName; onTap: () => void; urgent?: boolean; always?: boolean; when?: string }
 
 export function Today() {
   const data = useStore(s => s.data);
@@ -73,23 +73,23 @@ export function Today() {
   // ---- Everything that needs you today, as action tiles ----
   const actions = useMemo<Action[]>(() => {
     const out: Action[] = [];
-    const goS = (s: SectionId) => () => go({ name: s } as Route);
+    const goS = (s: SectionId, id?: string) => () => { if (id) sessionStorage.setItem('navras.focus', id); go({ name: s } as Route); };
     const soon = (d?: string, n = 3) => d && (daysUntil(d) ?? 99) <= n;
     for (const c of data.cards) if (!c.paid && (c.outstanding ?? 0) > 0 && soon(c.dueDate))
-      out.push({ key: `c${c.id}`, section: 'money', art: 'card', title: `${c.institution.replace(/ Bank$/, '')} card due`, sub: `${(daysUntil(c.dueDate) ?? 0) < 0 ? `overdue since ${shortDate(c.dueDate)}` : relDay(c.dueDate).toLowerCase()} · ${fmtMoney(c.outstanding, c.currency)}${approx(c.outstanding, c.currency) ? ` (${approx(c.outstanding, c.currency)})` : ''}`, onTap: goS('money'), urgent: (daysUntil(c.dueDate) ?? 9) <= 1 });
+      out.push({ when: c.dueDate, key: `c${c.id}`, section: 'money', art: 'card', title: `${c.institution.replace(/ Bank$/, '')} card due`, sub: `${(daysUntil(c.dueDate) ?? 0) < 0 ? `overdue since ${shortDate(c.dueDate)}` : relDay(c.dueDate).toLowerCase()} · ${fmtMoney(c.outstanding, c.currency)}${approx(c.outstanding, c.currency) ? ` (${approx(c.outstanding, c.currency)})` : ''}`, onTap: goS('money', c.id), urgent: (daysUntil(c.dueDate) ?? 9) <= 1 });
     // Bills: the same list the Bills screen, timeline and reminders use (see lib/dues).
     for (const x of billDues(data.bills, t, addDays(t, 3), t)) {
       const b = x.bill;
       const amt = x.amount != null ? `${x.estimate ? 'about ' : ''}${fmtMoney(x.amount, x.currency)}${approx(x.amount, x.currency) ? ` (${approx(x.amount, x.currency)})` : ''}` : '';
-      out.push({ key: `b${b.id}${x.date}`, section: 'bills', art: 'bulb', title: `Pay ${b.payee.split(/\s[—–-]\s/)[0].trim()}`, sub: [(daysUntil(x.date) ?? 0) < 0 ? `overdue since ${shortDate(x.date)}` : relDay(x.date).toLowerCase(), amt, x.expected ? 'expected' : ''].filter(Boolean).join(' · '), onTap: goS('bills'), urgent: (daysUntil(x.date) ?? 9) <= 0 });
+      out.push({ when: x.date, key: `b${b.id}${x.date}`, section: 'bills', art: 'bulb', title: `Pay ${b.payee.split(/\s[—–-]\s/)[0].trim()}`, sub: [(daysUntil(x.date) ?? 0) < 0 ? `overdue since ${shortDate(x.date)}` : relDay(x.date).toLowerCase(), amt, x.expected ? 'expected' : ''].filter(Boolean).join(' · '), onTap: goS('bills', b.id), urgent: (daysUntil(x.date) ?? 9) <= 0 });
     }
     for (const o of data.orders ?? []) if (arrivingToday(o, t))
-      out.push({ key: `o${o.id}`, section: 'orders', art: 'parcel', title: `${o.items.split(' ').slice(0, 3).join(' ')} arriving`, sub: `today · ${o.merchant}`, onTap: goS('orders') });
+      out.push({ when: t, key: `o${o.id}`, section: 'orders', art: 'parcel', title: `${o.items.split(' ').slice(0, 3).join(' ')} arriving`, sub: `today · ${o.merchant}`, onTap: goS('orders', o.id) });
     for (const p of data.people) {
       const nd = nextAnnual(p.birthday ?? p.anniversary);
       if (!soon(nd, 2) || p.wishedFor === nd) continue;
       const age = ageOn(p.birthday ?? p.anniversary, nd!);
-      out.push({ key: `p${p.id}`, section: 'people', art: 'gift', title: p.birthday ? `${p.name.split(' ')[0]} turns ${age ?? ''}`.trim() : `${p.name} anniversary`, sub: `${relDay(nd).toLowerCase()} · send a wish`, onTap: () => setWishId(p.id) });
+      out.push({ when: nd, key: `p${p.id}`, section: 'people', art: 'gift', title: p.birthday ? `${p.name.split(' ')[0]} turns ${age ?? ''}`.trim() : `${p.name} anniversary`, sub: `${relDay(nd).toLowerCase()} · send a wish`, onTap: () => setWishId(p.id) });
     }
 
     for (const tr of data.trips) {
@@ -99,25 +99,25 @@ export function Today() {
       const when = leg?.depart ?? tr.start;
       if (!soon(when, 2) || when.slice(0, 10) < t) continue;
       const what = leg && legsOf(tr).length > 1 ? `${cityOf(leg.from)} → ${cityOf(leg.to)}` : tr.title;
-      out.push({ key: `t${tr.id}${when}`, section: 'travel', art: 'plane', title: tr.sharedBy ? `${tr.sharedBy} ${tr.mode === 'train' ? 'travels' : 'flies'} ${leg ? `${cityOf(leg.from)} → ${cityOf(leg.to)}` : what.replace(`${tr.sharedBy}'s `, '')}` : `${tr.mode === 'train' ? 'Train' : 'Fly'} ${what}`, sub: `${relDay(when).toLowerCase()}${ticketTime(when) ? ' · ' + ticketTime(when) : ''}`, onTap: () => { sessionStorage.setItem('navras.focus', tr.id); go({ name: 'travel' }); } });
+      out.push({ when: when.slice(0, 10), key: `t${tr.id}${when}`, section: 'travel', art: 'plane', title: tr.sharedBy ? `${tr.sharedBy} ${tr.mode === 'train' ? 'travels' : 'flies'} ${leg ? `${cityOf(leg.from)} → ${cityOf(leg.to)}` : what.replace(`${tr.sharedBy}'s `, '')}` : `${tr.mode === 'train' ? 'Train' : 'Fly'} ${what}`, sub: `${relDay(when).toLowerCase()}${ticketTime(when) ? ' · ' + ticketTime(when) : ''}`, onTap: () => { sessionStorage.setItem('navras.focus', tr.id); go({ name: 'travel' }); } });
     }
-    for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions') }); }
-    const tab = (s: SectionId, key: string, val: string) => () => { sessionStorage.setItem(key, val); go({ name: s } as Route); };
+    for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions', s.id) }); }
+    const tab = (s: SectionId, key: string, val: string, id?: string) => () => { sessionStorage.setItem(key, val); if (id) sessionStorage.setItem('navras.focus', id); go({ name: s } as Route); };
     const money = (a?: number, cur = 'INR') => (a ? ` · ${fmtMoney(a, cur)}${approx(a, cur) ? ` (${approx(a, cur)})` : ''}` : '');
     const when = (d: string) => ((daysUntil(d) ?? 0) < 0 ? `overdue since ${shortDate(d)}` : relDay(d).toLowerCase());
     for (const l of data.loans ?? []) {
       if (l.closed) continue;
       const due = upcomingEmis(l, 1, t)[0];
-      if (due && soon(due, 3)) out.push({ key: `emi${l.id}`, section: 'investments', art: 'coins', title: `${l.lender} EMI`, sub: `${when(due)}${money(Math.round(loanStatus(l, t).emi), l.currency ?? 'INR')}`, onTap: tab('investments', 'navras.investTab', 'loans'), urgent: due <= t });
+      if (due && soon(due, 3)) out.push({ key: `emi${l.id}`, section: 'investments', art: 'coins', title: `${l.lender} EMI`, sub: `${when(due)}${money(Math.round(loanStatus(l, t).emi), l.currency ?? 'INR')}`, onTap: tab('investments', 'navras.investTab', 'loans', l.id), urgent: due <= t });
     }
     for (const d of data.deposits ?? []) if (!d.closed && soon(d.maturity, 7))
-      out.push({ key: `dep${d.id}`, section: 'investments', art: 'plant', title: `${d.bank} ${d.kind.toUpperCase()} ${d.maturity < t ? 'matured' : 'matures'}`, sub: `${d.maturity < t ? `matured ${shortDate(d.maturity)}` : when(d.maturity)}${money(Math.round(maturityOf(d)), d.currency ?? 'INR')} · renew or withdraw`, onTap: tab('investments', 'navras.investTab', 'deposits'), urgent: d.maturity <= t });
+      out.push({ key: `dep${d.id}`, section: 'investments', art: 'plant', title: `${d.bank} ${d.kind.toUpperCase()} ${d.maturity < t ? 'matured' : 'matures'}`, sub: `${d.maturity < t ? `matured ${shortDate(d.maturity)}` : when(d.maturity)}${money(Math.round(maturityOf(d)), d.currency ?? 'INR')} · renew or withdraw`, onTap: tab('investments', 'navras.investTab', 'deposits', d.id), urgent: d.maturity <= t });
     for (const p of data.policies ?? []) if (p.renewal && soon(p.renewal, 15))
-      out.push({ key: `pol${p.id}`, section: 'notes', art: 'shield', title: `${p.insurer} policy ${p.renewal < t ? 'lapsed?' : 'renews'}`, sub: `${when(p.renewal)}${money(p.premium, p.currency ?? 'INR')}`, onTap: tab('notes', 'navras.notesTab', 'insurance'), urgent: (daysUntil(p.renewal) ?? 9) <= 3 });
+      out.push({ key: `pol${p.id}`, section: 'notes', art: 'shield', title: `${p.insurer} policy ${p.renewal < t ? 'lapsed?' : 'renews'}`, sub: `${when(p.renewal)}${money(p.premium, p.currency ?? 'INR')}`, onTap: tab('notes', 'navras.notesTab', 'insurance', p.id), urgent: (daysUntil(p.renewal) ?? 9) <= 3 });
     for (const x of data.ids ?? []) if (x.validTo && soon(x.validTo, 30))
-      out.push({ key: `id${x.id}`, section: 'notes', art: 'shield', title: `${x.type} ${x.validTo < t ? 'expired' : 'expires'}`, sub: `${x.validTo < t ? `on ${shortDate(x.validTo)}` : relDay(x.validTo).toLowerCase()} · renew it`, onTap: tab('notes', 'navras.notesTab', 'ids'), urgent: (daysUntil(x.validTo) ?? 9) <= 7 });
+      out.push({ key: `id${x.id}`, section: 'notes', art: 'shield', title: `${x.type} ${x.validTo < t ? 'expired' : 'expires'}`, sub: `${x.validTo < t ? `on ${shortDate(x.validTo)}` : relDay(x.validTo).toLowerCase()} · renew it`, onTap: tab('notes', 'navras.notesTab', 'ids', x.id), urgent: (daysUntil(x.validTo) ?? 9) <= 7 });
     for (const n of data.notes) if (!n.done && n.expiry && soon(n.expiry, 7))
-      out.push({ key: `ne${n.id}`, section: 'notes', art: 'notebook', title: `${n.title} ${n.expiry < t ? 'deadline passed' : 'expires'}`, sub: n.expiry < t ? `overdue since ${shortDate(n.expiry)}` : relDay(n.expiry).toLowerCase(), onTap: tab('notes', 'navras.notesTab', 'notes'), urgent: n.expiry <= t });
+      out.push({ key: `ne${n.id}`, section: 'notes', art: 'notebook', title: `${n.title} ${n.expiry < t ? 'deadline passed' : 'expires'}`, sub: n.expiry < t ? `overdue since ${shortDate(n.expiry)}` : relDay(n.expiry).toLowerCase(), onTap: tab('notes', 'navras.notesTab', 'notes', n.id), urgent: n.expiry <= t });
     if (data.pending.length) out.push({ key: 'review', section: 'notes', art: 'inbox', always: true, title: `${data.pending.length} item${data.pending.length > 1 ? 's' : ''} to review`, sub: learningPhase(data.mailboxes) ? 'Navras is learning your senders · one tap each' : 'new senders · one tap each', onTap: () => go({ name: 'inbox' }) });
     for (const m of data.mailboxes.filter(x => x.status === 'silent')) out.push({ key: `mb${m.id}`, section: 'notes', always: true, art: 'shield', title: `${m.label} went quiet`, sub: `nothing since ${shortDate(m.lastItemAt)}`, onTap: () => go({ name: 'mailbox', id: m.id }) });
     for (const n of data.notes) {
@@ -125,13 +125,14 @@ export function Today() {
       // A one-time reminder stays here, overdue, until it is marked done.
       const once = !n.repeat || n.repeat === 'none';
       const nx = once ? n.remindAt.slice(0, 10) : nextOccurrence(n.remindAt.slice(0, 10), n.repeat, addDays(t, -1), n.until);
-      if (nx && nx <= t) out.push({ key: `n${n.id}`, section: 'notes', art: 'notebook', urgent: nx < t, title: n.title, sub: `reminder · ${nx < t ? `overdue since ${shortDate(nx)}` : relDay(nx).toLowerCase()}${n.remindAt.length > 10 ? ' · ' + ampm(n.remindAt.slice(11, 16)) : ''}`, onTap: tab('notes', 'navras.notesTab', 'notes') });
+      // Due tomorrow shows today too (the day to arrange rent, funds…), like the day-before alert.
+      if (nx && nx <= addDays(t, 1)) out.push({ when: nx, key: `n${n.id}`, section: 'notes', art: 'notebook', urgent: nx < t, title: n.title, sub: `${nx > t ? 'tomorrow · get it ready' : `reminder · ${nx < t ? `overdue since ${shortDate(nx)}` : 'today'}`}${n.remindAt.length > 10 ? ' · ' + ampm(n.remindAt.slice(11, 16)) : ''}`, onTap: tab('notes', 'navras.notesTab', 'notes', n.id) });
     }
     // Meetings still ahead today (Google Calendar, invites).
-    for (const it of timeline) if (it.eventId && it.date === t) out.push({ key: it.key, section: 'today', always: true, art: 'bell', title: it.title, sub: [it.time ? ampm(it.time) : 'all day', it.detail.replace(/^(Meeting|All day)( · )?/, '')].filter(Boolean).join(' · '), urgent: it.urgent, onTap: () => setEvt({ id: it.eventId!, occ: it.occurrence }) });
-    // Most pressing first: overdue/due today, then the rest in the order above.
+    for (const it of timeline) if (it.eventId && it.date === t) out.push({ when: it.date, key: it.key, section: 'today', always: true, art: 'bell', title: it.title, sub: [it.time ? ampm(it.time) : 'all day', it.detail.replace(/^(Meeting|All day)( · )?/, '')].filter(Boolean).join(' · '), urgent: it.urgent, onTap: () => setEvt({ id: it.eventId!, occ: it.occurrence }) });
+    // Most pressing first: overdue/due today, then by how soon it is due, then the order above.
     // Sections the user switched off stay out of Today (their data is kept).
-    return out.filter(a => a.always || isShown(data, a.section)).map((a, i) => [a, i] as const).sort((x, y) => Number(!!y[0].urgent) - Number(!!x[0].urgent) || x[1] - y[1]).map(x => x[0]);
+    return out.filter(a => a.always || isShown(data, a.section)).map((a, i) => [a, i] as const).sort((x, y) => Number(!!y[0].urgent) - Number(!!x[0].urgent) || (x[0].when ?? '9999').localeCompare(y[0].when ?? '9999') || x[1] - y[1]).map(x => x[0]);
   }, [data, t, timeline]); // eslint-disable-line
 
   const stats = (['due', 'inv', 'subs'] as const).filter(x => (x === 'due' ? isShown(data, 'bills') || isShown(data, 'money') : isShown(data, x === 'inv' ? 'investments' : 'subscriptions')));
@@ -271,7 +272,7 @@ export function Today() {
               const d = daysUntil(it.date) ?? 0;
               return (
                 <LedgerRow sans key={it.key}
-                  onClick={() => (it.eventId ? setEvt({ id: it.eventId, occ: it.occurrence }) : it.section === 'people' ? setWishId(it.key.slice(1)) : go({ name: it.section } as Route))}
+                  onClick={() => (it.eventId ? setEvt({ id: it.eventId, occ: it.occurrence }) : it.section === 'people' ? setWishId(it.key.slice(1)) : (focusItem(it), go({ name: it.ref?.route ?? it.section } as Route)))}
                   name={it.title}
                   detail={<>{d < 0 ? <span className="text-[#B4441C]">Overdue {-d === 1 ? 'by 1 day' : `by ${-d} days`}</span> : relDay(it.date)} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
                   tag={it.source?.sample ? <SampleTag /> : undefined}

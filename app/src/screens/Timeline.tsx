@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { useStore, type Route } from '../lib/store';
-import { buildTimeline } from '../lib/timeline';
+import { focusItem, buildTimeline } from '../lib/timeline';
 import { section } from '../lib/sections';
 import { ampm, relDay, todayIso, daysUntil } from '../lib/format';
 import { Screen, Ledger, LedgerRow, SampleTag } from '../components/ui';
@@ -28,7 +28,7 @@ export function Timeline() {
             {list.map(it => {
               const overdue = (daysUntil(it.date) ?? 0) < 0;
               return (
-                <LedgerRow key={it.key} onClick={() => (it.eventId ? setEvt({ id: it.eventId, occ: it.occurrence }) : go({ name: it.section } as Route))} name={it.title}
+                <LedgerRow key={it.key} onClick={() => (it.eventId ? setEvt({ id: it.eventId, occ: it.occurrence }) : (focusItem(it), go({ name: it.ref?.route ?? it.section } as Route)))} name={it.title}
                   detail={<>{overdue ? <span className="text-[#B4441C]">Overdue · </span> : ''}{it.eventId ? 'Calendar' : section(it.section).label} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
                   tag={it.source?.sample ? <SampleTag /> : undefined}
                   amount={it.amount != null ? <Amt amount={it.amount} currency={it.currency} /> : undefined}

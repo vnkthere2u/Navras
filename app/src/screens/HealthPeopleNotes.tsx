@@ -5,7 +5,7 @@ import { Pin, FileWarning, NotebookPen, Bell, Repeat, Pencil } from 'lucide-reac
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { daysUntil, relDay, shortDate, longDate, timeOf, todayIso } from '../lib/format';
-import { REPEAT_LABEL, nextOccurrence } from '../lib/repeat';
+import { completeReminder, REPEAT_LABEL, nextOccurrence } from '../lib/repeat';
 import { Screen, Card, Pill, Empty, Segmented, Sheet, Button, Field } from '../components/ui';
 import { IdsPanel } from './Ids';
 import { ShareButton } from '../components/ShareButton';
@@ -75,7 +75,7 @@ export function Notes() {
           move={{ type: 'note', id: open.id, current: 'notes' }}
           actions={<><Button full variant="secondary" onClick={() => { setEditing(open); setOpen(null); }}><Pencil size={15} /> Edit</Button><ShareButton build={() => notePackage(open)} /><div className="grid grid-cols-2 gap-2.5">
             <button className="pressable h-11 rounded-2xl bg-slate-100 text-[14px] font-semibold" onClick={() => { update(d => { const n = d.notes.find(x => x.id === open.id)!; n.pinned = !n.pinned; }); setOpen(null); }}>{open.pinned ? 'Unpin' : 'Pin'}</button>
-            <button className="pressable h-11 rounded-2xl bg-indigo-600 text-[14px] font-semibold text-white" onClick={() => { update(d => { const n = d.notes.find(x => x.id === open.id)!; n.done = !n.done; }); setOpen(null); }}>{open.done ? 'Reopen' : 'Mark done'}</button>
+            <button className="pressable h-11 rounded-2xl bg-indigo-600 text-[14px] font-semibold text-white" onClick={() => { update(d => { const n = d.notes.find(x => x.id === open.id)!; if (n.done) n.done = false; else completeReminder(n, todayIso()); }); setOpen(null); }}>{open.done ? 'Reopen' : open.repeat && open.repeat !== 'none' && open.remindAt ? 'Done for this time' : 'Mark done'}</button>
           </div></>}
           onDelete={() => update(d => { d.notes = d.notes.filter(x => x.id !== open.id); })} />
       )}

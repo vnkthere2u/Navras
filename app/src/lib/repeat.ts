@@ -30,3 +30,17 @@ export const nextOccurrence = (start: string, repeat: Repeat | undefined, from: 
 export function endAfter(start: string, repeat: Repeat, times: number): string {
   return occurrences(start, repeat, start, addDaysIso(start, 366 * 30), times).pop() ?? start;
 }
+
+/** "Mark done" on a reminder. A repeating one completes only the occurrence now due (or the next one,
+ *  when done ahead of time) and moves on to the following date; it stays active until its end date.
+ *  A one-time reminder is simply done. Mutates and returns the note. */
+export function completeReminder<T extends { remindAt?: string; repeat?: Repeat; until?: string; done?: boolean }>(n: T, today: string): T {
+  if (!n.remindAt || !n.repeat || n.repeat === 'none') { n.done = true; return n; }
+  const start = n.remindAt.slice(0, 10), time = n.remindAt.slice(10);
+  const current = nextOccurrence(start, n.repeat, addDaysIso(today, -3), n.until);
+  const following = current ? nextOccurrence(start, n.repeat, addDaysIso(current, 1), n.until) : undefined;
+  if (!following) { n.done = true; return n; }
+  n.remindAt = following + time;
+  n.done = false;
+  return n;
+}
