@@ -2,7 +2,7 @@ import clsx from 'clsx';
 import { PlatformGuide, Steps } from '../components/PlatformGuide';
 import { Share2, ChevronRight, Mail, Inbox, Settings as SettingsIcon, ShieldCheck, UserRound } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { SECTIONS, SUBTEXT } from '../lib/sections';
+import { shownSections, SUBTEXT } from '../lib/sections';
 import { snapshot, buildTimeline } from '../lib/timeline';
 import { todayIso } from '../lib/format';
 import { fmtMoney, fromINR } from '../lib/money';
@@ -41,7 +41,7 @@ export function More() {
   return (
     <Screen lead="Everything," title="in one place" back={false}>
       <div className="grid grid-cols-3 gap-2">
-        {SECTIONS.filter(s => s.id !== 'today').map((s, i) => (
+        {shownSections(data).filter(s => s.id !== 'today').map((s, i) => (
           <button key={s.id} onClick={() => go({ name: s.id } as any)} className={clsx('pressable rise relative flex min-h-[118px] min-w-0 flex-col overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
             <div className="display truncate text-[14px] font-bold">{s.label}</div>
             {SUBTEXT[s.id] && <div className="text-[10.5px] leading-tight font-semibold text-[#191714]/70">{SUBTEXT[s.id]}</div>}

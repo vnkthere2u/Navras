@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { Lock, Download, Upload, Bell, Server, KeyRound, Trash2, ShieldCheck, ShieldX, Smartphone, Cloud, Ban, FileUp, Play, CheckCircle2, BellRing, Eraser, Loader2 } from 'lucide-react';
+import { Lock, Download, Upload, Bell, Server, KeyRound, Trash2, ShieldCheck, ShieldX, Smartphone, Cloud, Ban, FileUp, Play, CheckCircle2, BellRing, Eraser, Loader2, ChevronDown } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { exportVaultFile, importVaultFile, passcodeLength, changePasscode } from '../lib/vault';
 import { planNotifications } from '../lib/notify';
@@ -18,6 +18,8 @@ import QRCode from 'qrcode';
 import { BASE_CURRENCIES, FALLBACK_INR_PER, fmtMoney } from '../lib/money';
 import { VOICE_LANGS, autoVoiceLang } from '../lib/voice';
 import { shareableLearnings } from '../lib/learnings';
+import { OPTIONAL_SECTIONS } from '../lib/sections';
+import { SectionToggles } from '../components/SectionPicker';
 
 /** Amounts in other currencies are shown with their equivalent in this one; totals add up in it. */
 function CurrencyCard() {
@@ -42,6 +44,21 @@ function CurrencyCard() {
   );
 }
 
+/** A Settings group: closed by default, title and a one-line summary on the bar. */
+function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+  // Another screen can send you straight to one group (e.g. Review → Statement passwords).
+  const [open] = useState(() => { const o = sessionStorage.getItem('navras.settingsOpen') === title; if (o) sessionStorage.removeItem('navras.settingsOpen'); return o; });
+  return (
+    <details open={open} className="group rounded-[22px] bg-white shadow-[0_10px_28px_-22px_rgba(80,50,30,.35)] ring-1 ring-[#191714]/5 open:pb-3">
+      <summary className="pressable flex cursor-pointer list-none items-center gap-3 px-4 py-3.5 [&::-webkit-details-marker]:hidden">
+        <span className="min-w-0 flex-1"><span className="block text-[15px] font-bold">{title}</span>{hint && <span className="block truncate text-[12px] text-[#6E675D]">{hint}</span>}</span>
+        <ChevronDown size={18} className="shrink-0 text-[#6E675D] transition-transform group-open:rotate-180" />
+      </summary>
+      <div className="space-y-2.5 px-2">{children}</div>
+    </details>
+  );
+}
+
 export function Settings() {
   const data = useStore(s => s.data);
   const update = useStore(s => s.update);
@@ -59,7 +76,13 @@ export function Settings() {
 
   return (
     <Screen lead="Settings &" title="security" subtitle="Everything stays on this phone.">
-      <SectionTitle>Statement passwords</SectionTitle>
+      <div className="space-y-2.5">
+      <Group title="Sections" hint={`${OPTIONAL_SECTIONS.length - (data.settings.hiddenSections ?? []).length} of ${OPTIONAL_SECTIONS.length} shown`}>
+        <SectionToggles hidden={data.settings.hiddenSections ?? []} onChange={h => update(d => { d.settings.hiddenSections = h; })} />
+        <p className="text-[11.5px] leading-relaxed text-slate-500">Switched-off sections disappear from Today, the menu, search and reminders. Their items are kept and still read from your mail, so switching one back on shows everything.</p>
+      </Group>
+
+      <Group title="Statement passwords" hint={`${passwordCandidates(data.identity).length} patterns ready`}>
       <Card className="space-y-3.5 p-5">
         <p className="text-[12.5px] leading-relaxed text-slate-500">Banks and fund houses lock statement PDFs with simple passwords built from your PAN, date of birth or name. Navras builds those passwords from these details and opens the PDFs on this phone. These are not login passwords, and they never leave this device.</p>
         <Field label="Full name (as on bank records)"><input className="field" value={id.fullName ?? ''} onChange={e => setId({ ...id, fullName: e.target.value })} /></Field>
@@ -74,25 +97,30 @@ export function Settings() {
           <Button onClick={saveIdentity}><KeyRound size={16} /> Save</Button>
         </div>
       </Card>
+      </Group>
 
-      <SectionTitle>Your devices</SectionTitle>
-      <DevicesCard />
+      <Group title="Your devices" hint="Link another phone or laptop">
+        <DevicesCard />
+      </Group>
 
-      <SectionTitle>Passcode</SectionTitle>
-      <PasscodeCard />
-      <BioCard />
+      <Group title="Passcode" hint="Change it, fingerprint or face">
+        <PasscodeCard />
+        <BioCard />
+      </Group>
 
-      <SectionTitle>Reminders</SectionTitle>
+      <Group title="Reminders" hint={`Morning brief at ${data.settings.morningBriefTime}`}>
       <PushCard />
       <Card className="space-y-3 p-5">
         <Field label="Morning brief time"><input className="field" type="time" value={data.settings.morningBriefTime} onChange={e => update(d => { d.settings.morningBriefTime = e.target.value; })} /></Field>
         <div className="text-[11.5px] text-slate-400">Next: {planNotifications(data).slice(0, 3).map(p => `${p.title} (${shortDate(p.at.toISOString())} ${timeOf(p.at.toISOString())})`).join(' · ') || 'nothing scheduled'}</div>
       </Card>
+      </Group>
 
-      <SectionTitle>Display currency</SectionTitle>
-      <CurrencyCard />
+      <Group title="Display currency" hint={data.settings.currency || 'INR'}>
+        <CurrencyCard />
+      </Group>
 
-      <SectionTitle>Voice</SectionTitle>
+      <Group title="Voice" hint="Speech accent">
       <Card className="space-y-2 p-5">
         <Field label="Speech recognition accent">
           <select className="field" value={data.settings.voiceLang ?? 'auto'} onChange={e => { const v = e.target.value; update(d => { d.settings.voiceLang = v; }); }}>
@@ -101,25 +129,37 @@ export function Settings() {
         </Field>
         <div className="text-[11.5px] leading-relaxed text-slate-500">Pick the accent closest to yours if words are misheard. Instructions are read in English; Hindi words like “kal” and “aaj” still work.</div>
       </Card>
+      </Group>
 
-      <SectionTitle>Market strip</SectionTitle>
-      <TickerCard />
-      <LearningsCard />
+      <Group title="Market strip" hint={data.settings.ticker?.on ? 'On' : 'Off'}>
+        <TickerCard />
+      </Group>
+
+      <Group title="Share what Navras learned" hint="Companies you track or ignore">
+        <LearningsCard />
+      </Group>
 
       {data.settings.demo || [data.cards, data.bills, data.subscriptions, data.holdings, data.trips, data.people, data.notes, data.medicines].some(l => (l as { source: { sample?: boolean } }[]).some(x => x.source?.sample)) ? (
-        <>
-          <SectionTitle>Sample data</SectionTitle>
+        <Group title="Sample data" hint="Remove demo items">
           <Card className="flex items-center gap-3 p-4">
             <div className="flex-1 text-[12.5px] leading-snug text-slate-600">Items tagged <b>SAMPLE</b> are demo or test-lab data, not yours. Remove them before you start using Navras for real.</div>
             <Button variant="secondary" onClick={async () => { const n = await useStore.getState().clearSample(); toast(`${n} sample items removed`); }}><Eraser size={16} /> Clear</Button>
           </Card>
-        </>
+        </Group>
       ) : null}
 
-      <details className="group rounded-[22px] bg-[#191714]/[.03] px-4 py-3">
-        <summary className="flex cursor-pointer list-none items-center justify-between text-[14px] font-bold text-[#6E675D]">Advanced (server)<span className="text-[12px] font-semibold group-open:hidden">Show</span><span className="hidden text-[12px] font-semibold group-open:inline">Hide</span></summary>
-        <div className="mt-3 space-y-3">
-      <SectionTitle>Relay server</SectionTitle>
+      <Group title="Backup" hint="Locked backup file">
+      <Card className="space-y-2.5 p-5">
+        <p className="text-[12.5px] text-slate-500">The backup file stays locked. Restoring it needs your passcode, so keep both safe.</p>
+        <Button full variant="secondary" onClick={async () => { const b = await exportVaultFile(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `navras-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); }}><Download size={16} /> Export encrypted backup</Button>
+        <Button full variant="ghost" onClick={() => fileRef.current?.click()}><Upload size={16} /> Restore from backup</Button>
+        <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; try { await importVaultFile(await f.text()); toast('Backup restored. Unlock it with that backup’s passcode.'); lock(); } catch (err: any) { toast(err.message, 'err'); } }} />
+      </Card>
+      </Group>
+
+      <Group title="Advanced (server)" hint="Relay and storage">
+        <div className="space-y-3">
+      <div className="kicker px-1">Relay server</div>
       <Card className="space-y-3 p-5">
         <p className="text-[12.5px] leading-relaxed text-slate-500">The relay receives forwarded mail at your private addresses and locks it with your phone’s key before storing it. It also serves the public fund price list (NAV). It can’t read your mail.</p>
         <Field label="Relay URL"><input className="field" placeholder="https://relay.navras.app" value={relay} onChange={e => setRelay(e.target.value)} /></Field>
@@ -127,18 +167,11 @@ export function Settings() {
         <Button full variant="secondary" onClick={() => update(d => { d.settings.relayUrl = relay.trim(); }).then(() => toast('Relay saved'))}><Server size={16} /> Save relay</Button>
       </Card>
 
-      <SectionTitle>Owner · server storage</SectionTitle>
+      <div className="kicker px-1">Owner · server storage</div>
       <OwnerCard />
         </div>
-      </details>
-
-      <SectionTitle>Backup</SectionTitle>
-      <Card className="space-y-2.5 p-5">
-        <p className="text-[12.5px] text-slate-500">The backup file stays locked. Restoring it needs your passcode, so keep both safe.</p>
-        <Button full variant="secondary" onClick={async () => { const b = await exportVaultFile(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `navras-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); }}><Download size={16} /> Export encrypted backup</Button>
-        <Button full variant="ghost" onClick={() => fileRef.current?.click()}><Upload size={16} /> Restore from backup</Button>
-        <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; try { await importVaultFile(await f.text()); toast('Backup restored. Unlock it with that backup’s passcode.'); lock(); } catch (err: any) { toast(err.message, 'err'); } }} />
-      </Card>
+      </Group>
+      </div>
 
       <div className="grid grid-cols-2 gap-2.5">
         <Button variant="secondary" onClick={lock}><Lock size={16} /> Lock now</Button>
@@ -565,7 +598,6 @@ function LearningsCard() {
   };
   return (
     <Card className="space-y-2.5 p-5">
-      <div className="text-[13.5px] font-bold">Share what Navras learned</div>
       <p className="text-[12px] leading-relaxed text-slate-500">The companies you chose to track or ignore, and the section each one belongs in, so Navras can know them for everyone. Only company names are included: never passwords, personal email addresses or anything from your emails.</p>
       {n ? (
         <>

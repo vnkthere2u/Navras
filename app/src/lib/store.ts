@@ -407,6 +407,7 @@ export const useStore = create<State>((set, get) => ({
 
   async createVault(passcode, demo) {
     const data = demo ? demoVault() : emptyVault(false);
+    if (!demo) data.settings.sectionsPicked = false;   // ask which sections they want, once
     healthCheck(data);
     const dek = await createVault(passcode, data);
     set({ dek, data, phase: 'ready', route: { name: 'today' }, history: [] });

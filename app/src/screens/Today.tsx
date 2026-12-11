@@ -5,7 +5,7 @@ import { useStore, type Route } from '../lib/store';
 import { buildTimeline, snapshot } from '../lib/timeline';
 import { billDues } from '../lib/dues';
 import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, addDays, ampm, ticketTime } from '../lib/format';
-import { SECTIONS, section, SUBTEXT } from '../lib/sections';
+import { section, SUBTEXT, shownSections, isShown } from '../lib/sections';
 import { Card, SectionTitle, SampleTag, LedgerRow, Ledger, Sparkline } from '../components/ui';
 import { Art, NavrasMark, type ArtName } from '../components/Art';
 import { fmtMoney } from '../lib/money';
@@ -28,7 +28,7 @@ import { portfolioReturns } from '../lib/market';
 import { DayTotal, dayPeriod } from '../components/DayChange';
 import type { SectionId } from '../lib/types';
 
-interface Action { key: string; section: SectionId; title: string; sub: string; art: ArtName; onTap: () => void; urgent?: boolean }
+interface Action { key: string; section: SectionId; title: string; sub: string; art: ArtName; onTap: () => void; urgent?: boolean; always?: boolean }
 
 export function Today() {
   const data = useStore(s => s.data);
@@ -58,7 +58,7 @@ export function Today() {
   const [clock, setClock] = useState(() => new Date());
   useEffect(() => { const i = setInterval(() => setClock(new Date()), 60e3); return () => clearInterval(i); }, []);
   const nowHM = `${String(clock.getHours()).padStart(2, '0')}:${String(clock.getMinutes()).padStart(2, '0')}`;
-  const medsLeft = meds.filter(x => !x.done && x.time <= nowHM);
+  const medsLeft = isShown(data, 'health') ? meds.filter(x => !x.done && x.time <= nowHM) : [];
 
   const toggleMed = (id: string, time: string) => update(d => {
     const m = d.medicines.find(x => x.id === id)!;
@@ -74,12 +74,12 @@ export function Today() {
     const goS = (s: SectionId) => () => go({ name: s } as Route);
     const soon = (d?: string, n = 3) => d && (daysUntil(d) ?? 99) <= n;
     for (const c of data.cards) if (!c.paid && (c.outstanding ?? 0) > 0 && soon(c.dueDate))
-      out.push({ key: `c${c.id}`, section: 'money', art: 'card', title: `${c.institution.replace(/ Bank$/, '')} card due`, sub: `${(daysUntil(c.dueDate) ?? 0) < 0 ? 'overdue' : relDay(c.dueDate).toLowerCase()} · ${fmtMoney(c.outstanding, c.currency)}${approx(c.outstanding, c.currency) ? ` (${approx(c.outstanding, c.currency)})` : ''}`, onTap: goS('money'), urgent: (daysUntil(c.dueDate) ?? 9) <= 1 });
+      out.push({ key: `c${c.id}`, section: 'money', art: 'card', title: `${c.institution.replace(/ Bank$/, '')} card due`, sub: `${(daysUntil(c.dueDate) ?? 0) < 0 ? `overdue since ${shortDate(c.dueDate)}` : relDay(c.dueDate).toLowerCase()} · ${fmtMoney(c.outstanding, c.currency)}${approx(c.outstanding, c.currency) ? ` (${approx(c.outstanding, c.currency)})` : ''}`, onTap: goS('money'), urgent: (daysUntil(c.dueDate) ?? 9) <= 1 });
     // Bills: the same list the Bills screen, timeline and reminders use (see lib/dues).
     for (const x of billDues(data.bills, t, addDays(t, 3), t)) {
       const b = x.bill;
       const amt = x.amount != null ? `${x.estimate ? 'about ' : ''}${fmtMoney(x.amount, x.currency)}${approx(x.amount, x.currency) ? ` (${approx(x.amount, x.currency)})` : ''}` : '';
-      out.push({ key: `b${b.id}${x.date}`, section: 'bills', art: 'bulb', title: `Pay ${b.payee.split(/\s[—–-]\s/)[0].trim()}`, sub: [(daysUntil(x.date) ?? 0) < 0 ? 'overdue' : relDay(x.date).toLowerCase(), amt, x.expected ? 'expected' : ''].filter(Boolean).join(' · '), onTap: goS('bills'), urgent: (daysUntil(x.date) ?? 9) <= 0 });
+      out.push({ key: `b${b.id}${x.date}`, section: 'bills', art: 'bulb', title: `Pay ${b.payee.split(/\s[—–-]\s/)[0].trim()}`, sub: [(daysUntil(x.date) ?? 0) < 0 ? `overdue since ${shortDate(x.date)}` : relDay(x.date).toLowerCase(), amt, x.expected ? 'expected' : ''].filter(Boolean).join(' · '), onTap: goS('bills'), urgent: (daysUntil(x.date) ?? 9) <= 0 });
     }
     for (const o of data.orders ?? []) if (arrivingToday(o, t))
       out.push({ key: `o${o.id}`, section: 'orders', art: 'parcel', title: `${o.items.split(' ').slice(0, 3).join(' ')} arriving`, sub: `today · ${o.merchant}`, onTap: goS('orders') });
@@ -102,31 +102,35 @@ export function Today() {
     for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions') }); }
     const tab = (s: SectionId, key: string, val: string) => () => { sessionStorage.setItem(key, val); go({ name: s } as Route); };
     const money = (a?: number, cur = 'INR') => (a ? ` · ${fmtMoney(a, cur)}${approx(a, cur) ? ` (${approx(a, cur)})` : ''}` : '');
-    const when = (d: string) => ((daysUntil(d) ?? 0) < 0 ? 'overdue' : relDay(d).toLowerCase());
+    const when = (d: string) => ((daysUntil(d) ?? 0) < 0 ? `overdue since ${shortDate(d)}` : relDay(d).toLowerCase());
     for (const l of data.loans ?? []) {
       if (l.closed) continue;
       const due = upcomingEmis(l, 1, t)[0];
       if (due && soon(due, 3)) out.push({ key: `emi${l.id}`, section: 'investments', art: 'coins', title: `${l.lender} EMI`, sub: `${when(due)}${money(Math.round(loanStatus(l, t).emi), l.currency ?? 'INR')}`, onTap: tab('investments', 'navras.investTab', 'loans'), urgent: due <= t });
     }
-    for (const d of data.deposits ?? []) if (!d.closed && d.maturity >= t && soon(d.maturity, 7))
-      out.push({ key: `dep${d.id}`, section: 'investments', art: 'plant', title: `${d.bank} ${d.kind.toUpperCase()} matures`, sub: `${when(d.maturity)}${money(Math.round(maturityOf(d)), d.currency ?? 'INR')} · renew or withdraw`, onTap: tab('investments', 'navras.investTab', 'deposits'), urgent: d.maturity <= t });
-    for (const p of data.policies ?? []) if (p.renewal && soon(p.renewal, 15) && (daysUntil(p.renewal) ?? -1) >= -7)
+    for (const d of data.deposits ?? []) if (!d.closed && soon(d.maturity, 7))
+      out.push({ key: `dep${d.id}`, section: 'investments', art: 'plant', title: `${d.bank} ${d.kind.toUpperCase()} ${d.maturity < t ? 'matured' : 'matures'}`, sub: `${d.maturity < t ? `matured ${shortDate(d.maturity)}` : when(d.maturity)}${money(Math.round(maturityOf(d)), d.currency ?? 'INR')} · renew or withdraw`, onTap: tab('investments', 'navras.investTab', 'deposits'), urgent: d.maturity <= t });
+    for (const p of data.policies ?? []) if (p.renewal && soon(p.renewal, 15))
       out.push({ key: `pol${p.id}`, section: 'notes', art: 'shield', title: `${p.insurer} policy ${p.renewal < t ? 'lapsed?' : 'renews'}`, sub: `${when(p.renewal)}${money(p.premium, p.currency ?? 'INR')}`, onTap: tab('notes', 'navras.notesTab', 'insurance'), urgent: (daysUntil(p.renewal) ?? 9) <= 3 });
-    for (const x of data.ids ?? []) if (x.validTo && soon(x.validTo, 30) && (daysUntil(x.validTo) ?? -1) >= -30)
+    for (const x of data.ids ?? []) if (x.validTo && soon(x.validTo, 30))
       out.push({ key: `id${x.id}`, section: 'notes', art: 'shield', title: `${x.type} ${x.validTo < t ? 'expired' : 'expires'}`, sub: `${x.validTo < t ? `on ${shortDate(x.validTo)}` : relDay(x.validTo).toLowerCase()} · renew it`, onTap: tab('notes', 'navras.notesTab', 'ids'), urgent: (daysUntil(x.validTo) ?? 9) <= 7 });
-    for (const n of data.notes) if (!n.done && n.expiry && soon(n.expiry, 7) && n.expiry >= t)
-      out.push({ key: `ne${n.id}`, section: 'notes', art: 'notebook', title: `${n.title} expires`, sub: relDay(n.expiry).toLowerCase(), onTap: tab('notes', 'navras.notesTab', 'notes'), urgent: n.expiry <= t });
-    if (data.pending.length) out.push({ key: 'review', section: 'notes', art: 'inbox', title: `${data.pending.length} item${data.pending.length > 1 ? 's' : ''} to review`, sub: learningPhase(data.mailboxes) ? 'Navras is learning your senders · one tap each' : 'new senders · one tap each', onTap: () => go({ name: 'inbox' }) });
-    for (const m of data.mailboxes.filter(x => x.status === 'silent')) out.push({ key: `mb${m.id}`, section: 'notes', art: 'shield', title: `${m.label} went quiet`, sub: `nothing since ${shortDate(m.lastItemAt)}`, onTap: () => go({ name: 'mailbox', id: m.id }) });
+    for (const n of data.notes) if (!n.done && n.expiry && soon(n.expiry, 7))
+      out.push({ key: `ne${n.id}`, section: 'notes', art: 'notebook', title: `${n.title} ${n.expiry < t ? 'deadline passed' : 'expires'}`, sub: n.expiry < t ? `overdue since ${shortDate(n.expiry)}` : relDay(n.expiry).toLowerCase(), onTap: tab('notes', 'navras.notesTab', 'notes'), urgent: n.expiry <= t });
+    if (data.pending.length) out.push({ key: 'review', section: 'notes', art: 'inbox', always: true, title: `${data.pending.length} item${data.pending.length > 1 ? 's' : ''} to review`, sub: learningPhase(data.mailboxes) ? 'Navras is learning your senders · one tap each' : 'new senders · one tap each', onTap: () => go({ name: 'inbox' }) });
+    for (const m of data.mailboxes.filter(x => x.status === 'silent')) out.push({ key: `mb${m.id}`, section: 'notes', always: true, art: 'shield', title: `${m.label} went quiet`, sub: `nothing since ${shortDate(m.lastItemAt)}`, onTap: () => go({ name: 'mailbox', id: m.id }) });
     for (const n of data.notes) {
       if (n.done || !n.remindAt) continue;
-      const nx = nextOccurrence(n.remindAt.slice(0, 10), n.repeat, addDays(t, -1), n.until);
-      if (nx && nx <= t) out.push({ key: `n${n.id}`, section: 'notes', art: 'notebook', title: n.title, sub: `reminder · ${relDay(nx).toLowerCase()}${n.remindAt.length > 10 ? ' · ' + ampm(n.remindAt.slice(11, 16)) : ''}`, onTap: tab('notes', 'navras.notesTab', 'notes') });
+      // A one-time reminder stays here, overdue, until it is marked done.
+      const once = !n.repeat || n.repeat === 'none';
+      const nx = once ? n.remindAt.slice(0, 10) : nextOccurrence(n.remindAt.slice(0, 10), n.repeat, addDays(t, -1), n.until);
+      if (nx && nx <= t) out.push({ key: `n${n.id}`, section: 'notes', art: 'notebook', urgent: nx < t, title: n.title, sub: `reminder · ${nx < t ? `overdue since ${shortDate(nx)}` : relDay(nx).toLowerCase()}${n.remindAt.length > 10 ? ' · ' + ampm(n.remindAt.slice(11, 16)) : ''}`, onTap: tab('notes', 'navras.notesTab', 'notes') });
     }
     // Most pressing first: overdue/due today, then the rest in the order above.
-    return out.map((a, i) => [a, i] as const).sort((x, y) => Number(!!y[0].urgent) - Number(!!x[0].urgent) || x[1] - y[1]).map(x => x[0]);
+    // Sections the user switched off stay out of Today (their data is kept).
+    return out.filter(a => a.always || isShown(data, a.section)).map((a, i) => [a, i] as const).sort((x, y) => Number(!!y[0].urgent) - Number(!!x[0].urgent) || x[1] - y[1]).map(x => x[0]);
   }, [data, t]); // eslint-disable-line
 
+  const stats = (['due', 'inv', 'subs'] as const).filter(x => (x === 'due' ? isShown(data, 'bills') || isShown(data, 'money') : isShown(data, x === 'inv' ? 'investments' : 'subscriptions')));
   const [allTiles, setAllTiles] = useState(false);
   const shown = allTiles ? actions : actions.slice(0, 6);
   const unseen = (data.updates ?? []).filter(u => !u.seen).length;
@@ -219,11 +223,15 @@ export function Today() {
         {actions.length > 6 && <button onClick={() => setAllTiles(v => !v)} className="kicker pressable block w-full text-center">{allTiles ? 'Show fewer' : `+ ${actions.length - 6} more · show all`}</button>}
 
         {/* Key numbers strip */}
-        <div className="rise grid grid-cols-3 rounded-[26px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">
-          <button onClick={() => go({ name: 'bills' })} className="min-w-0 overflow-hidden text-left"><div className="kicker">Due 7d</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.dueWeekBy} compact /></div></button>
-          <button onClick={() => go({ name: 'investments' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Day’s change</div><div className="serif num text-[20px] leading-tight"><DayTotal day={ret.day} compact /></div><div className="mt-0.5 truncate text-[11.5px] font-semibold text-[#6E675D]">{dayPeriod(ret.day, true)}</div></button>
-          <button onClick={() => go({ name: 'subscriptions' })} className="min-w-0 overflow-hidden border-l border-[#E6DED2] pl-3 text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
-        </div>
+        {stats.length > 0 && (
+          <div className="rise grid rounded-[26px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
+            {stats.map((x, k) => <div key={x} className={clsx('min-w-0 overflow-hidden', k > 0 && 'border-l border-[#E6DED2] pl-3')}>{
+              x === 'due' ? <button onClick={() => go({ name: isShown(data, 'bills') ? 'bills' : 'money' })} className="w-full text-left"><div className="kicker">Due 7d</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.dueWeekBy} compact /></div></button>
+              : x === 'inv' ? <button onClick={() => go({ name: 'investments' })} className="w-full text-left"><div className="kicker">Day’s change</div><div className="serif num text-[20px] leading-tight"><DayTotal day={ret.day} compact /></div><div className="mt-0.5 truncate text-[11.5px] font-semibold text-[#6E675D]">{dayPeriod(ret.day, true)}</div></button>
+              : <button onClick={() => go({ name: 'subscriptions' })} className="w-full text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
+            }</div>)}
+          </div>
+        )}
 
         <MarketStrip />
 
@@ -261,7 +269,7 @@ export function Today() {
                 <LedgerRow sans key={it.key}
                   onClick={() => (it.section === 'people' ? setWishId(it.key.slice(1)) : go({ name: it.section } as Route))}
                   name={it.title}
-                  detail={<>{d < 0 ? <span className="text-[#B4441C]">Overdue</span> : relDay(it.date)} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
+                  detail={<>{d < 0 ? <span className="text-[#B4441C]">Overdue {-d === 1 ? 'by 1 day' : `by ${-d} days`}</span> : relDay(it.date)} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
                   tag={it.source?.sample ? <SampleTag /> : undefined}
                   amount={it.amount != null ? <Amt amount={it.amount} currency={it.currency} /> : it.section === 'people' ? <span className="text-[#B4441C]">Wish →</span> : it.section === 'orders' ? <span className="text-[#1F6B5C]">Arriving</span> : it.section === 'travel' ? (it.time ?? '✈') : ''}
                   amountClass={d < 0 ? 'text-[#B4441C]' : undefined}
@@ -274,7 +282,7 @@ export function Today() {
         {/* All sections */}
         <SectionTitle>Everything</SectionTitle>
         <div className="grid grid-cols-3 gap-2">
-          {SECTIONS.filter(s => s.id !== 'today').map((s, i) => (
+          {shownSections(data).filter(s => s.id !== 'today').map((s, i) => (
             <button key={s.id} onClick={() => go({ name: s.id } as Route)} className={clsx('pressable rise relative flex min-h-[96px] min-w-0 flex-col overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
               <span className="display truncate text-[13.5px] font-bold">{s.label}</span>
               {SUBTEXT[s.id] && <span className="text-[10.5px] leading-tight font-semibold text-[#191714]/70">{SUBTEXT[s.id]}</span>}
@@ -283,7 +291,7 @@ export function Today() {
           ))}
         </div>
 
-        {data.holdings.length > 0 && (data.history?.length ?? 0) > 1 && (
+        {isShown(data, 'investments') && data.holdings.length > 0 && (data.history?.length ?? 0) > 1 && (
           <Card onClick={() => go({ name: 'investments' })} className="flex items-center justify-between p-4">
             <div className="min-w-0 flex-1"><div className="kicker">Investments · day’s change</div><div className="serif num text-[24px] leading-tight"><DayTotal day={ret.day} /></div><div className="num text-[12px] font-semibold text-[#6E675D]">{dayPeriod(ret.day)}</div></div>
             <Sparkline points={data.history.map(x => x.value)} color="#191714" width={110} height={44} />

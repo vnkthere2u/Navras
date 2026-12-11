@@ -218,7 +218,7 @@ function LockedCard({ p }: { p: PendingItem }) {
         Remember for {p.locked!.sender} (saved encrypted on this phone)
       </label>
       <div className="mt-3 flex gap-2">
-        <button onClick={() => go({ name: 'settings' })} className="pressable h-9 flex-1 rounded-xl bg-slate-100 text-[12.5px] font-semibold text-slate-600">Statement password details</button>
+        <button onClick={() => { sessionStorage.setItem('navras.settingsOpen', 'Statement passwords'); go({ name: 'settings' }); }} className="pressable h-9 flex-1 rounded-xl bg-slate-100 text-[12.5px] font-semibold text-slate-600">Statement password details</button>
         <button onClick={() => decide(p.id, 'once')} className="pressable h-9 rounded-xl bg-slate-100 px-3 text-[12.5px] font-semibold text-slate-500">Skip</button>
       </div>
     </Card>

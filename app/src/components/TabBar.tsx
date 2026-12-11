@@ -1,6 +1,7 @@
 import clsx from 'clsx';
 import { Home, CreditCard, NotebookPen, LayoutGrid, Plus } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
+import { isShown } from '../lib/sections';
 
 const TABS: { route: Route['name']; label: string; icon: typeof Home }[] = [
   { route: 'today', label: 'Today', icon: Home },
@@ -14,6 +15,11 @@ const ROOTS = new Set(['today', 'money', 'notes', 'more']);
 export function TabBar({ onAdd }: { onAdd: () => void }) {
   const route = useStore(s => s.route);
   const pending = useStore(s => s.data.pending.length);
+  const data = useStore(s => s.data);
+  // Cards / Notes tabs only for sections the user keeps on.
+  const tabs = TABS.filter(t => t.route !== 'money' && t.route !== 'notes' ? true : isShown(data, t.route));
+  const left = tabs.filter(t => t.route === 'today' || t.route === 'money');
+  const right = tabs.filter(t => t.route === 'notes' || t.route === 'more');
   const activeRoot = ROOTS.has(route.name) ? route.name : 'more';
 
   const tab = (t: (typeof TABS)[number]) => {
@@ -32,11 +38,11 @@ export function TabBar({ onAdd }: { onAdd: () => void }) {
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3" style={{ paddingBottom: 'calc(12px + max(var(--safe-bottom), 6px))' }}>
       <div className="glass flex w-full max-w-[340px] items-center justify-between gap-1 rounded-[28px] p-2 shadow-[0_18px_40px_-18px_rgba(60,30,20,.45)] ring-1 ring-[#191714]/5">
-        {TABS.slice(0, 2).map(tab)}
+        {left.map(tab)}
         <button onClick={onAdd} aria-label="Add" className="pressable grid aspect-square h-[54px] max-h-[54px] min-w-0 flex-1 max-w-[54px] place-items-center rounded-full bg-[#F3D9A4] text-[#191714] ring-1 ring-[#191714]/10">
           <Plus size={24} strokeWidth={2} />
         </button>
-        {TABS.slice(2).map(tab)}
+        {right.map(tab)}
       </div>
     </nav>
   );

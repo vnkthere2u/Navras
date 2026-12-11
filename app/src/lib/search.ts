@@ -2,7 +2,7 @@
 // item; words also match by meaning ("telecom" finds Airtel/Jio/du bills, "birthday" finds people).
 import type { VaultData, SectionId } from './types';
 import { cityOf } from './ingest/airports';
-import { section } from './sections';
+import { section, isShown } from './sections';
 
 export interface SearchHit {
   key: string; id: string; section: SectionId; kind: string; title: string; sub: string;
@@ -45,7 +45,7 @@ export function searchVault(v: VaultData, q: string, max = 40): SearchHit[] {
   const out: SearchHit[] = [];
   const add = (h: SearchHit, ...fields: (string | number | undefined | null)[]) => {
     const hay = norm([h.title, h.sub, h.kind, section(h.section).label, ...fields].filter(x => x != null && x !== '').join(' '));
-    if (t.every(alts => alts.some(a => hay.includes(a)))) out.push(h);
+    if (isShown(v, h.section) && t.every(alts => alts.some(a => hay.includes(a)))) out.push(h);
   };
   const S = (x: { source?: { sender?: string; subject?: string } }) => [x.source?.sender, x.source?.subject];
 

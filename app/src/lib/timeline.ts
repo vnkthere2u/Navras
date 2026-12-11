@@ -8,6 +8,7 @@ import { upcomingEmis, loanStatus, maturityOf } from './finance';
 import { billDues, billCalendar, liveSubscription, SUB_PER_MONTH } from './dues';
 import { nextOccurrence, occurrences } from './repeat';
 import { cityOf } from './ingest/airports';
+import { isShown } from './sections';
 
 export interface TimelineItem {
   key: string;
@@ -23,16 +24,20 @@ export interface TimelineItem {
 }
 
 /** Upcoming items. `calendar` mode lists exactly [from, from+horizon], including past/paid items and every
- *  occurrence of repeating ones; the default mode is "what's next" (overdue dues kept for 3 days, past travel dropped). */
+ *  occurrence of repeating ones; the default mode is "what's next": anything you still have to act on (an unpaid card or
+ *  bill, a one-time reminder not marked done, a policy not renewed, a matured deposit, an expired ID or deadline) stays,
+ *  however overdue, until it is closed; other past items drop off after 3 days and past travel at once. */
 export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso(), calendar = false): TimelineItem[] {
   const end = addDays(from, horizonDays);
   const today = todayIso();
   const inRange = (d?: string) => !!d && d.slice(0, 10) >= (calendar ? from : addDays(from, -3)) && d.slice(0, 10) <= end;
   // Travel on a past day is done (reminders went out beforehand), so it is never "overdue".
+  // Open items stay until they are closed (paid, done, renewed), however late.
+  const open = (d?: string) => !!d && d.slice(0, 10) <= end && (!calendar || d.slice(0, 10) >= from);
   const travelOk = (d?: string) => inRange(d) && (calendar || d!.slice(0, 10) >= today);
   const out: TimelineItem[] = [];
   for (const c of v.cards) {
-    if ((c.paid && !calendar) || !(c.outstanding! > 0) || !inRange(c.dueDate)) continue;
+    if ((c.paid && !calendar) || !(c.outstanding! > 0) || !(calendar ? inRange(c.dueDate) : open(c.dueDate))) continue;
     out.push({ key: `c${c.id}`, date: c.dueDate!, section: 'money', title: `${c.institution} ••${c.last4 ?? ''}`, detail: 'Card bill', amount: c.outstanding, currency: c.currency, source: c.source, urgent: (daysUntil(c.dueDate) ?? 99) <= 3 });
   }
   const billDetail = (b: Bill) => (b.category === 'loan' ? 'EMI' : b.category === 'insurance' ? 'Premium' : 'Bill');
@@ -40,7 +45,7 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso(),
     for (const b of v.bills) for (const d of billCalendar(b, v.bills, from, end))
       out.push({ key: `b${b.id}${d}`, date: d, section: 'bills', title: b.payee, detail: billDetail(b), amount: b.amount, currency: b.currency, source: b.source, urgent: !b.paid && d === b.dueDate && d < today });
   } else {
-    for (const x of billDues(v.bills, from, end, today, addDays(from, -3)))
+    for (const x of billDues(v.bills, from, end, today))
       out.push({ key: `b${x.bill.id}${x.date}`, date: x.date, section: 'bills', title: x.bill.payee, detail: x.expected ? `${billDetail(x.bill)} · expected${x.estimate ? ', amount as last time' : ''}` : billDetail(x.bill), amount: x.amount, currency: x.currency, source: x.bill.source, urgent: !x.expected && (daysUntil(x.date) ?? 99) <= 2 });
   }
   for (const s of v.subscriptions) {
@@ -69,12 +74,12 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso(),
     if (!inRange(d) || (!calendar && p.wishedFor === d)) continue;
     out.push({ key: `p${p.id}`, date: d!, section: 'people', title: p.name, detail: p.birthday ? `Birthday${p.relation ? ' · ' + p.relation : ''}` : 'Anniversary', source: p.source });
   }
-  for (const d of v.deposits ?? []) if (!d.closed && inRange(d.maturity)) out.push({ key: `dep${d.id}`, date: d.maturity, section: 'investments', title: `${d.bank} ${d.kind.toUpperCase()} matures`, detail: d.accountNo ? `No. ${d.accountNo}` : 'Deposit', amount: Math.round(maturityOf(d)), currency: d.currency ?? 'INR', source: d.source });
+  for (const d of v.deposits ?? []) if (!d.closed && open(d.maturity)) out.push({ key: `dep${d.id}`, date: d.maturity, section: 'investments', title: `${d.bank} ${d.kind.toUpperCase()} matures`, detail: d.accountNo ? `No. ${d.accountNo}` : 'Deposit', amount: Math.round(maturityOf(d)), currency: d.currency ?? 'INR', source: d.source });
   for (const l of v.loans ?? []) if (!l.closed) for (const due of upcomingEmis(l, calendar ? 40 : 2, from)) if (inRange(due)) out.push({ key: `emi${l.id}${due}`, date: due, section: 'investments', title: `${l.lender} EMI`, detail: `${l.kind} loan`, amount: Math.round(loanStatus(l).emi), currency: l.currency ?? 'INR', source: l.source });
-  for (const p of v.policies ?? []) if (p.renewal && inRange(p.renewal)) out.push({ key: `pol${p.id}`, date: p.renewal, section: 'notes', title: `${p.insurer} policy renews`, detail: p.policyNo ? `Policy ${p.policyNo}` : `${p.kind} insurance`, amount: p.premium, currency: p.currency ?? 'INR', source: p.source });
+  for (const p of v.policies ?? []) if (p.renewal && open(p.renewal)) out.push({ key: `pol${p.id}`, date: p.renewal, section: 'notes', title: `${p.insurer} policy renews`, detail: p.policyNo ? `Policy ${p.policyNo}` : `${p.kind} insurance`, amount: p.premium, currency: p.currency ?? 'INR', source: p.source });
   for (const x of v.ids ?? []) {
     const d = daysUntil(x.validTo);
-    if (x.validTo && d != null && (calendar ? inRange(x.validTo) : d >= 0 && d <= 60)) out.push({ key: `id${x.id}`, date: x.validTo, section: 'notes', title: `${x.type} expires`, detail: x.number ? `No. ${x.number}` : 'Renew it soon', source: x.source, urgent: d <= 30 });
+    if (x.validTo && d != null && (calendar ? inRange(x.validTo) : d <= 60)) out.push({ key: `id${x.id}`, date: x.validTo, section: 'notes', title: `${x.type} ${d < 0 && !calendar ? 'expired' : 'expires'}`, detail: x.number ? `No. ${x.number}` : 'Renew it soon', source: x.source, urgent: d <= 30 });
   }
   for (const n of v.notes) {
     if (n.done && !calendar) continue;
@@ -84,11 +89,13 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso(),
       if (n.expiry && inRange(n.expiry)) out.push({ key: `e${n.id}`, date: n.expiry, section: 'notes', title: n.title, detail: 'Expires', source: n.source });
       continue;
     }
-    const next = n.remindAt ? nextOccurrence(n.remindAt.slice(0, 10), n.repeat, addDays(from, -3), n.until) : undefined;
-    if (inRange(next)) out.push({ key: `n${n.id}`, date: next!, time: n.remindAt!.length > 10 ? n.remindAt!.slice(11, 16) : undefined, section: n.color === 'rose' ? 'health' : 'notes', title: n.title, detail: 'Reminder', source: n.source });
-    if (n.expiry && (daysUntil(n.expiry) ?? 999) <= 90 && (daysUntil(n.expiry) ?? -1) >= 0) out.push({ key: `e${n.id}`, date: n.expiry, section: 'notes', title: n.title, detail: 'Expires', source: n.source, urgent: (daysUntil(n.expiry) ?? 99) <= 30 });
+    // A one-time reminder stays until it is marked done; a repeating one shows its next date (or one just missed).
+    const once = !n.repeat || n.repeat === 'none';
+    const next = n.remindAt ? (once ? n.remindAt.slice(0, 10) : nextOccurrence(n.remindAt.slice(0, 10), n.repeat, addDays(from, -3), n.until)) : undefined;
+    if (once ? open(next) : inRange(next)) out.push({ key: `n${n.id}`, date: next!, time: n.remindAt!.length > 10 ? n.remindAt!.slice(11, 16) : undefined, section: n.color === 'rose' ? 'health' : 'notes', title: n.title, detail: 'Reminder', source: n.source });
+    if (n.expiry && (daysUntil(n.expiry) ?? 999) <= 90) out.push({ key: `e${n.id}`, date: n.expiry, section: 'notes', title: n.title, detail: (daysUntil(n.expiry) ?? 0) < 0 ? 'Deadline passed' : 'Expires', source: n.source, urgent: (daysUntil(n.expiry) ?? 99) <= 30 });
   }
-  return out.sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? '')));
+  return out.filter(i => isShown(v, i.section)).sort((a, b) => (a.date + (a.time ?? '')).localeCompare(b.date + (b.time ?? '')));
 }
 
 export function snapshot(v: VaultData) {

@@ -38,3 +38,10 @@ export const SECTIONS: SectionMeta[] = [
 ];
 
 export const section = (id: SectionId) => SECTIONS.find(s => s.id === id)!;
+
+/** The 9 sections a user can switch on or off (Today is always on). */
+export const OPTIONAL_SECTIONS = SECTIONS.filter(s => s.id !== 'today');
+
+type WithSettings = { settings: { hiddenSections?: SectionId[] } };
+export const isShown = (v: WithSettings, id: SectionId) => id === 'today' || !(v.settings.hiddenSections ?? []).includes(id);
+export const shownSections = (v: WithSettings) => SECTIONS.filter(s => isShown(v, s.id));

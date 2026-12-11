@@ -359,6 +359,10 @@ export interface Settings {
   /** Display currency: other currencies are shown with their equivalent in this one. */
   currency: string;
   demo: boolean;
+  /** Sections the user switched off (kept, still filled from mail, just not shown). Today is always on. */
+  hiddenSections?: SectionId[];
+  /** false right after sign-up until the section picker is answered; undefined for older vaults. */
+  sectionsPicked?: boolean;
 }
 
 /** Something an email added or changed, kept as a history the user can look back on. */

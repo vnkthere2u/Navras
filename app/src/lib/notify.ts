@@ -15,6 +15,14 @@ import { upcomingEmis, loanStatus } from './finance';
 import { occurrences, REPEAT_LABEL } from './repeat';
 
 import { cityOf, tzOf, isDomestic } from './ingest/airports';
+import { isShown } from './sections';
+import type { SectionId } from './types';
+
+/** Which section each reminder belongs to (by its key), so switched-off sections stay quiet. */
+const KEY_SECTION: Record<string, SectionId> = {
+  med: 'health', cycle: 'health', card: 'money', bill: 'bills', sub: 'subscriptions', trip: 'travel', checkin: 'travel', leave: 'travel', chart: 'travel',
+  bday: 'people', order: 'orders', dep: 'investments', emi: 'investments', pol: 'notes', idexp: 'notes', note: 'notes', noteexp: 'notes'
+};
 
 /** Is this medicine scheduled on that day (date range + chosen weekdays)? */
 export function medDueOn(m: { startDate: string; endDate?: string; days?: number[] }, day: string): boolean {
@@ -32,7 +40,7 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
   const out: PlannedNotification[] = [];
   const t = todayIso();
   const now = Date.now();
-  const add = (key: string, title: string, body: string, at: Date) => { if (+at > now) out.push({ id: hash(key), title, body, at }); };
+  const add = (key: string, title: string, body: string, at: Date) => { const sec = KEY_SECTION[key.split('-')[0]]; if (+at > now && (!sec || isShown(v, sec))) out.push({ id: hash(key), title, body, at }); };
   // Each item can carry its own reminder time; without one, it comes at the morning brief time.
   const brief = v.settings.morningBriefTime || '08:00';
   const tm = (x?: { remindTime?: string }) => x?.remindTime || brief;

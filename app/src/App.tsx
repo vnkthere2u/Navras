@@ -33,6 +33,7 @@ import { Inbox } from './screens/Inbox';
 import { More } from './screens/More';
 import { Settings, Privacy, Lab } from './screens/Settings';
 import { TabBar } from './components/TabBar';
+import { SectionPicker } from './components/SectionPicker';
 import { QuickAdd } from './components/QuickAdd';
 import { Toasts } from './components/ui';
 import { takeSharedFiles, cleanSharedText, looksLikeInstructions, namesMissingFile } from './lib/share';
@@ -100,6 +101,7 @@ export default function App() {
     if (phase !== 'ready') return;
     const t = setInterval(() => { if (!document.hidden) useStore.getState().syncDevices().catch(() => {}); }, 3 * 60e3);
     // A device link opened while this device already has Navras: take them to Settings → Your devices.
+    if (pendingLink()) sessionStorage.setItem('navras.settingsOpen', 'Your devices');
     if (pendingLink()) useStore.setState({ route: { name: 'settings' }, history: [{ name: 'today' }] });
     return () => clearInterval(t);
   }, [phase]);
@@ -219,7 +221,8 @@ export default function App() {
       <div key={route.name + ('id' in route ? route.id : '')} className="fade relative z-10">{screen}</div>
       <TabBar onAdd={() => setAdding(true)} />
       {success && <SetupSuccess info={success} onClose={closeSuccess} />}
-      {!success && !data.settings.tourDone && !['mailbox', 'addMailbox'].includes(route.name) && (data.settings.tourReplay || (setupState(data).done && !data.settings.demo)) && <Tour />}
+      {data.settings.sectionsPicked === false && <SectionPicker />}
+      {!success && data.settings.sectionsPicked !== false && !data.settings.tourDone && !['mailbox', 'addMailbox'].includes(route.name) && (data.settings.tourReplay || (setupState(data).done && !data.settings.demo)) && <Tour />}
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
       {sharedText != null && <QuickTell initial={sharedText} shared={!!sharedText} onClose={() => setSharedText(null)} />}
       <Toasts />
