@@ -63,7 +63,7 @@ describe('renewal receipt with an invoice PDF', () => {
   });
   it('when the PDF reads as a subscription at the pre-tax AED 70.48, the paid total from the email wins', async () => {
     const r = await ingestRawEmail(await mail(AS_SUB), ctx());
-    const sub = r.items.find(p => p.entity.type === 'subscription')!;
+    const sub = [...r.items, ...r.autoCommit].find(p => p.entity.type === 'subscription')!;
     expect(sub.entity.data).toMatchObject({ amount: 74, currency: 'AED', validTill: '2027-01-10', validEstimated: false });
   });
   it('invoice PDF (reads as a bill) + receipt PDF (amount without currency): one subscription, AED 74, with end date', async () => {
@@ -76,7 +76,7 @@ describe('renewal receipt with an invoice PDF', () => {
   it('is applied without asking when the subscription is already tracked; the old period is kept', async () => {
     const v = emptyVault(); v.subscriptions.push(tracked());
     const r = await ingestRawEmail(await mail(), ctx());
-    const p = r.items.find(x => x.entity.type === 'subscription')!;
+    const p = [...r.items, ...r.autoCommit].find(x => x.entity.type === 'subscription')!;
     expect(knownItem(v, p)).toBe(true);
     const c = commit(v, p)!;
     expect(v.subscriptions).toHaveLength(1);
@@ -85,10 +85,11 @@ describe('renewal receipt with an invoice PDF', () => {
     expect(c.title).toBe('Anthropic, PBC renewed');
     expect(c.detail).toContain('previous period ended');
   });
-  it('a new, unknown service still goes to Review', async () => {
-    const v = emptyVault();
+  it('on a phone that has never seen it (e.g. a family member’s), Anthropic is filed as a subscription without Review', async () => {
     const r = await ingestRawEmail(await mail(), ctx());
-    expect(knownItem(v, r.items.find(x => x.entity.type === 'subscription')!)).toBe(false);
+    expect(r.items).toEqual([]);
+    expect(r.autoCommit.map(x => [x.section, x.entity.type])).toEqual([['subscriptions', 'subscription']]);
+    expect(r.autoCommit[0].entity.data).toMatchObject({ amount: 74, currency: 'AED', validTill: '2027-01-10' });
   });
 });
 

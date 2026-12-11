@@ -132,7 +132,6 @@ export function MailboxDetail({ id }: { id: string }) {
   const removeMailbox = useStore(s => s.removeMailbox);
   const update = useStore(s => s.update);
   const back = useStore(s => s.back);
-  const go = useStore(s => s.go);
   const [confirm, setConfirm] = useState(false);
   // While waiting for the provider's confirmation mail, check for it every 15 s.
   const waiting = !!mb && !inboxReady(mb) && !!relayUrl;
@@ -176,7 +175,7 @@ export function MailboxDetail({ id }: { id: string }) {
       {!relayUrl && (
         <Card className="flex gap-3 p-4 text-[12.5px] leading-relaxed text-slate-600">
           <Info size={18} className="mt-0.5 shrink-0 text-amber-500" />
-          <div>No relay server is connected yet, so this address can’t receive mail. Deploy the Navras relay and add its URL in <button className="font-semibold text-indigo-600" onClick={() => { sessionStorage.setItem('navras.settingsOpen', 'Advanced (server)'); go({ name: 'settings' }); }}>Settings</button>.</div>
+          <div>This address isn’t ready to receive mail yet. Please check again in a little while.</div>
         </Card>
       )}
 

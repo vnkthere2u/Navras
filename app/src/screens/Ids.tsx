@@ -140,7 +140,7 @@ function IdEditor({ initial, onClose }: { initial: Partial<IdDoc>; onClose: () =
         text = pdf.text;
         // A scanned PDF is just pictures: draw its pages and read them like photos.
         if (text.replace(/\s/g, '').length < 60) {
-          if (!relay) { toast('This PDF is a scan; reading scans needs the relay URL in Settings', 'warn'); return; }
+          if (!relay) { toast('This PDF is a scan and can’t be read right now. Type the details below.', 'warn'); return; }
           setBusy('This PDF is a scan — reading its pages on this phone…');
           const { renderPdfPages } = await import('../lib/ingest/pdf');
           const { ocrImage } = await import('../lib/ocr');
@@ -150,7 +150,7 @@ function IdEditor({ initial, onClose }: { initial: Partial<IdDoc>; onClose: () =
           text = parts.join('\n');
         }
       } else {
-        if (!relay) { toast('Photo reading needs the relay URL in Settings — type the details below', 'warn'); return; }
+        if (!relay) { toast('The photo can’t be read right now. Type the details below.', 'warn'); return; }
         setBusy('Reading the photo on this phone… (first time downloads the reader, ~7 MB)');
         const { ocrImage } = await import('../lib/ocr');
         text = await ocrImage(file, relay, p => setBusy(`Reading the photo… ${Math.round(p * 100)}%`));

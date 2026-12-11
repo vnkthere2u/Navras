@@ -1,12 +1,13 @@
 // What Navras already knows about well-known senders, for every user from day one: whether their
-// mail is worth tracking, and which section it belongs in. Built from learnings files that users
-// chose to share (Settings → Share what Navras learned): company domains and choices only — never
-// personal addresses, passwords or mail content. A user's own choice always wins over this list.
+// mail is worth tracking, and which section it belongs in. Built from the choices made while
+// testing Navras: company domains and choices only, never personal addresses, passwords or mail
+// content. A user's own choice always wins over this list.
 import type { SectionId } from '../types';
 
 export interface KnownSender { sender: string; decision: 'track' | 'ignore'; section?: SectionId }
 
 export const KNOWN_SENDERS: KnownSender[] = [
+  { sender: 'anthropic.com', decision: 'track', section: 'subscriptions' }   // Claude plan receipts (mail.anthropic.com, via Stripe)
 ];
 
 /** The built-in rule for a sender domain ("mail.anthropic.com" also matches "anthropic.com"). */

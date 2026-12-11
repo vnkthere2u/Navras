@@ -17,7 +17,6 @@ import { linkUrl, linkCode, pendingLink } from '../lib/sync';
 import QRCode from 'qrcode';
 import { BASE_CURRENCIES, FALLBACK_INR_PER, fmtMoney } from '../lib/money';
 import { VOICE_LANGS, autoVoiceLang } from '../lib/voice';
-import { shareableLearnings } from '../lib/learnings';
 import { OPTIONAL_SECTIONS } from '../lib/sections';
 import { SectionToggles } from '../components/SectionPicker';
 
@@ -68,6 +67,10 @@ export function Settings() {
   const [relay, setRelay] = useState(data.settings.relayUrl ?? '');
   const [id, setId] = useState({ ...data.identity, cards: (data.identity.cardLast4s ?? []).join(', '), phones: (data.identity.mobiles?.length ? data.identity.mobiles : data.identity.mobileLast4 ? [data.identity.mobileLast4] : []).join(', ') });
   const [confirmWipe, setConfirmWipe] = useState(false);
+  // Server settings are for the app's owner only: shown after tapping the version line 7 times.
+  const [owner, setOwner] = useState(() => sessionStorage.getItem('navras.owner') === '1');
+  const taps = useRef(0);
+  const tapVersion = () => { if (++taps.current >= 7 && !owner) { sessionStorage.setItem('navras.owner', '1'); setOwner(true); toast('Owner settings shown'); } };
   const fileRef = useRef<HTMLInputElement>(null);
 
   const saveIdentity = () => update(d => {
@@ -135,10 +138,6 @@ export function Settings() {
         <TickerCard />
       </Group>
 
-      <Group title="Share what Navras learned" hint="Companies you track or ignore">
-        <LearningsCard />
-      </Group>
-
       {data.settings.demo || [data.cards, data.bills, data.subscriptions, data.holdings, data.trips, data.people, data.notes, data.medicines].some(l => (l as { source: { sample?: boolean } }[]).some(x => x.source?.sample)) ? (
         <Group title="Sample data" hint="Remove demo items">
           <Card className="flex items-center gap-3 p-4">
@@ -157,7 +156,7 @@ export function Settings() {
       </Card>
       </Group>
 
-      <Group title="Advanced (server)" hint="Relay and storage">
+      {owner && <Group title="Advanced (server)" hint="Relay and storage">
         <div className="space-y-3">
       <div className="kicker px-1">Relay server</div>
       <Card className="space-y-3 p-5">
@@ -170,14 +169,14 @@ export function Settings() {
       <div className="kicker px-1">Owner · server storage</div>
       <OwnerCard />
         </div>
-      </Group>
+      </Group>}
       </div>
 
       <div className="grid grid-cols-2 gap-2.5">
         <Button variant="secondary" onClick={lock}><Lock size={16} /> Lock now</Button>
         <Button variant="danger" onClick={() => (confirmWipe ? wipe() : setConfirmWipe(true))}><Trash2 size={16} /> {confirmWipe ? 'Tap to erase' : 'Erase all'}</Button>
       </div>
-      <p className="text-center text-[11px] text-slate-400">Navras · version {APP_VERSION} · updates itself automatically<br />Information only, no advice or payments<br /><span className="text-[#191714]/25">Created by Vinayak</span></p>
+      <p onClick={tapVersion} className="select-none text-center text-[11px] text-slate-400">Navras · version {APP_VERSION} · updates itself automatically<br />Information only, no advice or payments<br /><span className="text-[#191714]/25">Created by Vinayak</span></p>
     </Screen>
   );
 }
@@ -237,7 +236,7 @@ function PushCard() {
   const on = !!data.push?.enabled;
   const relay = data.settings.relayUrl;
   const toggle = async () => {
-    if (!relay) { toast('Add the relay URL first', 'warn'); return; }
+    if (!relay) { toast('Reminders on this phone aren’t available right now. Try again later.', 'warn'); return; }
     setBusy(true);
     try {
       if (on) {
@@ -585,31 +584,3 @@ function DevicesCard() {
 }
 
 /** Share the sender choices this phone learned, so they can be built into Navras for everyone. */
-function LearningsCard() {
-  const senders = useStore(s => s.data.senders);
-  const file = shareableLearnings(senders ?? []);
-  const n = file.senders.length;
-  const text = JSON.stringify(file, null, 1);
-  const name = `navras-learnings-${new Date().toISOString().slice(0, 10)}.json`;
-  const share = async () => {
-    const f = new File([text], name, { type: 'application/json' });
-    if (navigator.canShare?.({ files: [f] })) { await navigator.share({ files: [f], title: 'Navras learnings' }).catch(() => {}); return; }
-    const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
-  return (
-    <Card className="space-y-2.5 p-5">
-      <p className="text-[12px] leading-relaxed text-slate-500">The companies you chose to track or ignore, and the section each one belongs in, so Navras can know them for everyone. Only company names are included: never passwords, personal email addresses or anything from your emails.</p>
-      {n ? (
-        <>
-          <details className="rounded-xl bg-slate-50 px-3 py-2">
-            <summary className="cursor-pointer text-[12.5px] font-semibold">See the {n} compan{n === 1 ? 'y' : 'ies'} included</summary>
-            <ul className="mt-2 max-h-56 space-y-1 overflow-auto text-[12px] text-slate-600">
-              {file.senders.map(x => <li key={x.sender} className="flex justify-between gap-2"><span className="truncate">{x.sender}</span><span className="shrink-0 font-semibold">{x.decision === 'track' ? `track${x.section ? ` · ${x.section}` : ''}` : 'ignore'}</span></li>)}
-            </ul>
-          </details>
-          <Button full variant="secondary" onClick={share}><Upload size={16} /> Share learnings file</Button>
-        </>
-      ) : <p className="text-[12px] font-semibold text-slate-500">Nothing learned yet. Track or ignore a few senders in Review first.</p>}
-    </Card>
-  );
-}
