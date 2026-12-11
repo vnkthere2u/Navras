@@ -113,7 +113,7 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
         </div>
         <div>
           <div className="mb-1.5 text-[12px] font-semibold text-[#6E675D]">Also remind me before</div>
-          <div className="flex flex-wrap gap-2">{[1, 3, 7, 15].map(n => { const on = (f.before ?? '').split(',').includes(String(n)); return <button key={n} onClick={() => setF(x => { const cur = (x.before ?? '').split(',').filter(Boolean); return { ...x, before: (on ? cur.filter(c => c !== String(n)) : [...cur, String(n)]).join(',') }; })} className={`pressable rounded-full px-3 py-1.5 text-[12.5px] font-semibold ${on ? 'bg-[#191714] text-white' : 'bg-[#191714]/[.06]'}`}>{n} day{n > 1 ? 's' : ''}</button>; })}</div>
+          <div className="flex flex-wrap gap-2">{[1, 3, 7, 15].map(n => { const fixed = n === 1 && f.repeat !== 'daily'; const on = fixed || (f.before ?? '').split(',').includes(String(n)); if (fixed) return <span key={n} className="rounded-full bg-[#191714] px-3 py-1.5 text-[12.5px] font-semibold text-white">1 day</span>; return <button key={n} onClick={() => setF(x => { const cur = (x.before ?? '').split(',').filter(Boolean); return { ...x, before: (on ? cur.filter(c => c !== String(n)) : [...cur, String(n)]).join(',') }; })} className={`pressable rounded-full px-3 py-1.5 text-[12.5px] font-semibold ${on ? 'bg-[#191714] text-white' : 'bg-[#191714]/[.06]'}`}>{n} day{n > 1 ? 's' : ''}</button>; })}</div>
         </div>
         {!f.time && <p className="text-[11.5px] text-[#6E675D]">No time set: it comes with your {ampm(brief)} morning brief.</p>}
       </>}

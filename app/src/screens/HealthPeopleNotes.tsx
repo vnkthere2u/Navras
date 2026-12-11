@@ -1,3 +1,4 @@
+import { reminderLeads } from '../lib/notify';
 import { useState } from 'react';
 import clsx from 'clsx';
 import { Pin, FileWarning, NotebookPen, Bell, Repeat, Pencil } from 'lucide-react';
@@ -69,7 +70,7 @@ export function Notes() {
       {open && (
         <DetailSheet open onClose={() => setOpen(null)} title={open.title}
           header={open.body && open.body !== open.title ? <NoteBodyView className="mb-4" body={open.body} onToggle={i => { const body = toggleCheck(open.body, i); setOpen({ ...open, body }); update(d => { const n = d.notes.find(x => x.id === open.id); if (n) n.body = body; }); }} /> : undefined}
-          rows={[['Reminder', open.remindAt ? `${longDate(open.remindAt)}${open.remindAt.length > 10 ? ` ${timeOf(open.remindAt)}` : ''}` : undefined], ['Repeats', open.repeat && open.repeat !== 'none' ? `${REPEAT_LABEL[open.repeat]}${open.until ? ` · until ${longDate(open.until)}` : ''}` : undefined], ['Also before', open.before?.length ? open.before.map(b => `${b} day${b > 1 ? 's' : ''}`).join(', ') : undefined], ['Deadline', open.expiry ? longDate(open.expiry) : undefined]]}
+          rows={[['Reminder', open.remindAt ? `${longDate(open.remindAt)}${open.remindAt.length > 10 ? ` ${timeOf(open.remindAt)}` : ''}` : undefined], ['Repeats', open.repeat && open.repeat !== 'none' ? `${REPEAT_LABEL[open.repeat]}${open.until ? ` · until ${longDate(open.until)}` : ''}` : undefined], ['Also before', open.remindAt && reminderLeads(open).length ? reminderLeads(open).map(b => `${b} day${b > 1 ? 's' : ''}`).join(', ') : undefined], ['Deadline', open.expiry ? longDate(open.expiry) : undefined]]}
           source={open.source}
           move={{ type: 'note', id: open.id, current: 'notes' }}
           actions={<><Button full variant="secondary" onClick={() => { setEditing(open); setOpen(null); }}><Pencil size={15} /> Edit</Button><ShareButton build={() => notePackage(open)} /><div className="grid grid-cols-2 gap-2.5">

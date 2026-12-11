@@ -19,7 +19,7 @@ describe('reminders', () => {
     const plan = planNotifications(v, 14, 200);
     const rent = plan.filter(p => p.title === 'Pay rent').map(p => `${p.at.getDate()}/${p.at.getMonth() + 1} ${p.at.getHours()}:${p.at.getMinutes()}`);
     expect(rent).toContain('5/12 7:15');
-    expect(plan.some(p => p.title === 'Pay rent in 1 day')).toBe(true);
+    expect(plan.some(p => p.title === 'Tomorrow: Pay rent')).toBe(true);
     // International: leave 4 h before take-off, be at the airport 3 h before.
     const dep = plan.find(p => p.title.startsWith('✈ Leave for the airport now · EK500'))!;
     expect(dep.at.toISOString()).toBe('2026-12-04T09:45:00.000Z');    // 17:45 Dubai (UTC+4) − 4 h

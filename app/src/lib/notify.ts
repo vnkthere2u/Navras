@@ -6,7 +6,7 @@ import { newerBill } from './dues';
 import { ownerOf } from './types';
 import { Capacitor } from '@capacitor/core';
 import type { VaultData } from './types';
-import { addDays, todayIso, nextAnnual } from './format';
+import { addDays, todayIso, nextAnnual, shortDate } from './format';
 import { fmtMoney } from './money';
 import { dosesOf } from './meds';
 import { status as cycleStatus } from './cycle';
@@ -29,6 +29,14 @@ export function medDueOn(m: { startDate: string; endDate?: string; days?: number
   if (m.startDate > day || (m.endDate && m.endDate < day)) return false;
   if (!m.days?.length || m.days.length === 7) return true;
   return m.days.includes(new Date(`${day}T00:00:00`).getDay());
+}
+
+/** Days-before alerts for a reminder: always 1 day before (time to arrange rent, funds…), plus any the user picked.
+ *  Daily reminders skip it (yesterday's own alert already covers that). */
+export function reminderLeads(n: { repeat?: string; before?: number[] }): number[] {
+  const set = new Set((n.before ?? []).filter(b => b > 0));
+  if (n.repeat !== 'daily') set.add(1);
+  return [...set].sort((a, b) => b - a);
 }
 
 export interface PlannedNotification { id: number; title: string; body: string; at: Date }
@@ -68,7 +76,7 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
     const dates = rep && !replaced ? occurrences(b.dueDate, rep, b.paid ? addDays(b.dueDate, 1) : t, addDays(horizon, 3), 4, b.until) : b.paid ? [] : [b.dueDate];
     for (const due of dates) dueSoon(due, `bill-${b.id}`, b.payee, fmtMoney(b.amount, b.currency), tm(b));
   }
-  for (const s of v.subscriptions) { const until = s.validTill ?? s.renewsOn; if (s.active && until) add(`sub-${s.id}`, `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'} in 2 days`, `${fmtMoney(s.amount, s.currency)} · manage it in the app if not needed`, atTime(addDays(until, -2), tm(s))); }
+  for (const s of v.subscriptions) { const until = s.validTill ?? s.renewsOn; if (s.active && until) for (const b of [2, 1]) add(`sub-${s.id}${b === 1 ? '-1' : ''}`, `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'} ${b === 1 ? 'tomorrow' : 'in 2 days'}`, `${fmtMoney(s.amount, s.currency)} · manage it in the app if not needed`, atTime(addDays(until, -b), tm(s))); }
   for (const tr of v.trips) {
     if (tr.status === 'cancelled') continue;
     const legs = legsOf(tr).filter(l => !l.cancelled);
@@ -111,6 +119,7 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
   }
   for (const p of v.people) {
     const nb = nextAnnual(p.birthday ?? p.anniversary);
+    if (nb) add(`bday-${p.id}-${nb}-1`, `${p.name}'s ${p.birthday ? 'birthday' : 'anniversary'} is tomorrow`, 'Time to plan a wish or a gift', atTime(addDays(nb, -1), tm(p)));
     if (nb) add(`bday-${p.id}-${nb}`, `${p.name}'s ${p.birthday ? 'birthday' : 'anniversary'} is today`, 'Send your wishes 🎉', atTime(nb, tm(p)));
   }
   // Weekly sweep reminder for inboxes that cannot auto-forward (e.g. free Yahoo).
@@ -142,7 +151,7 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
     const time = n.remindAt.length > 10 ? n.remindAt.slice(11, 16) : tm(n);
     for (const day of occurrences(n.remindAt.slice(0, 10), n.repeat, t, addDays(horizon, 31), 6, n.until)) {
       add(`note-${n.id}-${day}`, n.title, n.body.slice(0, 80) || (n.repeat && n.repeat !== 'none' ? REPEAT_LABEL[n.repeat] : 'Reminder'), atTime(day, time));
-      for (const b of n.before ?? []) if (b > 0) add(`note-${n.id}-${day}-b${b}`, `${n.title} in ${b} day${b > 1 ? 's' : ''}`, `On ${day}`, atTime(addDays(day, -b), tm(n)));
+      for (const b of reminderLeads(n)) add(`note-${n.id}-${day}-b${b}`, b === 1 ? `Tomorrow: ${n.title}` : `${n.title} in ${b} days`, `${shortDate(day)}${n.remindAt.length > 10 ? ` at ${time}` : ''} · ${b === 1 ? 'arrange what you need today' : 'coming up'}`, atTime(addDays(day, -b), time));
     }
   }
   for (const n of v.notes) if (n.expiry && !n.remindAt) for (const b of [30, 7, 1]) add(`noteexp-${n.id}-${b}`, `${n.title}: deadline in ${b} day${b > 1 ? 's' : ''}`, `Due ${n.expiry}`, atTime(addDays(n.expiry, -b), tm(n)));
