@@ -2,7 +2,7 @@
 
 This Google Apps Script is behind the **Connect Gmail** button in Navras. It runs inside each user's
 own Google account (as them), searches only for bills, statements, receipts, bookings and order
-updates, and sends each match, unchanged, to that user's own `@navras.org` address every 10 minutes.
+updates, and sends each match, unchanged, to that user's own `@navras.org` address every 5 minutes.
 Scopes: read Gmail, send Gmail, manage its own timer, see the account's email address.
 
 ## Deploy
@@ -46,4 +46,4 @@ scopes also need an annual third-party security assessment (CASA) arranged throu
 - Sending: Gmail's usual daily limit applies. The script sends at most 40 mails per run and the first
   run catches up the last 30 days.
 - Mails larger than 14 MB are skipped (the relay accepts 20 MB after encoding).
-- Triggers: one 10-minute timer per user; each run takes a few seconds.
+- Triggers: one 5-minute timer per user; each run takes a few seconds (about 15–25 min of the 90 min/day trigger quota for consumer accounts). Disconnect also revokes the Google permission (`ScriptApp.invalidateAuth`).

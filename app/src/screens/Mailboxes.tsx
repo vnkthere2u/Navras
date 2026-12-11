@@ -184,7 +184,7 @@ export function MailboxDetail({ id }: { id: string }) {
       {setupDone && <DeliveryCard mb={mb} />}
       {mb.connected?.via === 'gmail-script' && (
         <Card className="flex items-center justify-between gap-3 p-4 text-[12.5px] leading-relaxed text-[#6E675D]">
-          <div><b className="text-[#191714]">Connected with one tap.</b> Gmail sends bills and receipts here every 10 minutes.</div>
+          <div><b className="text-[#191714]">Connected with one tap.</b> Gmail sends bills and receipts here every 5 minutes.</div>
           <button type="button" className="shrink-0 font-semibold text-[#B4441C] underline" onClick={() => openInBrowser(gmailDisconnectUrl(), isIOS())}>Stop</button>
         </Card>
       )}

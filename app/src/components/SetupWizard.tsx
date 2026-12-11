@@ -193,7 +193,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
         </>
       },
       { ...testStep, body: <>
-        <p>Bills and receipts from the last 30 days are on their way now; new ones follow every 10 minutes. This step ticks itself when the first one arrives.</p>
+        <p>Bills and receipts from the last 30 days are on their way now; new ones follow every 5 minutes. This step ticks itself when the first one arrives.</p>
       </> }
     ];
   } else if (mb.provider === 'gmail') {

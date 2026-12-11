@@ -2,7 +2,7 @@
  * Navras Connect for Gmail (Google Apps Script web app, runs as the person who opens it).
  *
  * What it does, and nothing else:
- *  • Every 10 minutes it searches the person's Gmail for bills, statements, receipts, bookings and
+ *  • Every 5 minutes it searches the person's Gmail for bills, statements, receipts, bookings and
  *    order updates (the same search as the Navras filter; OTP / login / password mails excluded).
  *  • Each match is sent, unchanged and as an attachment, to that person's own Navras address
  *    (…@navras.org), where their phone reads it. Nothing is stored here except the Navras address,
@@ -15,7 +15,7 @@
 
 var NAVRAS_DOMAIN = 'navras.org';
 var APP_URL = 'https://navras.org';
-var EVERY_MINUTES = 10;
+var EVERY_MINUTES = 5;    // Apps Script allows 1, 5, 10, 15 or 30; 5 keeps well inside the 90 min/day trigger quota
 var BACKFILL_DAYS = 30;
 var MAX_PER_RUN = 40;
 var MAX_RAW_BYTES = 14 * 1024 * 1024;   // the Navras relay accepts 20 MB; base64 adds a third
@@ -61,7 +61,7 @@ function connect(to) {
       props.setProperty('done', '[]');
     }
     stopTriggers_();
-    ScriptApp.newTrigger('forwardNew').timeBased().everyMinutes(EVERY_MINUTES).create();
+    startTrigger_();
   } finally { lock.releaseLock(); }
   var sent = forwardNew();
   return { sent: sent, account: Session.getEffectiveUser().getEmail(), to: to };
@@ -70,7 +70,15 @@ function connect(to) {
 function disconnect() {
   stopTriggers_();
   PropertiesService.getUserProperties().deleteAllProperties();
+  // Also take back the Google permission itself, so Navras no longer appears under
+  // "Third-party apps with account access". Connecting again asks for permission afresh.
+  try { ScriptApp.invalidateAuth(); } catch (e) { /* already revoked */ }
   return true;
+}
+
+function startTrigger_() {
+  ScriptApp.newTrigger('forwardNew').timeBased().everyMinutes(EVERY_MINUTES).create();
+  PropertiesService.getUserProperties().setProperty('every', String(EVERY_MINUTES));
 }
 
 function stopTriggers_() {
@@ -79,7 +87,7 @@ function stopTriggers_() {
   });
 }
 
-// ---------------------------------------------------------------- the 10-minute job
+// ---------------------------------------------------------------- the 5-minute job
 
 function forwardNew() {
   var props = PropertiesService.getUserProperties();
@@ -87,6 +95,8 @@ function forwardNew() {
   if (!to) { stopTriggers_(); return 0; }
   var lock = LockService.getUserLock();
   if (!lock.tryLock(5000)) return 0;
+  // Users connected under an older interval move to the current one on their next run.
+  if (props.getProperty('every') !== String(EVERY_MINUTES)) { stopTriggers_(); startTrigger_(); }
   var sent = 0;
   try {
     var since = Number(props.getProperty('since')) || Math.floor(Date.now() / 1000) - 86400;
@@ -183,14 +193,14 @@ function connectHtml_(to) {
     '<p style="margin:8px 0 0;font-size:12.5px">Check that this is the address shown in <b>your</b> Navras app. Never connect an address someone else gave you.</p></div>' +
     (current && current !== to ? '<p class="err">This Gmail currently sends to ' + esc_(current) + '. Connecting switches it to the address above.</p>' : '') +
     '<p><b>What happens:</b></p><ul>' +
-    '<li>Every 10 minutes, bills, statements, receipts, bookings and order updates are sent to your Navras address. The last ' + BACKFILL_DAYS + ' days go now.</li>' +
+    '<li>Every 5 minutes, bills, statements, receipts, bookings and order updates are sent to your Navras address. The last ' + BACKFILL_DAYS + ' days go now.</li>' +
     '<li>OTP, login and password emails are never sent.</li>' +
     '<li>Nothing in your Gmail is deleted or changed.</li>' +
     '<li>You can disconnect at any time from Navras.</li></ul>' +
     '<div id="out"></div><button id="go" onclick="go()">Connect</button>' +
     '<script>function go(){var b=document.getElementById("go");b.disabled=true;b.textContent="Connecting…";' +
     'google.script.run.withSuccessHandler(function(r){document.getElementById("out").innerHTML=' +
-    '"<div class=\\"box\\"><div class=\\"v ok\\">✓ Connected</div><p style=\\"margin:6px 0 0\\">"+(r.sent?r.sent+" recent email"+(r.sent>1?"s":"")+" sent to Navras. ":"")+"New ones follow every 10 minutes.</p></div>";' +
+    '"<div class=\\"box\\"><div class=\\"v ok\\">✓ Connected</div><p style=\\"margin:6px 0 0\\">"+(r.sent?r.sent+" recent email"+(r.sent>1?"s":"")+" sent to Navras. ":"")+"New ones follow every 5 minutes.</p></div>";' +
     'b.outerHTML=' + JSON.stringify(back_('Back to Navras', appBack)) + ';})' +
     '.withFailureHandler(function(e){b.disabled=false;b.textContent="Try again";document.getElementById("out").innerHTML="<p class=\\"err\\">"+String(e&&e.message||e).replace(/</g,"&lt;")+"</p>";})' +
     '.connect(' + JSON.stringify(to) + ');}</script>');
