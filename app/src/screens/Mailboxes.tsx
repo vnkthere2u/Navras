@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { MailboxWizard, openInBrowser } from '../components/SetupWizard';
-import { gmailDisconnectUrl } from '../lib/connect';
+import { gmailDisconnectUrl, gmailConnectUrl, gmailCalendarUrl, GMAIL_CONNECT_URL } from '../lib/connect';
 import { isIOS } from '../components/PlatformGuide';
 import { inboxReady, inboxStatus } from '../lib/setup';
 import clsx from 'clsx';
@@ -188,6 +188,7 @@ export function MailboxDetail({ id }: { id: string }) {
           <button type="button" className="shrink-0 font-semibold text-[#B4441C] underline" onClick={() => openInBrowser(gmailDisconnectUrl(), isIOS())}>Stop</button>
         </Card>
       )}
+      {mb.provider === 'gmail' && GMAIL_CONNECT_URL && !mb.sample && <CalendarCard mb={mb} />}
       <div className="grid grid-cols-2 gap-2.5">
         <Button variant="secondary" onClick={() => update(d => { const m = d.mailboxes.find(x => x.id === id)!; m.mode = m.mode === 'auto' ? 'manual' : 'auto'; })}>Switch to {manual ? 'auto' : 'manual'}</Button>
         <Button variant="danger" onClick={async () => { if (!confirm) { setConfirm(true); return; } await removeMailbox(id); back(); }}><Trash2 size={16} /> {confirm ? 'Tap to confirm' : 'Disconnect'}</Button>
@@ -227,6 +228,26 @@ function DeliveryCard({ mb }: { mb: Mailbox }) {
           ))}
         </div>
       )}
+    </Card>
+  );
+}
+
+/** Google Calendar (read-only) through Navras Connect: meetings to Today and the calendar, birthdays to People. */
+function CalendarCard({ mb }: { mb: Mailbox }) {
+  const viaScript = mb.connected?.via === 'gmail-script';
+  const waiting = !mb.calendarAt && mb.calendarAsked && Date.now() - Date.parse(mb.calendarAsked) < 30 * 60e3;
+  return (
+    <Card className="space-y-2.5 p-4">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-[14.5px] font-bold">Google Calendar</div>
+          <div className="text-[12px] text-[#6E675D]">{mb.calendarAt ? `On · last update ${relDay(mb.calendarAt.slice(0, 10)).toLowerCase()}` : waiting ? 'Added · waiting for the first events' : 'Meetings on Today, birthdays in People. Read-only.'}</div>
+        </div>
+        {mb.calendarAt
+          ? <button type="button" className="shrink-0 text-[12.5px] font-semibold text-[#B4441C] underline" onClick={() => openInBrowser(gmailDisconnectUrl(), isIOS())}>Stop</button>
+          : <Button onClick={() => openInBrowser(viaScript ? gmailConnectUrl(mb.alias) : gmailCalendarUrl(mb.alias), isIOS())}>{waiting ? 'Open again' : 'Add'}</Button>}
+      </div>
+      {mb.calendarAt && viaScript && <p className="text-[11.5px] text-[#6E675D]">Stop ends both Gmail and Calendar for this account.</p>}
     </Card>
   );
 }

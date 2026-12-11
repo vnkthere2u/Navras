@@ -68,7 +68,7 @@ export function QuickTell({ initial = '', shared = false, voice = false, onClose
   const query = !shareLink && !shown.includes('\n') && terms.query.length >= 2 && terms.query.length <= 60 ? terms.query : '';
   const hits = useMemo(() => (query ? searchVault(data, query) : []), [data, query]);
   const plainNote = items.length === 1 && items[0].type !== 'bill' && !items[0].data.remindAt && !items[0].data.expiry;
-  const open = (h: ReturnType<typeof searchVault>[number]) => { focusOn(h); onClose(); useStore.getState().go({ name: h.section } as Route); };
+  const open = (h: ReturnType<typeof searchVault>[number]) => { focusOn(h); onClose(); useStore.getState().go({ name: h.route ?? h.section } as Route); };
   const saveText = async (t: string) => {
     const list = parseQuick(t, undefined, cur);
     if (!list.length) return;
@@ -145,7 +145,7 @@ export function QuickTell({ initial = '', shared = false, voice = false, onClose
                   <span className="grid h-8 w-8 shrink-0 place-items-center rounded-xl text-[10px] font-bold" style={{ background: section(h.section).pastel }}>{h.kind.slice(0, 3)}</span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-[14px] font-bold">{h.title}</span>
-                    <span className="block truncate text-[11.5px] text-[#6E675D]">{section(h.section).label} · {h.kind}{h.sub ? ` · ${h.sub}` : ''}</span>
+                    <span className="block truncate text-[11.5px] text-[#6E675D]">{h.route === 'calendar' ? 'Calendar' : section(h.section).label} · {h.kind}{h.sub ? ` · ${h.sub}` : ''}</span>
                   </span>
                   {h.when && <span className="shrink-0 text-[11.5px] text-[#6E675D]">{shortDate(h.when)}</span>}
                   <ChevronRight size={15} className="shrink-0 text-[#9A9183]" />

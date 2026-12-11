@@ -25,6 +25,8 @@ export interface Mailbox {
   relay?: { received: number; last?: string; rejected?: number; reason?: string; checkedAt: string };   // what reached the server
   recent?: { at: string; subject: string; from?: string; outcome: string }[];                          // last mails processed on this phone
   connected?: { via: 'gmail-api' | 'gmail-script'; forwarding: 'accepted' | 'pending'; filter: boolean; at: string };
+  calendarAt?: string;        // last Google Calendar sync received from this inbox's Navras Connect
+  calendarAsked?: string;     // when Add Google Calendar was completed (waiting for the first sync)
   confirmedLink?: string;     // Gmail verification link the user confirmed (a new link = Gmail wants it again)
   setup?: string[];           // setup-wizard steps the user has finished (syncs across devices)
   sample?: boolean;
@@ -183,6 +185,28 @@ export interface Person extends Base {
   anniversary?: string;
   phone?: string;
   wishedFor?: string;         // occurrence (YYYY-MM-DD) already wished — hidden from Today
+}
+
+/** A calendar event: from Google Calendar (read-only sync) or a meeting invite (.ics). */
+export interface CalEvent extends Base {
+  key: string;                // uid, Google's occurrence id, or uid|recurrence-id
+  uid: string;
+  title: string;
+  start: string;              // ISO UTC instant, or YYYY-MM-DD when all-day
+  end?: string;
+  allDay?: boolean;
+  location?: string;
+  link?: string;              // Meet / Zoom / Teams link
+  organizer?: string;
+  response?: 'accepted' | 'declined' | 'tentative' | 'needs-action';
+  status: 'confirmed' | 'tentative' | 'cancelled';
+  seq?: number;
+  alarmMins?: number;         // the event's own reminder (minutes before)
+  rrule?: string;             // repeating invite
+  exdates?: string[];
+  origin: 'google' | 'invite';
+  notes?: string;
+  hidden?: boolean;           // removed from Navras by the user (kept so a later sync doesn't bring it back)
 }
 
 /** A card/document someone shared with you (read-only). Files are stored encrypted. */
@@ -410,6 +434,7 @@ export interface VaultData {
   migrations?: string[];      // one-time data repairs already applied
   sync?: { id: string; token: string; key: string; rev?: string; lastSync?: string; error?: string };   // linked devices (this device's copy of the link)
   orders?: Order[];
+  events?: CalEvent[];
   cycle?: CycleData;
   sos?: { contacts: SosContact[]; message?: string; lastUsed?: string };
   admin?: { code?: string; alertsOnThisPhone?: boolean; lastUsage?: { bytes: number; at: string; limitBytes: number; pct: number; blocked: boolean } };

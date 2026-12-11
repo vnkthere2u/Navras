@@ -4,4 +4,6 @@
 export const GMAIL_CONNECT_URL = ((import.meta.env?.VITE_GMAIL_CONNECT_URL as string | undefined) ?? '').trim();
 
 export const gmailConnectUrl = (alias: string) => GMAIL_CONNECT_URL ? `${GMAIL_CONNECT_URL}?to=${encodeURIComponent(alias)}` : '';
+/** Calendar only (Gmail already forwards by itself). */
+export const gmailCalendarUrl = (alias: string) => GMAIL_CONNECT_URL ? `${GMAIL_CONNECT_URL}?to=${encodeURIComponent(alias)}&mode=calendar` : '';
 export const gmailDisconnectUrl = () => GMAIL_CONNECT_URL ? `${GMAIL_CONNECT_URL}?action=disconnect` : '';

@@ -7,6 +7,9 @@ import { section } from '../lib/sections';
 import { ampm, todayIso, addDays, relDay } from '../lib/format';
 import { Screen, Ledger, LedgerRow, SampleTag, Segmented } from '../components/ui';
 import { Amt } from '../components/Amt';
+import { EventSheet } from '../components/EventSheet';
+import { takeFocus } from '../lib/search';
+import { localParts } from '../lib/calendar';
 
 const WD = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 const iso = (y: number, m: number, d: number) => `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
@@ -18,9 +21,13 @@ export function CalendarView() {
   const data = useStore(s => s.data);
   const go = useStore(s => s.go);
   const today = todayIso();
+  // Opened from search: show that event and its day.
+  const [focused] = useState(() => takeFocus(data.events ?? []));
+  const [evt, setEvt] = useState<{ id: string; occ?: string } | null>(focused ? { id: focused.id } : null);
+  const focusDay = focused ? localParts(focused.start).date : today;
   const [mode, setMode] = useState<'month' | 'week'>('month');
-  const [cursor, setCursor] = useState(today);          // any day inside the shown month/week
-  const [sel, setSel] = useState(today);
+  const [cursor, setCursor] = useState(focusDay);          // any day inside the shown month/week
+  const [sel, setSel] = useState(focusDay);
 
   // Visible grid: whole weeks covering the month, or the single week.
   const { start, days } = useMemo(() => {
@@ -116,13 +123,14 @@ export function CalendarView() {
       {selItems.length === 0 ? <div className="px-3 text-[13px] text-[#6E675D]">Nothing on this day.</div> : (
         <Ledger>
           {selItems.map(it => (
-            <LedgerRow key={it.key} onClick={() => go({ name: it.section } as Route)} name={it.title}
-              detail={<><span className="mr-1 inline-block h-2 w-2 rounded-full align-middle" style={{ background: section(it.section).deep }} />{section(it.section).label} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
+            <LedgerRow key={it.key} onClick={() => (it.eventId ? setEvt({ id: it.eventId, occ: it.occurrence }) : go({ name: it.section } as Route))} name={it.title}
+              detail={<><span className="mr-1 inline-block h-2 w-2 rounded-full align-middle" style={{ background: section(it.section).deep }} />{it.eventId ? 'Calendar' : section(it.section).label} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
               tag={it.source?.sample ? <SampleTag /> : undefined}
               amount={it.amount != null ? <Amt amount={it.amount} currency={it.currency} /> : undefined} />
           ))}
         </Ledger>
       )}
+      {evt && <EventSheet id={evt.id} occurrence={evt.occ} onClose={() => setEvt(null)} />}
     </Screen>
   );
 }

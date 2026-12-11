@@ -16,6 +16,7 @@ import { occurrences, REPEAT_LABEL } from './repeat';
 
 import { cityOf, tzOf, isDomestic } from './ingest/airports';
 import { isShown } from './sections';
+import { eventOccurrences, liveEvent, fmtTimeRange } from './calendar';
 import type { SectionId } from './types';
 
 /** Which section each reminder belongs to (by its key), so switched-off sections stay quiet. */
@@ -152,6 +153,23 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
     for (const day of occurrences(n.remindAt.slice(0, 10), n.repeat, t, addDays(horizon, 31), 6, n.until)) {
       add(`note-${n.id}-${day}`, n.title, n.body.slice(0, 80) || (n.repeat && n.repeat !== 'none' ? REPEAT_LABEL[n.repeat] : 'Reminder'), atTime(day, time));
       for (const b of reminderLeads(n)) add(`note-${n.id}-${day}-b${b}`, b === 1 ? `Tomorrow: ${n.title}` : `${n.title} in ${b} days`, `${shortDate(day)}${n.remindAt.length > 10 ? ` at ${time}` : ''} · ${b === 1 ? 'arrange what you need today' : 'coming up'}`, atTime(addDays(day, -b), time));
+    }
+  }
+  // Calendar events: the event's own reminder (else 15 min before; all-day at the brief time), and a day before.
+  for (const e of v.events ?? []) {
+    if (!liveEvent(e)) continue;
+    for (const occ of eventOccurrences(e, t, addDays(horizon, 1), 20)) {
+      const where = e.location ? ` · ${e.location.split(',')[0]}` : '';
+      if (e.allDay) {
+        add(`evt-${e.key}-${occ}`, `Today: ${e.title}`, `All day${where}`, atTime(occ, brief));
+        add(`evt-${e.key}-${occ}-d1`, `Tomorrow: ${e.title}`, `All day${where}`, atTime(addDays(occ, -1), brief));
+        continue;
+      }
+      const at = Date.parse(occ);
+      const lead = e.alarmMins ?? 15;
+      const range = fmtTimeRange(e, occ);
+      add(`evt-${e.key}-${occ}`, lead ? `In ${lead >= 60 && lead % 60 === 0 ? `${lead / 60} h` : `${lead} min`}: ${e.title}` : `Now: ${e.title}`, `${range}${where}`, new Date(at - lead * 60e3));
+      add(`evt-${e.key}-${occ}-d1`, `Tomorrow: ${e.title}`, `${range}${where}`, new Date(at - 24 * 3600e3));
     }
   }
   for (const n of v.notes) if (n.expiry && !n.remindAt) for (const b of [30, 7, 1]) add(`noteexp-${n.id}-${b}`, `${n.title}: deadline in ${b} day${b > 1 ? 's' : ''}`, `Due ${n.expiry}`, atTime(addDays(n.expiry, -b), tm(n)));

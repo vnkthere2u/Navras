@@ -9,6 +9,7 @@ import { billDues, billCalendar, liveSubscription, SUB_PER_MONTH } from './dues'
 import { nextOccurrence, occurrences } from './repeat';
 import { cityOf } from './ingest/airports';
 import { isShown } from './sections';
+import { eventOccurrences, liveEvent, localParts } from './calendar';
 
 export interface TimelineItem {
   key: string;
@@ -21,6 +22,8 @@ export interface TimelineItem {
   currency?: string;
   source?: SourceRef;
   urgent?: boolean;
+  eventId?: string;      // a calendar event (opens its details)
+  occurrence?: string;   // which occurrence of a repeating event
 }
 
 /** Upcoming items. `calendar` mode lists exactly [from, from+horizon], including past/paid items and every
@@ -80,6 +83,17 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso(),
   for (const x of v.ids ?? []) {
     const d = daysUntil(x.validTo);
     if (x.validTo && d != null && (calendar ? inRange(x.validTo) : d <= 60)) out.push({ key: `id${x.id}`, date: x.validTo, section: 'notes', title: `${x.type} ${d < 0 && !calendar ? 'expired' : 'expires'}`, detail: x.number ? `No. ${x.number}` : 'Renew it soon', source: x.source, urgent: d <= 30 });
+  }
+  // Calendar events (Google Calendar, invites): every occurrence in range; once over, they drop off.
+  const nowMs = Date.now();
+  for (const e of v.events ?? []) {
+    if (!liveEvent(e)) continue;
+    const dur = e.end && !e.allDay ? Date.parse(e.end) - Date.parse(e.start) : 0;
+    for (const occ of eventOccurrences(e, calendar ? from : today, end)) {
+      if (!calendar && (e.allDay ? occ < today : Date.parse(occ) + Math.max(dur, 0) < nowMs)) continue;
+      const p = localParts(occ);
+      out.push({ key: `ev${e.id}${occ}`, date: p.date, time: p.time, section: 'today', title: e.title, detail: [e.allDay ? 'All day' : 'Meeting', e.location?.split(',')[0]].filter(Boolean).join(' · '), source: e.source, eventId: e.id, occurrence: occ, urgent: !e.allDay && Date.parse(occ) - nowMs < 3600e3 && Date.parse(occ) > nowMs });
+    }
   }
   for (const n of v.notes) {
     if (n.done && !calendar) continue;

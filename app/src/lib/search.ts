@@ -3,11 +3,13 @@
 import type { VaultData, SectionId } from './types';
 import { cityOf } from './ingest/airports';
 import { section, isShown } from './sections';
+import { liveEvent, localParts } from './calendar';
 
 export interface SearchHit {
   key: string; id: string; section: SectionId; kind: string; title: string; sub: string;
   tab?: [string, string];        // sessionStorage key/value to open the right tab
   when?: string;                 // date shown on the right
+  route?: string;                // screen to open, when it isn't the section's own
 }
 
 const SYN: Record<string, string[]> = {
@@ -62,6 +64,7 @@ export function searchVault(v: VaultData, q: string, max = 40): SearchHit[] {
   for (const p of v.policies ?? []) add({ key: `pol${p.id}`, id: p.id, section: 'notes', kind: 'Insurance', title: `${p.insurer} ${p.kind}`, sub: p.policyNo ? `Policy ${p.policyNo}` : 'policy', when: p.renewal, tab: ['navras.notesTab', 'insurance'] }, p.policyNo, p.insured, p.nominee, 'insurance policy');
   for (const d of v.deposits ?? []) add({ key: `dep${d.id}`, id: d.id, section: 'investments', kind: d.kind.toUpperCase(), title: `${d.bank} ${d.kind.toUpperCase()}`, sub: d.accountNo ? `No. ${d.accountNo}` : 'deposit', when: d.maturity, tab: ['navras.investTab', 'deposits'] }, d.accountNo, 'deposit');
   for (const l of v.loans ?? []) add({ key: `ln${l.id}`, id: l.id, section: 'investments', kind: 'Loan', title: `${l.lender} ${l.kind} loan`, sub: l.accountNo ?? 'loan · EMI', tab: ['navras.investTab', 'loans'] }, l.accountNo, 'loan emi');
+  for (const e of v.events ?? []) if (liveEvent(e)) add({ key: `ev${e.id}`, id: e.id, section: 'today', route: 'calendar', kind: e.allDay ? 'Event' : 'Meeting', title: e.title, sub: [e.location?.split(',')[0], e.organizer].filter(Boolean).join(' · ') || 'calendar', when: localParts(e.start).date }, e.location, e.organizer, e.notes, 'meeting calendar event invite');
   for (const h of v.holdings) add({ key: `h${h.id}`, id: h.id, section: 'investments', kind: h.assetClass === 'mutual_fund' ? 'Mutual fund' : h.assetClass === 'equity' ? 'Stock' : 'Holding', title: h.name, sub: h.folio ? `Folio ${h.folio}` : h.isin ?? '', tab: ['navras.investTab', 'holdings'] }, h.isin, h.symbol, h.folio, h.platform, h.assetClass.replace('_', ' '), h.assetClass === 'equity' ? 'stock share' : '');
   return out.slice(0, max);
 }

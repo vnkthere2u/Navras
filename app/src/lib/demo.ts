@@ -138,10 +138,17 @@ export function demoVault(): VaultData {
     { id: 'u4', at: ago(60 * 26), kind: 'new', route: 'bills', itemId: 'b1', title: 'New bill: BESCOM Electricity', detail: '₹3,240 · due in 2 days', from: 'BESCOM', seen: true },
     { id: 'u5', at: ago(60 * 50), kind: 'paid', route: 'bills', itemId: 'b2', title: 'ACT Fibernet bill paid', detail: '₹1,179', from: 'ACT', seen: true }
   ];
+  // Calendar: a meeting later today, one tomorrow (times on this phone's clock).
+  const atLocal = (days: number, h: number, m = 0) => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(h, m, 0, 0); return d.toISOString(); };
+  const laterToday = Math.min(22, new Date().getHours() + 2);
+  v.events = [
+    { id: 'ev-s1', key: 'ev-s1', uid: 'ev-s1@sample', createdAt: now, source: { channel: 'calendar', sender: 'Google Calendar' }, title: 'Coffee with Priya (Example Bank)', start: atLocal(0, laterToday), end: atLocal(0, laterToday, 45), location: 'Palm Cafe, 1 Example Street', organizer: 'Priya Shah', response: 'accepted', status: 'confirmed', origin: 'google', alarmMins: 15 },
+    { id: 'ev-s2', key: 'ev-s2', uid: 'ev-s2@sample', createdAt: now, source: { channel: 'calendar', sender: 'Google Calendar' }, title: 'Quarterly review', start: atLocal(1, 10), end: atLocal(1, 11), link: 'https://meet.google.com/aaa-bbbb-ccc', organizer: 'Rahul Mehta', response: 'needs-action', status: 'confirmed', origin: 'google', alarmMins: 10 }
+  ];
   v.identity.gender = 'male';
   // Every sample record carries a SAMPLE tag so it is never confused with real data.
   for (const s of v.subscriptions) { s.validTill = s.renewsOn; s.autoRenew = true; }
-  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders', 'deposits', 'loans', 'policies'] as const) {
+  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders', 'deposits', 'loans', 'policies', 'events'] as const) {
     for (const x of (v[k] ?? []) as { source: { sample?: boolean } }[]) x.source = { ...x.source, sample: true };
   }
   v.mailboxes.forEach(m => (m.sample = true));

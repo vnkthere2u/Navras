@@ -16,6 +16,7 @@ import { cityOf } from '../lib/ingest/airports';
 import { nextOccurrence } from '../lib/repeat';
 import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
+import { EventSheet } from '../components/EventSheet';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
 import { setupState, inboxStatus, learningPhase } from '../lib/setup';
@@ -38,6 +39,7 @@ export function Today() {
   const syncing = useStore(s => s.syncing);
   const update = useStore(s => s.update);
   const [wishId, setWishId] = useState<string | null>(null);
+  const [evt, setEvt] = useState<{ id: string; occ?: string } | null>(null);
   const [tell, setTell] = useState<false | 'text' | 'voice'>(false);
   const [install, setInstall] = useState(false);
   const sos = useSos();
@@ -125,10 +127,12 @@ export function Today() {
       const nx = once ? n.remindAt.slice(0, 10) : nextOccurrence(n.remindAt.slice(0, 10), n.repeat, addDays(t, -1), n.until);
       if (nx && nx <= t) out.push({ key: `n${n.id}`, section: 'notes', art: 'notebook', urgent: nx < t, title: n.title, sub: `reminder · ${nx < t ? `overdue since ${shortDate(nx)}` : relDay(nx).toLowerCase()}${n.remindAt.length > 10 ? ' · ' + ampm(n.remindAt.slice(11, 16)) : ''}`, onTap: tab('notes', 'navras.notesTab', 'notes') });
     }
+    // Meetings still ahead today (Google Calendar, invites).
+    for (const it of timeline) if (it.eventId && it.date === t) out.push({ key: it.key, section: 'today', always: true, art: 'bell', title: it.title, sub: [it.time ? ampm(it.time) : 'all day', it.detail.replace(/^(Meeting|All day)( · )?/, '')].filter(Boolean).join(' · '), urgent: it.urgent, onTap: () => setEvt({ id: it.eventId!, occ: it.occurrence }) });
     // Most pressing first: overdue/due today, then the rest in the order above.
     // Sections the user switched off stay out of Today (their data is kept).
     return out.filter(a => a.always || isShown(data, a.section)).map((a, i) => [a, i] as const).sort((x, y) => Number(!!y[0].urgent) - Number(!!x[0].urgent) || x[1] - y[1]).map(x => x[0]);
-  }, [data, t]); // eslint-disable-line
+  }, [data, t, timeline]); // eslint-disable-line
 
   const stats = (['due', 'inv', 'subs'] as const).filter(x => (x === 'due' ? isShown(data, 'bills') || isShown(data, 'money') : isShown(data, x === 'inv' ? 'investments' : 'subscriptions')));
   const [allTiles, setAllTiles] = useState(false);
@@ -267,11 +271,11 @@ export function Today() {
               const d = daysUntil(it.date) ?? 0;
               return (
                 <LedgerRow sans key={it.key}
-                  onClick={() => (it.section === 'people' ? setWishId(it.key.slice(1)) : go({ name: it.section } as Route))}
+                  onClick={() => (it.eventId ? setEvt({ id: it.eventId, occ: it.occurrence }) : it.section === 'people' ? setWishId(it.key.slice(1)) : go({ name: it.section } as Route))}
                   name={it.title}
                   detail={<>{d < 0 ? <span className="text-[#B4441C]">Overdue {-d === 1 ? 'by 1 day' : `by ${-d} days`}</span> : relDay(it.date)} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
                   tag={it.source?.sample ? <SampleTag /> : undefined}
-                  amount={it.amount != null ? <Amt amount={it.amount} currency={it.currency} /> : it.section === 'people' ? <span className="text-[#B4441C]">Wish →</span> : it.section === 'orders' ? <span className="text-[#1F6B5C]">Arriving</span> : it.section === 'travel' ? (it.time ?? '✈') : ''}
+                  amount={it.amount != null ? <Amt amount={it.amount} currency={it.currency} /> : it.eventId ? (it.time ? ampm(it.time) : 'All day') : it.section === 'people' ? <span className="text-[#B4441C]">Wish →</span> : it.section === 'orders' ? <span className="text-[#1F6B5C]">Arriving</span> : it.section === 'travel' ? (it.time ?? '✈') : ''}
                   amountClass={d < 0 ? 'text-[#B4441C]' : undefined}
                 />
               );
@@ -308,6 +312,7 @@ export function Today() {
         ))}
         <div className="pt-1 text-center text-[10.5px] tracking-wide text-[#191714]/25">Created by Vinayak</div>
       </div>
+      {evt && <EventSheet id={evt.id} occurrence={evt.occ} onClose={() => setEvt(null)} />}
       {tell && <QuickTell voice={tell === 'voice'} onClose={() => setTell(false)} />}
       {wishId && data.people.find(p => p.id === wishId) && <WishSheet person={data.people.find(p => p.id === wishId)!} onClose={() => setWishId(null)} />}
     </div>

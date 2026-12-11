@@ -376,7 +376,8 @@ export default {
     const id = `${Date.now()}-${randomAlias(6)}`;
     await env.BLOBS.put(`inbox/${local}/${id}`, JSON.stringify(sealed), { httpMetadata: { contentType: 'application/json' } });
     await aliasStat(env, local, {});
-    ctx.waitUntil(notifyWatchers(env, local, { key: from, ping }).catch(() => 0));
+    // Navras Connect marks routine calendar syncs quiet (nothing new in the next 36 h): no ping for those.
+    if (message.headers.get('x-navras-quiet') !== '1') ctx.waitUntil(notifyWatchers(env, local, { key: from, ping }).catch(() => 0));
   },
 
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {

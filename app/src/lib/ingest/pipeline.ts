@@ -18,6 +18,7 @@ import { readLayout } from './layout';
 import { readPasswordRule, ruleCandidates } from './pwrule';
 import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } from './invest';
 import { parseIcs, birthdayName } from './ics';
+import { parseCalendar, type ParsedCalendar } from '../calendar';
 import { parseVcf } from './vcf';
 import { readXlsx, readCsv, holdingsFromSheets, asOfFromSheets } from './sheet';
 import { randomId, sha256Hex } from '../crypto';
@@ -44,6 +45,8 @@ export interface IngestResult {
   verification?: { code?: string; link?: string };
   learnedPassword?: { sender: string; pattern?: string; password?: string };
   lockedPdf?: { sender: string; filename: string }[];
+  /** Meeting invites and Google Calendar syncs, applied straight away (no Review). */
+  calendars?: { cal: ParsedCalendar; source: SourceRef }[];
   log: string[];
 }
 
@@ -115,6 +118,22 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   const push: Push = (section, summary, confidence, type, data, extra) =>
     drafts.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra });
   const forced = profile?.section;
+
+  // 0. Calendar: a meeting invite (or its update/cancellation) or Navras Connect's Google Calendar
+  //    sync is a calendar item and nothing else. Other mail that merely attaches an .ics (a flight,
+  //    a webinar) is read as usual; its event is kept only if nothing else came out of the mail.
+  let laterCal: ParsedCalendar[] | undefined;
+  {
+    const parts = m.attachments.filter(a => /text\/calendar|application\/ics/i.test(a.mimeType) || /\.ics$/i.test(a.filename));
+    const cals = parts.map(a => parseCalendar(new TextDecoder().decode(a.content))).filter(c => c.events.length || c.sync);
+    if (cals.length) {
+      if (cals.some(c => c.sync || ['REQUEST', 'CANCEL', 'REPLY', 'COUNTER', 'DECLINECOUNTER', 'ADD'].includes(c.method ?? ''))) {
+        (res.calendars ??= []).push(...cals.map(cal => ({ cal, source: { ...source, channel: 'calendar' as const } })));
+        return;
+      }
+      laterCal = cals;
+    }
+  }
 
   // 1. schema.org JSON-LD
   for (const e of extractJsonLd(m.html)) {
@@ -239,6 +258,8 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
       push('travel', flightSummary(flight), 0.95, 'trip', flight);
     }
   }
+
+  if (laterCal && drafts.length === 0) { (res.calendars ??= []).push(...laterCal.map(cal => ({ cal, source: { ...source, channel: 'calendar' as const } }))); return; }
 
   // 3. Body text
   if (drafts.length === 0) {
@@ -374,12 +395,17 @@ export async function ingestFile(file: { name: string; type: string; bytes: Uint
     return res;
   }
   if (name.endsWith('.ics') || file.type === 'text/calendar') {
-    for (const ev of parseIcs(new TextDecoder().decode(file.bytes))) {
+    const text = new TextDecoder().decode(file.bytes);
+    // Birthday / anniversary exports go to People (for review); meetings and other events to the calendar.
+    for (const ev of parseIcs(text)) {
       const who = birthdayName(ev.summary);
       const anniv = /anniversary/i.test(ev.summary);
       if (who || ev.yearly) push('people', ev.summary, 0.9, 'person', anniv ? { name: who ?? ev.summary, anniversary: ev.start, relation: 'Anniversary' } : { name: who ?? ev.summary, birthday: ev.start, relation: '' });
-      else push('notes', ev.summary, 0.7, 'note', { title: ev.summary, body: ev.description ?? '', remindAt: ev.start });
     }
+    const cal = parseCalendar(text);
+    cal.events = cal.events.filter(e => !birthdayName(e.title) && !/FREQ=YEARLY/i.test(e.rrule ?? ''));
+    if (cal.events.length) (res.calendars ??= []).push({ cal: { ...cal, sync: undefined }, source: { ...source, channel: 'calendar' } });
+    if (!res.items.length && !cal.events.length) res.log.push(`No events found in ${file.name}`);
     return res;
   }
   if (name.endsWith('.pdf') || file.type === 'application/pdf') {

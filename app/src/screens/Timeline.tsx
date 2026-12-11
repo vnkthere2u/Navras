@@ -1,15 +1,17 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useStore, type Route } from '../lib/store';
 import { buildTimeline } from '../lib/timeline';
 import { section } from '../lib/sections';
 import { ampm, relDay, todayIso, daysUntil } from '../lib/format';
 import { Screen, Ledger, LedgerRow, SampleTag } from '../components/ui';
 import { Amt } from '../components/Amt';
+import { EventSheet } from '../components/EventSheet';
 
 /** Everything coming up, day by day, for the next 30 days. */
 export function Timeline() {
   const data = useStore(s => s.data);
   const go = useStore(s => s.go);
+  const [evt, setEvt] = useState<{ id: string; occ?: string } | null>(null);
   const items = useMemo(() => buildTimeline(data, 30), [data]);
   const days = useMemo(() => {
     const m = new Map<string, typeof items>();
@@ -26,8 +28,8 @@ export function Timeline() {
             {list.map(it => {
               const overdue = (daysUntil(it.date) ?? 0) < 0;
               return (
-                <LedgerRow key={it.key} onClick={() => go({ name: it.section } as Route)} name={it.title}
-                  detail={<>{overdue ? <span className="text-[#B4441C]">Overdue · </span> : ''}{section(it.section).label} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
+                <LedgerRow key={it.key} onClick={() => (it.eventId ? setEvt({ id: it.eventId, occ: it.occurrence }) : go({ name: it.section } as Route))} name={it.title}
+                  detail={<>{overdue ? <span className="text-[#B4441C]">Overdue · </span> : ''}{it.eventId ? 'Calendar' : section(it.section).label} · {it.detail}{it.time ? ` · ${it.section === 'travel' ? it.time : ampm(it.time)}` : ''}</>}
                   tag={it.source?.sample ? <SampleTag /> : undefined}
                   amount={it.amount != null ? <Amt amount={it.amount} currency={it.currency} /> : undefined}
                   amountClass={overdue ? 'text-[#B4441C]' : undefined} />
@@ -36,6 +38,7 @@ export function Timeline() {
           </Ledger>
         </div>
       ))}
+      {evt && <EventSheet id={evt.id} occurrence={evt.occ} onClose={() => setEvt(null)} />}
     </Screen>
   );
 }

@@ -13,6 +13,7 @@ import { ruleCandidates } from './ingest/pwrule';
 import type { SectionId, EntityType } from './types';
 import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
+import { applyCalendar, localParts, type CalendarChange } from './calendar';
 import { lastStats, registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain, isPersonalMailDomain, addCycle } from './ingest/extract';
@@ -274,7 +275,37 @@ function parkIgnored(d: VaultData, items: PendingItem[]) {
   d.ignored = [...items.filter(p => !p.locked).map(({ docText: _, ...p }) => p), ...(d.ignored ?? [])].filter(p => (p.source.receivedAt ?? '') >= cutoff || !p.source.receivedAt).slice(0, 100);
 }
 
+const addrOf = (s?: string) => (s?.match(/<([^>\s]+@[^>\s]+)>/)?.[1] ?? s?.match(/([^\s<>"]+@[^\s<>"]+)/)?.[1] ?? '').toLowerCase();
+
+/** Meeting invites and Google Calendar syncs: saved straight away, changes noted in Updates. */
+export function applyCalendars(d: VaultData, r: IngestResult) {
+  const mine = d.mailboxes.map(m => m.address.toLowerCase());
+  for (const { cal, source } of r.calendars ?? []) {
+    // Only Navras Connect running in your own Gmail may replace (and remove) synced events.
+    const from = addrOf(source.sender);
+    const trusted = !!cal.sync && mine.includes(from);
+    if (cal.sync && !trusted) continue;
+    const first = trusted && !(d.events ?? []).some(e => e.origin === 'google');
+    const changes = applyCalendar(d, cal, source, mine, trusted);
+    if (trusted) { const mb = d.mailboxes.find(m => m.address.toLowerCase() === from); if (mb) { mb.calendarAt = new Date().toISOString(); mb.status = 'live'; } }
+    noteCalendarChanges(d, changes, first, source.sender);
+  }
+}
+
+function noteCalendarChanges(d: VaultData, changes: CalendarChange[], first: boolean, from?: string) {
+  const when = (iso: string) => { const p = localParts(iso); return `${shortDate(p.date)}${p.time ? `, ${p.time}` : ''}`; };
+  const people = changes.filter(c => c.person);
+  const events = changes.filter(c => !c.person);
+  if (first && events.length) addUpdate(d, { kind: 'new', route: 'calendar', title: `Google Calendar connected · ${events.length} event${events.length > 1 ? 's' : ''} added`, detail: 'Meetings show on Today and in the calendar' }, from);
+  else for (const c of events.slice(0, 5)) addUpdate(d, c.kind === 'cancelled'
+    ? { kind: 'cancelled', route: 'calendar', title: `Cancelled: ${c.title}`, detail: when(c.start) }
+    : { kind: c.kind, route: 'calendar', title: `${c.kind === 'new' ? 'New' : 'Changed'}: ${c.title}`, detail: when(c.start) }, from);
+  if (!first && events.length > 5) addUpdate(d, { kind: 'changed', route: 'calendar', title: `${events.length - 5} more calendar changes`, detail: 'Open the calendar to see them' }, from);
+  for (const c of people.slice(0, 10)) addUpdate(d, { kind: c.kind === 'new' ? 'new' : 'changed', route: 'people', title: `${c.title}: date added from your calendar`, detail: when(c.start) }, from);
+}
+
 function applyResult(d: VaultData, r: IngestResult, mailboxId?: string) {
+  applyCalendars(d, r);
   for (const p of r.autoCommit) { const c = commit(d, p); if (c) addUpdate(d, c, p.source.sender); }
   if (r.ignoredItems?.length) parkIgnored(d, r.ignoredItems);
   // New senders (and share-sheet files) wait in the review tray until the user confirms.
@@ -808,7 +839,7 @@ export const useStore = create<State>((set, get) => ({
     let n = 0;
     await get().update(d => {
       const isSample = (x: { source?: { sample?: boolean } }) => !!x.source?.sample;
-      for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders', 'deposits', 'loans', 'policies', 'ids'] as const) {
+      for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders', 'deposits', 'loans', 'policies', 'ids', 'events'] as const) {
         const before = ((d[k] ?? []) as any[]).length;
         (d as any)[k] = ((d[k] ?? []) as any[]).filter(x => !isSample(x));
         n += before - (d[k] as any[]).length;
