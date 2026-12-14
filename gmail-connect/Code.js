@@ -53,6 +53,47 @@ function doGet(e) {
   return page_(p.mode === 'calendar' ? calendarHtml_(to) : connectHtml_(to));
 }
 
+// The buttons on these pages submit a normal form to the web app itself (a full page load, not a call
+// from inside Google's sandboxed frame), so they work in Safari, in-app browsers and with several Google
+// accounts signed in. A one-time token stops another site from submitting it on the person's behalf.
+function token_(action, to) {
+  var t = Utilities.getUuid();
+  CacheService.getUserCache().put('tok:' + t, action + '|' + (to || ''), 1800);
+  return t;
+}
+function checkToken_(t, action, to) {
+  var cache = CacheService.getUserCache();
+  var v = t && cache.get('tok:' + t);
+  if (v) cache.remove('tok:' + t);
+  return v === action + '|' + (to || '');
+}
+function form_(action, to, label) {
+  return '<form method="post" target="_top" action="' + esc_(ScriptApp.getService().getUrl()) + '" onsubmit="var b=this.querySelector(\'button\');b.disabled=true;b.textContent=\'Please wait…\'">' +
+    '<input type="hidden" name="action" value="' + action + '"><input type="hidden" name="to" value="' + esc_(to || '') + '">' +
+    '<input type="hidden" name="token" value="' + token_(action, to) + '"><button type="submit">' + label + '</button></form>';
+}
+
+function doPost(e) {
+  var p = (e && e.parameter) || {};
+  var to = validAddress_(p.to);
+  var again = function (msg) { return page_(card_('Please try again', '<p>' + msg + '</p>' + back_('Back to Navras', APP_URL))); };
+  if (p.action === 'disconnect') {
+    if (!checkToken_(p.token, 'disconnect', '')) return again('This page expired. Open it again from Navras.');
+    disconnect();
+    return page_(card_('Disconnected', '<div class="box"><div class="v ok">✓ Nothing more will be sent, and Navras no longer has access to this Google account.</div></div>' + back_('Back to Navras', APP_URL + '/?gmail=disconnected')));
+  }
+  if (!to || (p.action !== 'connect' && p.action !== 'calendar')) return again('This link isn’t complete. Open Navras and tap Connect again.');
+  if (!checkToken_(p.token, p.action, to)) return again('This page expired. Open it again from Navras.');
+  var r = connect(to, p.action === 'calendar' ? 'calendar' : '');
+  if (p.action === 'calendar') {
+    return page_(card_(r.calendar ? 'Calendar added' : 'Calendar not allowed',
+      r.calendar ? '<div class="box"><div class="v ok">✓ Your events arrive in Navras in a minute or two.</div></div>' + back_('Back to Navras', APP_URL + '/?gmail=calendar&to=' + encodeURIComponent(to))
+        : '<p>Google was not given calendar access. Open this page again from Navras and allow Calendar.</p>' + back_('Back to Navras', APP_URL)));
+  }
+  return page_(card_('Connected', '<div class="box"><div class="v ok">✓ Connected</div><p style="margin:6px 0 0">Your recent bills and receipts arrive in Navras in a minute or two, and new ones every 5 minutes.' +
+    (r.calendar ? ' Your calendar is on its way too.' : ' Calendar was not allowed, so only email is sent.') + '</p></div>' + back_('Back to Navras', APP_URL + '/?gmail=connected&to=' + encodeURIComponent(to))));
+}
+
 /** Called from the Connect button. */
 function connect(to, mode) {
   to = validAddress_(to);
@@ -74,9 +115,18 @@ function connect(to, mode) {
     stopTriggers_();
     startTrigger_();
   } finally { lock.releaseLock(); }
-  var sent = mode === 'calendar' ? 0 : forwardNew();
   var calendar = startCalendar_();
-  return { sent: sent, calendar: calendar, account: Session.getEffectiveUser().getEmail(), to: to };
+  // The catch-up (last 30 days, first calendar send) runs in the background straight after, so this
+  // page answers at once even on a slow phone connection.
+  ScriptApp.newTrigger('firstRun').timeBased().after(20 * 1000).create();
+  return { sent: 0, calendar: calendar, account: Session.getEffectiveUser().getEmail(), to: to };
+}
+
+function firstRun() {
+  ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'firstRun') ScriptApp.deleteTrigger(t); });
+  var props = PropertiesService.getUserProperties();
+  if (props.getProperty('mail') !== 'off') forwardNew();
+  if (props.getProperty('cal') === 'on') syncCalendar_(true);
 }
 
 /** Google Calendar, read-only: a trigger on calendar changes, and a first full send. false if the
@@ -90,7 +140,6 @@ function startCalendar_() {
   props.deleteProperty('calHash');
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'calendarChanged') ScriptApp.deleteTrigger(t); });
   try { ScriptApp.newTrigger('calendarChanged').forUserCalendar(Session.getEffectiveUser().getEmail()).onEventUpdated().create(); } catch (e) { /* the 5-minute timer still re-checks every 6 h */ }
-  syncCalendar_(true);
   return true;
 }
 
@@ -121,7 +170,7 @@ function stopMailTimer_() {
 
 function stopTriggers_() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
-    if (t.getHandlerFunction() === 'forwardNew' || t.getHandlerFunction() === 'calendarChanged') ScriptApp.deleteTrigger(t);
+    if (['forwardNew', 'calendarChanged', 'firstRun'].indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t);
   });
 }
 
@@ -330,30 +379,22 @@ function back_(label, url) { return '<a class="b" target="_top" href="' + esc_(u
 function connectHtml_(to) {
   var account = Session.getEffectiveUser().getEmail();
   var current = validAddress_(PropertiesService.getUserProperties().getProperty('to'));
-  var appBack = APP_URL + '/?gmail=connected&to=' + encodeURIComponent(to);
   return card_('Connect Gmail to Navras',
     '<div class="box"><div class="k">Gmail account</div><div class="v">' + esc_(account) + '</div>' +
     '<div class="k" style="margin-top:10px">Sends to your Navras address</div><div class="v">' + esc_(to) + '</div>' +
     '<p style="margin:8px 0 0;font-size:12.5px">Check that this is the address shown in <b>your</b> Navras app. Never connect an address someone else gave you.</p></div>' +
     (current && current !== to ? '<p class="err">This Gmail currently sends to ' + esc_(current) + '. Connecting switches it to the address above.</p>' : '') +
     '<p><b>What happens:</b></p><ul>' +
-    '<li>Every 5 minutes, bills, statements, receipts, bookings and order updates are sent to your Navras address. The last ' + BACKFILL_DAYS + ' days go now.</li>' +
+    '<li>Every 5 minutes, bills, statements, receipts, bookings and order updates are sent to your Navras address. The last ' + BACKFILL_DAYS + ' days go straight away.</li>' +
     '<li>Your Google Calendar (main calendar, read-only): meetings and birthdays appear in Navras, updated within minutes of a change. Navras never changes your calendar or answers invites.</li>' +
     '<li>OTP, login and password emails are never sent.</li>' +
     '<li>Nothing in your Gmail is deleted or changed.</li>' +
     '<li>You can disconnect at any time from Navras.</li></ul>' +
-    '<div id="out"></div><button id="go" onclick="go()">Connect</button>' +
-    '<script>function go(){var b=document.getElementById("go");b.disabled=true;b.textContent="Connecting…";' +
-    'google.script.run.withSuccessHandler(function(r){document.getElementById("out").innerHTML=' +
-    '"<div class=\\"box\\"><div class=\\"v ok\\">✓ Connected</div><p style=\\"margin:6px 0 0\\">"+(r.sent?r.sent+" recent email"+(r.sent>1?"s":"")+" sent to Navras. ":"")+"New ones follow every 5 minutes."+(r.calendar?" Your calendar is on its way too.":" Calendar was not allowed, so only email is sent.")+"</p></div>";' +
-    'b.outerHTML=' + JSON.stringify(back_('Back to Navras', appBack)) + ';})' +
-    '.withFailureHandler(function(e){b.disabled=false;b.textContent="Try again";document.getElementById("out").innerHTML="<p class=\\"err\\">"+String(e&&e.message||e).replace(/</g,"&lt;")+"</p>";})' +
-    '.connect(' + JSON.stringify(to) + ');}</script>');
+    form_('connect', to, 'Connect'));
 }
 
 function calendarHtml_(to) {
   var account = Session.getEffectiveUser().getEmail();
-  var appBack = APP_URL + '/?gmail=calendar&to=' + encodeURIComponent(to);
   return card_('Add Google Calendar to Navras',
     '<div class="box"><div class="k">Google account</div><div class="v">' + esc_(account) + '</div>' +
     '<div class="k" style="margin-top:10px">Sends to your Navras address</div><div class="v">' + esc_(to) + '</div>' +
@@ -362,13 +403,7 @@ function calendarHtml_(to) {
     '<li>Navras never changes your calendar or answers invites.</li>' +
     '<li>Your email keeps arriving the way you set it up; nothing extra is sent.</li>' +
     '<li>You can stop it any time from Navras.</li></ul>' +
-    '<div id="out"></div><button id="go" onclick="go()">Add calendar</button>' +
-    '<script>function go(){var b=document.getElementById("go");b.disabled=true;b.textContent="Adding…";' +
-    'google.script.run.withSuccessHandler(function(r){document.getElementById("out").innerHTML=' +
-    '"<div class=\\"box\\"><div class=\\"v ok\\">"+(r.calendar?"✓ Calendar added. Your events are on their way.":"Calendar access was not allowed. Tap Add calendar again and allow it.")+"</div></div>";' +
-    'if(r.calendar){b.outerHTML=' + JSON.stringify(back_('Back to Navras', appBack)) + ';}else{b.disabled=false;b.textContent="Add calendar";}})' +
-    '.withFailureHandler(function(e){b.disabled=false;b.textContent="Try again";document.getElementById("out").innerHTML="<p class=\\"err\\">"+String(e&&e.message||e).replace(/</g,"&lt;")+"</p>";})' +
-    '.connect(' + JSON.stringify(to) + ',"calendar");}</script>');
+    form_('calendar', to, 'Add calendar'));
 }
 
 function disconnectHtml_() {
@@ -377,8 +412,6 @@ function disconnectHtml_() {
   return card_('Disconnect Gmail',
     '<div class="box"><div class="k">Gmail account</div><div class="v">' + esc_(Session.getEffectiveUser().getEmail()) + '</div>' +
     '<div class="k" style="margin-top:10px">Currently sends to</div><div class="v">' + esc_(to) + '</div></div>' +
-    '<div id="out"></div><button id="go" onclick="go()">Disconnect</button>' +
-    '<p style="font-size:12.5px">To remove the permission too: myaccount.google.com → Security → Your connections to third-party apps → Navras → Delete.</p>' +
-    '<script>function go(){var b=document.getElementById("go");b.disabled=true;google.script.run.withSuccessHandler(function(){' +
-    'document.getElementById("out").innerHTML="<div class=\\"box\\"><div class=\\"v ok\\">✓ Disconnected. Nothing more will be sent.</div></div>";b.outerHTML=' + JSON.stringify(back_('Back to Navras', APP_URL + '/?gmail=disconnected')) + ';}).disconnect();}</script>');
+    form_('disconnect', '', 'Disconnect') +
+    '<p style="font-size:12.5px">This also removes Navras’s access to this Google account.</p>');
 }
