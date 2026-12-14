@@ -37,6 +37,7 @@ export function Today() {
   const approx = useApproxInr();
   const syncAll = useStore(s => s.syncAll);
   const syncing = useStore(s => s.syncing);
+  const prog = useStore(s => s.syncProgress);
   const update = useStore(s => s.update);
   const [wishId, setWishId] = useState<string | null>(null);
   const [evt, setEvt] = useState<{ id: string; occ?: string } | null>(null);
@@ -181,6 +182,13 @@ export function Today() {
             <SampleTag />
             <div className="flex-1 text-[12.5px] leading-snug">You’re viewing <b>sample data</b>. Items tagged SAMPLE aren’t yours.</div>
             <button onClick={async () => { const n = await useStore.getState().clearSample(); useStore.getState().toast(`${n} sample items removed`); }} className="pressable shrink-0 rounded-xl bg-[#191714] px-3 py-2 text-[12px] font-bold text-white">Clear</button>
+          </div>
+        )}
+
+        {prog && prog.total > 3 && (
+          <div className="rise rounded-[22px] bg-white px-4 py-3 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">
+            <div className="flex items-center gap-2 text-[13px] font-semibold"><RefreshCw size={14} className="spin" /> Reading your mail on this phone · {prog.done} of {prog.total}</div>
+            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#191714]/[.07]"><div className="h-full rounded-full bg-[#2F6B2A] transition-all" style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
           </div>
         )}
 

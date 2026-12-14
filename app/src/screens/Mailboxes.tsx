@@ -203,12 +203,21 @@ function DeliveryCard({ mb }: { mb: Mailbox }) {
   const when = (iso?: string) => (iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
   // The relay counts every email, including the provider's one-time confirmation: leave that out.
   const real = r ? Math.max(0, r.received - (mb.verification ? 1 : 0)) : 0;
+  const syncing = useStore(s => s.syncing);
+  const prog = useStore(s => s.syncProgress);
   return (
     <Card className="p-5">
       <div className="flex items-center justify-between gap-2">
         <div className="text-[14.5px] font-bold">Mail received</div>
-        <button onClick={() => useStore.getState().syncAll()} className="text-[12.5px] font-semibold underline">Check now</button>
+        <button onClick={() => useStore.getState().syncAll()} disabled={syncing} className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold underline disabled:no-underline disabled:opacity-70">{syncing && <Loader2 size={13} className="spin" />}{syncing ? 'Checking…' : 'Check now'}</button>
       </div>
+      {prog && prog.total > 0 && (
+        <div className="mt-2">
+          <div className="text-[12.5px] font-semibold">Reading your mail on this phone: {prog.done} of {prog.total}</div>
+          <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#191714]/[.07]"><div className="h-full rounded-full bg-[#2F6B2A] transition-all" style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
+          <div className="mt-1 text-[11.5px] text-[#6E675D]">Keep Navras open until it finishes. If you close it, it carries on from here next time.</div>
+        </div>
+      )}
       {!r ? (
         <p className="mt-1 text-[12.5px] text-slate-500">Tap Check now to see what has reached Navras.</p>
       ) : real === 0 && mb.itemCount === 0 ? (

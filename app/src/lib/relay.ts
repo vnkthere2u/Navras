@@ -36,6 +36,22 @@ export async function pullInbox(relayUrl: string, alias: string, token: string, 
   return out;
 }
 
+/** The waiting items' ids (oldest first), and the relay's counts for this address. */
+export async function listInbox(relayUrl: string, alias: string, token: string): Promise<string[]> {
+  const list = await fetch(`${base(relayUrl)}/v1/inbox/${encodeURIComponent(alias)}`, { headers: { authorization: `Bearer ${token}` } });
+  if (!list.ok) throw new Error(`Inbox list failed (${list.status})`);
+  const { items, stats } = (await list.json()) as { items: { id: string }[]; stats?: AliasStats };
+  if (stats) lastStats = { ...lastStats, [alias]: stats };
+  return items.map(i => i.id).sort();
+}
+
+/** One waiting mail, downloaded and unlocked on this phone (undefined if it is gone). */
+export async function fetchItem(relayUrl: string, alias: string, token: string, privateJwk: JsonWebKey, id: string): Promise<Uint8Array | undefined> {
+  const r = await fetch(`${base(relayUrl)}/v1/inbox/${encodeURIComponent(alias)}/${encodeURIComponent(id)}`, { headers: { authorization: `Bearer ${token}` } });
+  if (!r.ok) return undefined;
+  return openSealed(privateJwk, (await r.json()) as SealedBlob);
+}
+
 export async function ackItem(relayUrl: string, alias: string, token: string, id: string): Promise<void> {
   await fetch(`${base(relayUrl)}/v1/inbox/${encodeURIComponent(alias)}/${encodeURIComponent(id)}`, {
     method: 'DELETE', headers: { authorization: `Bearer ${token}` }

@@ -14,7 +14,7 @@ import type { SectionId, EntityType } from './types';
 import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
 import { applyCalendar, localParts, type CalendarChange } from './calendar';
-import { lastStats, registerAlias, pullInbox, ackItem, revokeAlias } from './relay';
+import { lastStats, registerAlias, listInbox, fetchItem, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain, isPersonalMailDomain, addCycle } from './ingest/extract';
 import { cleanSharedText } from './share';
@@ -39,6 +39,8 @@ interface State {
   history: Route[];
   toasts: Toast[];
   syncing: boolean;
+  /** Mail being read right now: how many of how many (shown on the inbox page and Today). */
+  syncProgress?: { done: number; total: number };
   boot(): Promise<void>;
   createVault(passcode: string, demo: boolean): Promise<void>;
   unlock(passcode: string): Promise<boolean>;
@@ -882,26 +884,47 @@ export const useStore = create<State>((set, get) => ({
 
   async syncAll(silent) {
     const { data } = get();
-    if (get().syncing) return;
+    if (get().syncing) {
+      const p = get().syncProgress;
+      if (!silent) get().toast(p?.total ? `Already reading your mail: ${p.done} of ${p.total} done` : 'Already checking for new mail…');
+      return;
+    }
     lastSync = Date.now();
     if (!data.settings.relayUrl) {
       await get().update(healthCheck);
       if (!silent) get().toast(data.settings.demo ? 'Sample mode — connect a relay in Settings to fetch real mail' : 'No relay configured yet (Settings → Relay)', 'warn');
       return;
     }
-    set({ syncing: true });
-    let total = 0;
+    set({ syncing: true, syncProgress: undefined });
+    let total = 0, failed = 0;
     const startedAt = new Date().toISOString();
     try {
+      // List every inbox first (for the "x of y" count), then read mail ONE AT A TIME: each one is
+      // saved and removed from the relay before the next, so a big first catch-up (100+ mails with
+      // PDFs) shows progress and picks up where it left off if the app is closed half-way.
+      const queues: { mb: Mailbox; ids: string[] }[] = [];
       for (const mb of data.mailboxes) {
         if (!mb.relayToken || !mb.privateKeyJwk || mb.status === 'revoked') continue;
-        const items = await pullInbox(data.settings.relayUrl, mb.alias, mb.relayToken, mb.privateKeyJwk);
-        for (const it of items) {
-          await get().ingestEmail(it.raw, mb.id);
-          await ackItem(data.settings.relayUrl, mb.alias, mb.relayToken, it.id);
-          total++;
+        queues.push({ mb, ids: await listInbox(data.settings.relayUrl, mb.alias, mb.relayToken) });
+      }
+      const all = queues.reduce((n, q) => n + q.ids.length, 0);
+      if (all) { set({ syncProgress: { done: 0, total: all } }); if (!silent && all > 3) get().toast(`Reading ${all} emails on this phone…`); }
+      for (const { mb, ids } of queues) {
+        for (const id of ids) {
+          try {
+            const raw = await fetchItem(data.settings.relayUrl, mb.alias, mb.relayToken!, mb.privateKeyJwk!, id);
+            if (raw) await get().ingestEmail(raw, mb.id);
+            await ackItem(data.settings.relayUrl, mb.alias, mb.relayToken!, id);
+            total++;
+          } catch (e: any) {
+            // One unreadable mail must not hold up the rest; it stays on the relay for the next check.
+            failed++;
+            await get().update(d => { d.log.unshift({ at: new Date().toISOString(), text: `A forwarded email couldn’t be read (${e?.message ?? e}); it will be tried again`, kind: 'error' }); d.log = d.log.slice(0, 200); });
+          }
+          set({ syncProgress: { done: total + failed, total: all } });
         }
       }
+      if (failed && !silent) get().toast(`${failed} email${failed > 1 ? 's' : ''} couldn’t be read; Navras will try again`, 'warn');
       await get().update(d => {
         healthCheck(d);
         for (const m of d.mailboxes) { const st = lastStats[m.alias]; if (st) m.relay = { received: st.received ?? 0, last: st.last, rejected: st.rejected, reason: st.reason, checkedAt: new Date().toISOString() }; }
@@ -913,7 +936,7 @@ export const useStore = create<State>((set, get) => ({
     } catch (e: any) {
       if (!silent) get().toast(`Sync failed: ${e.message}`, 'err');
     } finally {
-      set({ syncing: false });
+      set({ syncing: false, syncProgress: undefined });
     }
   },
 
