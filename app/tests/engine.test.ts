@@ -154,3 +154,57 @@ describe('travel emails are only kept when they are useful', () => {
     expect(normalise(v).trips.map(t => t.id)).toEqual(['m']);
   });
 });
+
+import { dominantCurrency } from '../src/lib/money';
+
+describe('tickets for movies and events', () => {
+  const CINEMA = { from: 'ticket@starcinemas.example.ae', subject: 'Purchase Confirmation',
+    body: 'Booking Id - 71DCDCTEST Yeh Prem Mol Liya November 28, 2026 19:45 PM AL WAHDA MALL, 3rd Floor - Abu Dhabi SCREEN 05 STAR PLUS - A6, A7 AMOUNT PAID - AED 52.50',
+    attach: { name: 'qrcode.png', mime: 'image/png', b64: Buffer.from('fake-png').toString('base64') } };
+  const ANSWER: EngineResult = { kind: 'event_ticket', confidence: 0.95, company: 'Star Cinemas', event_name: 'Yeh Prem Mol Liya', venue: 'Al Wahda Mall, Abu Dhabi, Screen 05', event_start: '2026-11-28T19:45', seats: 'A6, A7', quantity: 2, booking_ref: '71DCDCTEST', tickets_where: 'email', event_kind: 'movie', amount: 52.5, currency: 'AED' };
+  it('a cinema booking becomes a ticket with the QR code, not a shopping order', async () => {
+    const r = await ingestRawEmail(mail(CINEMA), ctx({ ...ANSWER, amount: 95 }));   // the engine's sum is wrong: the paid line wins
+    expect(r.items).toEqual([]);
+    expect(r.autoCommit[0].entity).toMatchObject({ type: 'ticket', data: { kind: 'movie', title: 'Yeh Prem Mol Liya', start: '2026-11-28T19:45', seats: 'A6, A7', ref: '71DCDCTEST', amount: 52.5, currency: 'AED', qr: { name: 'qrcode.png' } } });
+  });
+  it('a later email for the same booking fills in the same ticket', async () => {
+    const v = emptyVault();
+    commit(v, (await ingestRawEmail(mail(CINEMA), ctx({ ...ANSWER, seats: undefined }))).autoCommit[0]);
+    commit(v, (await ingestRawEmail(mail({ ...CINEMA, subject: 'Your tickets' }), ctx(ANSWER))).autoCommit[0]);
+    expect(v.tickets).toHaveLength(1);
+    expect(v.tickets![0].seats).toBe('A6, A7');
+  });
+  it('event tickets that were filed as orders move to Tickets and are read again', () => {
+    const v = emptyVault();
+    v.orders = [
+      { id: 'o1', createdAt: '', source: { channel: 'email', subject: 'Purchase Confirmation', messageId: 'm1' }, merchant: 'Star Cinemas', items: 'Yeh Prem Mol Liya, 2 tickets', orderId: '71DCDCTEST', status: 'ordered', statusAt: '', history: [] },
+      { id: 'o2', createdAt: '', source: { channel: 'email', subject: 'Booking Confirmed: Get Ready for Sitar Night 2027 in Dubai! - Order 35195159', messageId: 'm2' }, merchant: 'Platinumlist', items: '2 x Silver L1 tickets, 1 x Refund protection', orderId: '35195159', status: 'ordered', statusAt: '', history: [] },
+      { id: 'o3', createdAt: '', source: { channel: 'email' }, merchant: 'Amazon', items: 'USB cable', status: 'shipped', statusAt: '', history: [] }
+    ] as any;
+    v.seenMessageIds = ['m1', 'm2', 'm9'];
+    const w = normalise(v);
+    expect(w.orders!.map(o => o.id)).toEqual(['o3']);
+    expect(w.tickets!.map(t => [t.title, t.kind, t.ref])).toEqual([['Yeh Prem Mol Liya', 'movie', '71DCDCTEST'], ['Sitar Night 2027', 'other', '35195159']]);
+    expect(w.seenMessageIds).toEqual(['m9']);
+  });
+});
+
+describe('currency', () => {
+  it('bare numbers from a UAE sender are dirhams, not rupees', () => {
+    expect(dominantCurrency('Total amount due 10,266.00 Minimum 1,968.00', 'Mawarid <estatements@mawarid.ae>')).toBe('AED');
+    expect(dominantCurrency('Total amount due 10,266.00', 'HDFC <alerts@hdfcbank.net>')).toBe('INR');
+  });
+  it('cards saved in rupees from a UAE sender are corrected', () => {
+    const v = emptyVault();
+    v.cards.push({ id: 'c', createdAt: '', source: { channel: 'email', sender: 'Mawarid Card Statement <estatements@mawarid.ae>' }, institution: 'Mawarid', outstanding: 10266, currency: 'INR' } as any);
+    expect(normalise(v).cards[0].currency).toBe('AED');
+  });
+});
+
+describe('dates printed without a year', () => {
+  it('an event on "Sat 30 Jan, 20:00" keeps its date; an invented one is dropped', () => {
+    const t = 'Sitar Night Sat 30 Jan, 20:00 Coca-Cola Arena, Dubai Order number: 35195159';
+    expect(checkResult({ kind: 'event_ticket', confidence: 1, event_start: '2027-01-30T20:00', booking_ref: '35195159' }, t).dropped).toEqual([]);
+    expect(checkResult({ kind: 'event_ticket', confidence: 1, event_start: '2027-02-14T20:00' }, t).dropped).toEqual(['event_start']);
+  });
+});

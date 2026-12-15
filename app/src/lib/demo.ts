@@ -145,10 +145,14 @@ export function demoVault(): VaultData {
     { id: 'ev-s1', key: 'ev-s1', uid: 'ev-s1@sample', createdAt: now, source: { channel: 'calendar', sender: 'Google Calendar' }, title: 'Coffee with Priya (Example Bank)', start: atLocal(0, laterToday), end: atLocal(0, laterToday, 45), location: 'Palm Cafe, 1 Example Street', organizer: 'Priya Shah', response: 'accepted', status: 'confirmed', origin: 'google', alarmMins: 15 },
     { id: 'ev-s2', key: 'ev-s2', uid: 'ev-s2@sample', createdAt: now, source: { channel: 'calendar', sender: 'Google Calendar' }, title: 'Quarterly review', start: atLocal(1, 10), end: atLocal(1, 11), link: 'https://meet.google.com/aaa-bbbb-ccc', organizer: 'Rahul Mehta', response: 'needs-action', status: 'confirmed', origin: 'google', alarmMins: 10 }
   ];
+  v.tickets = [
+    { id: 'tk-s1', createdAt: now, source: { channel: 'email', sender: 'Star Cinemas <ticket@cinema.example>' }, kind: 'movie', title: 'The Long Monsoon', provider: 'Star Cinemas', venue: 'City Mall, Screen 5', start: `${at(0)}T21:15`, seats: 'F7, F8', quantity: 2, ref: 'SC7Q2K9', ticketsAt: 'email', amount: 70, currency: 'AED' },
+    { id: 'tk-s2', createdAt: now, source: { channel: 'email', sender: 'Platinumlist <notifications@tickets.example>' }, kind: 'concert', title: 'Sitar by the Sea', provider: 'Platinumlist', venue: 'Coca-Cola Arena, Dubai', start: `${at(24)}T20:00`, quantity: 2, ref: '35199999', ticketsAt: 'app', ticketsApp: 'Platinumlist app', amount: 590, currency: 'AED' }
+  ];
   v.identity.gender = 'male';
   // Every sample record carries a SAMPLE tag so it is never confused with real data.
   for (const s of v.subscriptions) { s.validTill = s.renewsOn; s.autoRenew = true; }
-  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders', 'deposits', 'loans', 'policies', 'events'] as const) {
+  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders', 'deposits', 'loans', 'policies', 'events', 'tickets'] as const) {
     for (const x of (v[k] ?? []) as { source: { sample?: boolean } }[]) x.source = { ...x.source, sample: true };
   }
   v.mailboxes.forEach(m => (m.sample = true));

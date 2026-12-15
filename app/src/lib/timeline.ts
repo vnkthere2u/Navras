@@ -85,6 +85,13 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso(),
     const d = daysUntil(x.validTo);
     if (x.validTo && d != null && (calendar ? inRange(x.validTo) : d <= 60)) out.push({ ref: { id: x.id, tab: ['navras.notesTab', 'ids'] }, key: `id${x.id}`, date: x.validTo, section: 'notes', title: `${x.type} ${d < 0 && !calendar ? 'expired' : 'expires'}`, detail: x.number ? `No. ${x.number}` : 'Renew it soon', source: x.source, urgent: d <= 30 });
   }
+  // Tickets (movies, concerts, events) on their day; past ones drop off.
+  for (const k of v.tickets ?? []) {
+    if (!k.start || k.status === 'cancelled') continue;
+    const day = k.start.slice(0, 10);
+    if (!(calendar ? inRange(day) : day >= today && day <= end)) continue;
+    out.push({ ref: { id: k.id, tab: ['navras.travelTab', 'tickets'] }, key: `tk${k.id}`, date: day, time: k.start.length > 10 ? k.start.slice(11, 16) : undefined, section: 'travel', title: k.title, detail: [k.kind === 'movie' ? 'Movie' : 'Event', k.venue?.split(',')[0] ?? k.provider].filter(Boolean).join(' · '), amount: undefined, source: k.source });
+  }
   // Calendar events (Google Calendar, invites): every occurrence in range; once over, they drop off.
   const nowMs = Date.now();
   for (const e of v.events ?? []) {

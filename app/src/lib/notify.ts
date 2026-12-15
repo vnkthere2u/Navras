@@ -22,7 +22,7 @@ import type { SectionId } from './types';
 /** Which section each reminder belongs to (by its key), so switched-off sections stay quiet. */
 const KEY_SECTION: Record<string, SectionId> = {
   med: 'health', cycle: 'health', card: 'money', bill: 'bills', sub: 'subscriptions', trip: 'travel', checkin: 'travel', leave: 'travel', chart: 'travel',
-  bday: 'people', order: 'orders', dep: 'investments', emi: 'investments', pol: 'notes', idexp: 'notes', note: 'notes', noteexp: 'notes'
+  bday: 'people', order: 'orders', tkt: 'travel', dep: 'investments', emi: 'investments', pol: 'notes', idexp: 'notes', note: 'notes', noteexp: 'notes'
 };
 
 /** Is this medicine scheduled on that day (date range + chosen weekdays)? */
@@ -154,6 +154,14 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
       add(`note-${n.id}-${day}`, n.title, n.body.slice(0, 80) || (n.repeat && n.repeat !== 'none' ? REPEAT_LABEL[n.repeat] : 'Reminder'), atTime(day, time));
       for (const b of reminderLeads(n)) add(`note-${n.id}-${day}-b${b}`, b === 1 ? `Tomorrow: ${n.title}` : `${n.title} in ${b} days`, `${shortDate(day)}${n.remindAt.length > 10 ? ` at ${time}` : ''} · ${b === 1 ? 'arrange what you need today' : 'coming up'}`, atTime(addDays(day, -b), time));
     }
+  }
+  // Tickets: the evening before (at the brief time) and two hours before the show.
+  for (const k of v.tickets ?? []) {
+    if (!k.start || k.status === 'cancelled' || k.start.slice(0, 10) < t) continue;
+    const day = k.start.slice(0, 10), time = k.start.length > 10 ? k.start.slice(11, 16) : undefined;
+    const where = k.venue ? ` · ${k.venue.split(',')[0]}` : '';
+    add(`tkt-${k.id}-d1`, `Tomorrow: ${k.title}${time ? ` at ${time}` : ''}`, `${k.quantity ? `${k.quantity} tickets` : 'Tickets'}${where}${k.qr ? ' · QR in Navras' : k.ticketsApp ? ` · in the ${k.ticketsApp}` : ''}`, atTime(addDays(day, -1), brief));
+    if (time) add(`tkt-${k.id}-h2`, `In 2 hours: ${k.title}`, `${time}${where}${k.seats ? ` · seats ${k.seats}` : ''}${k.qr ? ' · open Navras for the QR' : ''}`, new Date(+atTime(day, time) - 2 * 3600e3));
   }
   // Calendar events: the event's own reminder (else 15 min before; all-day at the brief time), and a day before.
   for (const e of v.events ?? []) {

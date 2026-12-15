@@ -1,3 +1,4 @@
+import { senderCurrency } from './money';
 import { nextOccurrence } from './repeat';
 // Encrypted persistence. The vault is a single AES-GCM sealed JSON document in IndexedDB.
 // Passcode-derived key wraps a random data key; nothing is ever stored in plaintext.
@@ -72,6 +73,33 @@ export function normalise(data: VaultData): VaultData {
     // reference or ticket). Those cards are removed; trips you added yourself are never touched.
     v.trips = v.trips.filter(t => !(t.source?.channel === 'email' && !t.legs?.length && !(t.from && t.to) && !t.pnr && !t.number && !t.bookingNo && !t.files?.length));
     done.add('empty-trips-2026-12');
+  }
+  if (!done.has('sender-currency-2026-12')) {
+    // Statements with bare numbers used to default to rupees even from UAE senders (Mawarid showed ₹).
+    const fix = (x: { currency?: string; source?: { sender?: string } }) => { const c = senderCurrency(x.source?.sender); if (c && c !== 'INR' && (!x.currency || x.currency === 'INR')) x.currency = c; };
+    v.cards.forEach(fix); v.bills.forEach(fix); v.subscriptions.forEach(fix); (v.orders ?? []).forEach(fix);
+    done.add('sender-currency-2026-12');
+  }
+  if (!done.has('tickets-from-orders-2026-12')) {
+    // Cinema and event bookings used to be filed as shopping orders. They become tickets; their emails
+    // are forgotten as "already read" so the next collection reads them again with date, venue and QR.
+    const TICKETY = /cinema|movie|platinumlist|ticketmaster|bookmyshow|vox\b|reel\s*cinemas|novo\s*cinemas|roxy|coca-?cola arena|dubai opera|etihad arena|\bticket(s)?\b/i;
+    const moved = (v.orders ?? []).filter(o => TICKETY.test(`${o.merchant} ${o.items}`) && !/order(ed)?\s+(?:a\s+)?(?:book|shirt|phone)/i.test(o.items));
+    if (moved.length) {
+      v.tickets ??= [];
+      const forget = new Set<string>();
+      for (const o of moved) {
+        const subj = (o.source?.subject ?? '').replace(/^(?:fwd?|re):\s*/i, '').replace(/booking confirmed:?|purchase confirmation|get ready for|order\s*#?\s*\d+/gi, ' ')
+          .replace(/[\s\-–!:]+$/, '').replace(/\s+in\s+[A-Z][a-z]+$/, '').replace(/[\s\-–!:]+$/, '').replace(/\s+/g, ' ').trim();
+        const qty = Number(o.items.match(/(\d+)\s*(?:x\s*)?[\w\s]*tickets?/i)?.[1]) || undefined;
+        const title = /\btickets?\b/i.test(o.items) && subj.length > 3 ? subj : o.items.replace(/,?\s*\d+\s*tickets?.*$/i, '').trim() || o.items;
+        v.tickets.push({ id: o.id, createdAt: o.createdAt, source: o.source, kind: /cinema|movie|vox|reel|novo|roxy/i.test(o.merchant) ? 'movie' : 'other', title, provider: o.merchant, ref: o.orderId, quantity: qty, amount: o.amount, currency: o.currency });
+        if (o.source?.messageId) forget.add(o.source.messageId);
+      }
+      v.orders = (v.orders ?? []).filter(o => !moved.includes(o));
+      v.seenMessageIds = v.seenMessageIds.filter(id => !forget.has(id));
+    }
+    done.add('tickets-from-orders-2026-12');
   }
   v.migrations = [...done];
   return v;

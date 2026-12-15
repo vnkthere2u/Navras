@@ -2,7 +2,7 @@ import { samePayee, payeeKey } from './dues';
 import { create } from 'zustand';
 import { sameTrip, mergeTrip, parseFlightBooking, bookingToTrip, PARSER_V } from './ingest/flights';
 import { parseTrainTicket, TRAIN_V } from './ingest/trains';
-import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem, UpdateEntry } from './types';
+import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem, UpdateEntry, EventTicket } from './types';
 import { STATUS_RANK } from './ingest/orders';
 import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice, clearBase, clearPendingLink, type SyncConfig } from './sync';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
@@ -235,6 +235,21 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
         break;
       }
       { const nt = { ...base, ...e } as Trip; d.trips.push(nt); C('new', 'travel', nt.id, `Trip booked: ${nt.title}`, nt.legs?.[0]?.depart ? shortDate(nt.legs[0].depart) : undefined); }
+      break;
+    }
+    case 'ticket': {
+      d.tickets ??= [];
+      // The same booking again (e.g. "your tickets are ready" after the confirmation): fill it in.
+      const same = d.tickets.find(x => (e.ref && x.ref === e.ref && (!e.provider || !x.provider || x.provider === e.provider)) || (!e.ref && x.title === e.title && x.start === e.start));
+      if (same) {
+        for (const [k, v] of Object.entries(e)) if (v != null && k !== 'files' && ((same as any)[k] == null || k === 'start' || k === 'status' || k === 'qr' || k === 'ticketsAt')) (same as any)[k] = v;
+        if (e.files?.length) { const have = new Set((same.files ?? []).map(f => f.name)); same.files = [...(same.files ?? []), ...e.files.filter((f: { name: string }) => !have.has(f.name))]; }
+        C('changed', 'travel', same.id, `Tickets updated: ${same.title}`, same.start ? shortDate(same.start) : undefined, ['navras.travelTab', 'tickets']);
+        break;
+      }
+      const nt = { ...base, ...e } as EventTicket;
+      d.tickets.push(nt);
+      C('new', 'travel', nt.id, `Tickets: ${nt.title}`, [nt.start ? shortDate(nt.start) : '', nt.venue?.split(',')[0]].filter(Boolean).join(' · ') || undefined, ['navras.travelTab', 'tickets']);
       break;
     }
     case 'person': { const np = { ...base, ...e } as Person; d.people.push(np); C('new', 'people', np.id, `Added ${np.name}`); break; }
@@ -902,7 +917,7 @@ export const useStore = create<State>((set, get) => ({
     let n = 0;
     await get().update(d => {
       const isSample = (x: { source?: { sample?: boolean } }) => !!x.source?.sample;
-      for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders', 'deposits', 'loans', 'policies', 'ids', 'events'] as const) {
+      for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'pending', 'orders', 'deposits', 'loans', 'policies', 'ids', 'events', 'tickets'] as const) {
         const before = ((d[k] ?? []) as any[]).length;
         (d as any)[k] = ((d[k] ?? []) as any[]).filter(x => !isSample(x));
         n += before - (d[k] as any[]).length;

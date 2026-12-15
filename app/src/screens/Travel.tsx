@@ -6,7 +6,8 @@ import { section } from '../lib/sections';
 import { relDay, shortDate, timeOf, ticketTime, todayIso, longDate, localIso } from '../lib/format';
 import { cityOf } from '../lib/ingest/airports';
 import { fmtMinutes, legsOf, tripUpcoming, tripNextDate, journeysOf } from '../lib/ingest/flights';
-import { Screen, SectionTitle, Empty, Button, Ledger, LedgerRow, SampleTag } from '../components/ui';
+import { Screen, SectionTitle, Empty, Button, Ledger, LedgerRow, SampleTag, Segmented } from '../components/ui';
+import { TicketsList, TicketSheet, ticketUpcoming } from '../components/Tickets';
 import { DetailSheet } from '../components/Detail';
 import { Amt } from '../components/Amt';
 import { DocFiles } from '../components/Records';
@@ -158,6 +159,11 @@ export function Travel() {
   const trips = useStore(s => s.data.trips);
   const update = useStore(s => s.update);
   const [openId, setOpenId] = useState<string | null>(() => takeFocus(useStore.getState().data.trips)?.id ?? null);
+  // Trips or Tickets (movies, concerts, events). Opened on Tickets when a ticket was tapped elsewhere.
+  const [ticketId, setTicketId] = useState<string | null>(() => takeFocus(useStore.getState().data.tickets ?? [])?.id ?? null);
+  const [tab, setTab] = useState<'trips' | 'tickets'>(() => { const v = sessionStorage.getItem('navras.travelTab'); sessionStorage.removeItem('navras.travelTab'); return v === 'tickets' || ticketId ? 'tickets' : 'trips'; });
+  const tickets = useStore(s => s.data.tickets ?? []);
+  const ticket = tickets.find(x => x.id === ticketId) ?? null;
   const open = trips.find(x => x.id === openId) ?? null;
   const meta = section('travel');
   const t = todayIso();
@@ -170,8 +176,9 @@ export function Travel() {
     .sort((a, b) => a.l.depart.localeCompare(b.l.depart))[0];
 
   return (
-    <Screen lead="Trips" title="coming up" accent={meta}>
-      {trips.length === 0 ? (
+    <Screen lead={tab === 'tickets' ? 'Tickets &' : 'Trips'} title={tab === 'tickets' ? 'events' : 'coming up'} accent={meta}>
+      <Segmented value={tab} onChange={setTab} options={[{ value: 'trips', label: 'Trips' }, { value: 'tickets', label: `Tickets${tickets.filter(x => ticketUpcoming(x)).length ? ` (${tickets.filter(x => ticketUpcoming(x)).length})` : ''}` }]} />
+      {tab === 'tickets' ? <TicketsList onOpen={setTicketId} /> : trips.length === 0 ? (
         <Empty icon={<Plane size={26} />} title="No trips yet" body="Booking emails from any airline or travel site (with their PDF itinerary and e-ticket) show up here with every flight, PNR, e-ticket number, baggage and seats. Later emails about the same booking update it." />
       ) : (
         <>
@@ -186,6 +193,7 @@ export function Travel() {
           </>)}
         </>
       )}
+      {ticket && <TicketSheet t={ticket} onClose={() => setTicketId(null)} />}
       {open && <TripSheet t={open} onClose={() => setOpenId(null)} onDelete={() => update(d => { d.trips = d.trips.filter(x => x.id !== open.id); })} />}
     </Screen>
   );

@@ -133,6 +133,9 @@ export function Today() {
       // Due tomorrow shows today too (the day to arrange rent, funds…), like the day-before alert.
       if (nx && nx <= addDays(t, 1)) out.push({ when: nx, key: `n${n.id}`, section: 'notes', art: 'notebook', urgent: nx < t, title: n.title, sub: `${nx > t ? 'tomorrow · get it ready' : `reminder · ${nx < t ? `overdue since ${shortDate(nx)}` : 'today'}`}${n.remindAt.length > 10 ? ' · ' + ampm(n.remindAt.slice(11, 16)) : ''}`, onTap: tab('notes', 'navras.notesTab', 'notes', n.id) });
     }
+    // Tickets for today (movie, concert…): one tap to the QR.
+    for (const k of data.tickets ?? []) if (k.start?.slice(0, 10) === t && k.status !== 'cancelled' && isShown(data, 'travel'))
+      out.push({ when: k.start, key: `tk${k.id}`, section: 'travel', art: 'plane', title: k.title, sub: [k.start.length > 10 ? ampm(k.start.slice(11, 16)) : 'today', k.venue?.split(',')[0], k.qr ? 'tap for QR' : k.ticketsApp ? `in ${k.ticketsApp}` : ''].filter(Boolean).join(' · '), urgent: k.start.length > 10 && Date.parse(k.start) - Date.now() < 3 * 3600e3, onTap: tab('travel', 'navras.travelTab', 'tickets', k.id) });
     // Meetings still ahead today (Google Calendar, invites).
     for (const it of timeline) if (it.eventId && it.date === t) out.push({ when: it.date, key: it.key, section: 'today', always: true, art: 'bell', title: it.title, sub: [it.time ? ampm(it.time) : 'all day', it.detail.replace(/^(Meeting|All day)( · )?/, '')].filter(Boolean).join(' · '), urgent: it.urgent, onTap: () => setEvt({ id: it.eventId!, occ: it.occurrence }) });
     // Most pressing first: overdue/due today, then by how soon it is due, then the order above.

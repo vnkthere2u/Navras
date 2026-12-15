@@ -6,7 +6,7 @@
 export const ENGINE_MODEL = '@cf/mistralai/mistral-small-3.1-24b-instruct';
 const MAX_INPUT = 16000;           // characters of mail text sent to the model
 
-export const KINDS = ['card_statement', 'bill', 'subscription', 'payment_receipt', 'order', 'travel', 'investment', 'insurance', 'loan', 'bank_statement',
+export const KINDS = ['card_statement', 'bill', 'subscription', 'payment_receipt', 'order', 'event_ticket', 'travel', 'investment', 'insurance', 'loan', 'bank_statement',
   'personal_document', 'personal', 'promotion', 'newsletter', 'security_alert', 'other'] as const;
 
 export interface ReadInput { from?: string; subject?: string; date?: string; text: string; attachments?: { name: string; text?: string }[]; hint?: string }
@@ -18,7 +18,8 @@ Pick "kind":
 - bill: something the person must pay (utility, phone, internet, rent, school fee, tax, insurance premium notice, loan EMI notice).
 - subscription: a recurring service they pay for (streaming, software, cloud, membership), including its renewal or receipt.
 - payment_receipt: confirmation that a payment was made or received (bill paid, card payment received) that is not a subscription.
-- order: an online purchase, shipment or delivery update.
+- order: an online purchase of goods, shipment or delivery update.
+- event_ticket: tickets or a booking for a movie, concert, show, match, attraction or other event at a set date and time (cinema bookings, Platinumlist, Ticketmaster, BookMyShow…). Never "order".
 - travel: flight, train, bus, hotel or car booking or change.
 - investment: mutual fund, shares, demat, SIP, contract note, holdings statement.
 - insurance: an insurance policy document or renewal.
@@ -33,14 +34,14 @@ Pick "kind":
 A bank sending an offer is "promotion", not a statement. A statement or bill that also contains offers is still the statement or bill.
 For travel, say which travel_type it is: booking (new reservation or e-ticket), boarding_pass (check-in done / boarding pass), change (time, seat or route changed), cancellation, reminder (check-in open, baggage info, upsell with no new facts).
 
-Copy values exactly as printed. Never guess: leave a field out if it is not in the text. Dates as YYYY-MM-DD. Amounts as plain numbers (no commas, no currency). currency as an ISO code (AED, INR, USD…), from the symbol or words in the text.
+Copy values exactly as printed. "amount" is what was actually paid or is due in total (the "Amount paid" / "Total" line, after discounts and tax), never a subtotal or a sum you work out. "company" is the brand as written (e.g. Star Cinemas). Never guess: leave a field out if it is not in the text. Dates as YYYY-MM-DD. Amounts as plain numbers (no commas, no currency). currency as an ISO code (AED, INR, USD…), from the symbol or words in the text.
 
 Form:
 {"kind":"…","confidence":0.0-1.0,"company":"issuer, biller or merchant name","title":"short title a person would recognise, e.g. Emirates NBD credit card statement","summary":"one line with what matters",
 "currency":"","card_last4":"","total_due":0,"minimum_due":0,"due_date":"","statement_date":"","credit_limit":0,"available_limit":0,
 "amount":0,"paid":false,"category":"utility|telecom|internet|rent|education|tax|insurance|loan|other","reference":"account or consumer number",
 "plan":"","cycle":"monthly|quarterly|yearly|weekly","valid_till":"","order_id":"","items":"","order_status":"ordered|shipped|out_for_delivery|delivered|cancelled|returned|refunded",
-"expected_delivery":"","travel_type":"booking|boarding_pass|change|cancellation|reminder","flight_number":"e.g. 3L167","from_airport":"IATA code, e.g. CCU","to_airport":"IATA code","depart":"YYYY-MM-DDTHH:MM local time at departure, or YYYY-MM-DD","pnr":"booking reference","passenger":"",
+"expected_delivery":"","event_name":"the movie or event itself","venue":"place, with hall/screen if given","event_start":"YYYY-MM-DDTHH:MM local, 24-hour","seats":"","quantity":0,"booking_ref":"booking or order number","tickets_where":"email|attachment|app|later","tickets_app":"app name if the tickets are only in an app","event_kind":"movie|concert|show|sports|attraction|other","travel_type":"booking|boarding_pass|change|cancellation|reminder","flight_number":"e.g. 3L167","from_airport":"IATA code, e.g. CCU","to_airport":"IATA code","depart":"YYYY-MM-DDTHH:MM local time at departure, or YYYY-MM-DD","pnr":"booking reference","passenger":"",
 "password_rule":"how the attached PDF's password is made, if the email says","evidence":{"field name":"the exact words in the text the value came from"}}`;
 
 const clip = (s: string | undefined, n: number) => (s ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').slice(0, n);
@@ -77,6 +78,10 @@ export function clean(o: Record<string, unknown>): Record<string, unknown> {
     amount: num(o.amount), paid: o.paid === true || undefined, category: str(o.category, 20), reference: str(o.reference, 60), plan: str(o.plan, 80),
     cycle: str(o.cycle, 12), valid_till: date(o.valid_till), order_id: str(o.order_id, 60), items: str(o.items, 200), order_status: str(o.order_status, 20),
     expected_delivery: date(o.expected_delivery),
+    event_name: str(o.event_name, 140), venue: str(o.venue, 200), seats: str(o.seats, 80), quantity: num(o.quantity), booking_ref: str(o.booking_ref, 40),
+    event_start: typeof o.event_start === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(o.event_start.trim()) ? o.event_start.trim() : undefined,
+    tickets_where: ['email', 'attachment', 'app', 'later'].includes(String(o.tickets_where)) ? String(o.tickets_where) : undefined, tickets_app: str(o.tickets_app, 40),
+    event_kind: ['movie', 'concert', 'show', 'sports', 'attraction', 'other'].includes(String(o.event_kind)) ? String(o.event_kind) : undefined,
     travel_type: ['booking', 'boarding_pass', 'change', 'cancellation', 'reminder'].includes(String(o.travel_type)) ? String(o.travel_type) : undefined,
     flight_number: str(o.flight_number, 10)?.replace(/\s+/g, '').toUpperCase(), from_airport: iata(o.from_airport), to_airport: iata(o.to_airport),
     depart: typeof o.depart === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(o.depart.trim()) ? o.depart.trim() : undefined,

@@ -1,0 +1,104 @@
+import { useEffect, useState } from 'react';
+import clsx from 'clsx';
+import { Clapperboard, Music, Ticket as TicketIcon, MapPin, Smartphone, Trash2 } from 'lucide-react';
+import { useStore } from '../lib/store';
+import { loadBlob } from '../lib/vault';
+import { relDay, shortDate, ampm, todayIso } from '../lib/format';
+import { Sheet, SectionTitle, Empty, Ledger, LedgerRow, SampleTag } from './ui';
+import { DocFiles } from './Records';
+import { MoneyText } from './Amt';
+import type { EventTicket } from '../lib/types';
+
+const ICON = { movie: Clapperboard, concert: Music, show: TicketIcon, sports: TicketIcon, attraction: TicketIcon, other: TicketIcon };
+export const ticketDay = (t: EventTicket) => t.start?.slice(0, 10);
+export const ticketTimeOf = (t: EventTicket) => (t.start && t.start.length > 10 ? ampm(t.start.slice(11, 16)) : undefined);
+export const ticketUpcoming = (t: EventTicket, today = todayIso()) => t.status !== 'cancelled' && (!t.start || t.start.slice(0, 10) >= today);
+
+/** Tickets & events: what's coming up (with the entry QR), then past ones. */
+export function TicketsList({ onOpen }: { onOpen: (id: string) => void }) {
+  const tickets = useStore(s => s.data.tickets ?? []);
+  const t = todayIso();
+  const upcoming = tickets.filter(x => ticketUpcoming(x, t)).sort((a, b) => (a.start ?? '9999').localeCompare(b.start ?? '9999'));
+  const past = tickets.filter(x => !ticketUpcoming(x, t)).sort((a, b) => (b.start ?? '').localeCompare(a.start ?? ''));
+  if (!tickets.length) return <Empty icon={<Clapperboard size={26} />} title="No tickets yet" body="Movie, concert and event bookings from your email show up here with the date, venue, seats and entry QR code." />;
+  return (
+    <>
+      <SectionTitle action={<span>{upcoming.length}</span>}>Coming up</SectionTitle>
+      {upcoming.length === 0 ? <div className="px-3 text-[13px] text-[#6E675D]">Nothing booked</div> : (
+        <div className="space-y-2.5">
+          {upcoming.map(x => {
+            const Icon = ICON[x.kind] ?? TicketIcon;
+            return (
+              <button key={x.id} onClick={() => onOpen(x.id)} className="pressable flex w-full items-center gap-3 rounded-[22px] bg-white p-4 text-left shadow-[0_10px_28px_-22px_rgba(80,50,30,.35)] ring-1 ring-[#191714]/5">
+                <span className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#C9D9EE]"><Icon size={20} /></span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-bold">{x.title}{x.source?.sample && <SampleTag />}</span>
+                  <span className="block truncate text-[12.5px] text-[#6E675D]">{x.start ? `${relDay(x.start)}${ticketTimeOf(x) ? ` · ${ticketTimeOf(x)}` : ''}` : 'Date not known'}{x.venue ? ` · ${x.venue.split(',')[0]}` : x.provider ? ` · ${x.provider}` : ''}</span>
+                </span>
+                {x.qr ? <span className="shrink-0 rounded-lg bg-[#191714] px-2 py-1 text-[11px] font-bold text-white">QR</span> : x.ticketsAt === 'app' ? <Smartphone size={16} className="shrink-0 text-[#6E675D]" /> : null}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {past.length > 0 && (<>
+        <SectionTitle>Past</SectionTitle>
+        <Ledger>{past.slice(0, 10).map(x => <LedgerRow key={x.id} onClick={() => onOpen(x.id)} name={<span className="text-[#6E675D]">{x.title}</span>} detail={[x.provider, x.seats].filter(Boolean).join(' · ')} amount={<span className="text-[#6E675D]">{x.start ? shortDate(x.start) : ''}</span>} />)}</Ledger>
+      </>)}
+    </>
+  );
+}
+
+/** The entry QR, shown big enough to scan at the gate. */
+function QrImage({ file }: { file: NonNullable<EventTicket['qr']> }) {
+  const [url, setUrl] = useState<string>();
+  useEffect(() => {
+    let u: string | undefined;
+    const dek = useStore.getState().dek;
+    if (dek) loadBlob(dek, file.blobId).then(b => { if (b) { u = URL.createObjectURL(new Blob([b as BlobPart], { type: file.mime })); setUrl(u); } });
+    return () => { if (u) URL.revokeObjectURL(u); };
+  }, [file.blobId]); // eslint-disable-line
+  return (
+    <div className="grid place-items-center rounded-2xl bg-white p-4 ring-1 ring-[#191714]/10">
+      {url ? <img src={url} alt="Entry QR code" className="h-56 w-56 object-contain [image-rendering:pixelated]" /> : <div className="h-56 w-56 animate-pulse rounded-xl bg-[#191714]/[.05]" />}
+      <div className="mt-2 text-[12px] font-semibold text-[#6E675D]">Show this at the entrance · turn your screen brightness up</div>
+    </div>
+  );
+}
+
+export function TicketSheet({ t, onClose }: { t: EventTicket; onClose: () => void }) {
+  const update = useStore(s => s.update);
+  const [confirm, setConfirm] = useState(false);
+  const rows: [string, React.ReactNode][] = [
+    ['When', t.start ? `${relDay(t.start)}${ticketTimeOf(t) ? ` · ${ticketTimeOf(t)}` : ''}` : 'Not given in the email'],
+    ...(t.venue ? [['Where', <a key="v" className="font-semibold text-[#24527F] underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(t.venue)}`}>{t.venue}</a>] as [string, React.ReactNode]] : []),
+    ...(t.seats ? [['Seats', t.seats] as [string, React.ReactNode]] : []),
+    ...(t.quantity ? [['Tickets', String(t.quantity)] as [string, React.ReactNode]] : []),
+    ...(t.ref ? [['Booking', t.ref] as [string, React.ReactNode]] : []),
+    ...(t.amount != null ? [['Paid', <MoneyText key="a" amount={t.amount} currency={t.currency ?? 'INR'} decimals={2} />] as [string, React.ReactNode]] : []),
+    ...(t.provider ? [['From', t.provider] as [string, React.ReactNode]] : [])
+  ];
+  return (
+    <Sheet open onClose={onClose} title={t.title}>
+      <div className="space-y-3 pb-4">
+        {t.qr ? <QrImage file={t.qr} /> : t.ticketsAt === 'app' ? (
+          <div className="flex gap-3 rounded-2xl bg-[#C9D9EE]/60 p-4 text-[13.5px]"><Smartphone size={18} className="mt-0.5 shrink-0" /><span>Your tickets are in the <b>{t.ticketsApp ?? `${t.provider ?? 'organiser'} app`}</b>. Open it at the entrance.</span></div>
+        ) : t.ticketsAt === 'later' ? (
+          <div className="flex gap-3 rounded-2xl bg-[#F3D9A4]/50 p-4 text-[13.5px]"><TicketIcon size={18} className="mt-0.5 shrink-0" /><span>The tickets will be sent later. Navras adds them here when they arrive.</span></div>
+        ) : null}
+        <div className="rounded-2xl bg-[#F6F1EC] px-4">
+          {rows.map(([k, v]) => (
+            <div key={k} className="flex items-start justify-between gap-3 border-t border-[#EAE2D7] py-3 first:border-0">
+              <span className="text-[13px] text-[#6E675D]">{k}</span><span className="min-w-0 text-right text-[14px] font-semibold break-words">{v}</span>
+            </div>
+          ))}
+        </div>
+        {t.files?.length ? <DocFiles files={t.files} title="Tickets & invoices" /> : null}
+        <div className={clsx('flex items-center justify-between pt-1 text-[11.5px] text-[#6E675D]')}>
+          <span className="flex items-center gap-1"><MapPin size={12} /> From your email</span>
+          <button onClick={() => (confirm ? update(d => { d.tickets = (d.tickets ?? []).filter(x => x.id !== t.id); }).then(onClose) : setConfirm(true))} className="inline-flex items-center gap-1 font-semibold text-[#B4441C]"><Trash2 size={13} /> {confirm ? 'Tap to remove' : 'Remove'}</button>
+        </div>
+      </div>
+    </Sheet>
+  );
+}

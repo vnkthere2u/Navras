@@ -187,6 +187,25 @@ export interface Person extends Base {
   wishedFor?: string;         // occurrence (YYYY-MM-DD) already wished — hidden from Today
 }
 
+/** Tickets for a movie, concert, show, match or attraction (kept under Travel → Tickets). */
+export interface EventTicket extends Base {
+  kind: 'movie' | 'concert' | 'show' | 'sports' | 'attraction' | 'other';
+  title: string;              // the movie or event
+  provider?: string;          // Star Cinemas, Platinumlist…
+  venue?: string;
+  start?: string;             // local wall time YYYY-MM-DDTHH:MM (or YYYY-MM-DD)
+  seats?: string;
+  quantity?: number;
+  ref?: string;               // booking / order number
+  ticketsAt?: 'email' | 'attachment' | 'app' | 'later';
+  ticketsApp?: string;        // e.g. "Platinumlist app"
+  qr?: { blobId: string; name: string; mime: string };   // the entry QR code from the email (encrypted)
+  files?: { blobId: string; name: string; mime: string }[];
+  amount?: number;
+  currency?: string;
+  status?: 'confirmed' | 'cancelled';
+}
+
 /** A calendar event: from Google Calendar (read-only sync) or a meeting invite (.ics). */
 export interface CalEvent extends Base {
   key: string;                // uid, Google's occurrence id, or uid|recurrence-id
@@ -318,7 +337,7 @@ export interface PendingItem {
   checked?: boolean;          // already re-read by Navras's engine (Review clean-up)
 }
 
-export type EntityType = 'card' | 'bill' | 'subscription' | 'holding' | 'trip' | 'person' | 'note' | 'order' | 'locked';
+export type EntityType = 'card' | 'bill' | 'subscription' | 'holding' | 'trip' | 'person' | 'note' | 'order' | 'ticket' | 'locked';
 
 export type MealSlot = 'wake' | 'before_breakfast' | 'after_breakfast' | 'before_lunch' | 'after_lunch' | 'before_dinner' | 'after_dinner' | 'bedtime';
 
@@ -437,6 +456,7 @@ export interface VaultData {
   sync?: { id: string; token: string; key: string; rev?: string; lastSync?: string; error?: string };   // linked devices (this device's copy of the link)
   orders?: Order[];
   events?: CalEvent[];
+  tickets?: EventTicket[];
   cycle?: CycleData;
   sos?: { contacts: SosContact[]; message?: string; lastUsed?: string };
   admin?: { code?: string; alertsOnThisPhone?: boolean; lastUsage?: { bytes: number; at: string; limitBytes: number; pct: number; blocked: boolean } };

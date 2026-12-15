@@ -442,7 +442,7 @@ export interface Hints { totalDue?: Money; minDue?: Money; dueDate?: string; sta
 export function buildEntity(section: SectionId, from: string | undefined, subject: string, text: string, receivedAt?: string, hints: Hints = {}): Extracted | undefined {
   const who = senderName(from);
   const all = `${subject}\n${text}`;
-  const cur = dominantCurrency(all);
+  const cur = dominantCurrency(all, from);
   const conf = 0.6;
 
   if (section === 'money') {

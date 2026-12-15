@@ -5,7 +5,7 @@
 // the reason; nothing uncertain is filed silently.
 import { allDates, parseAmount } from './ingest/extract';
 
-export type EngineKind = 'card_statement' | 'bill' | 'subscription' | 'payment_receipt' | 'order' | 'travel' | 'investment' | 'insurance' | 'loan' | 'bank_statement'
+export type EngineKind = 'card_statement' | 'bill' | 'subscription' | 'payment_receipt' | 'order' | 'event_ticket' | 'travel' | 'investment' | 'insurance' | 'loan' | 'bank_statement'
   | 'personal_document' | 'personal' | 'promotion' | 'newsletter' | 'security_alert' | 'other';
 
 export interface EngineResult {
@@ -13,6 +13,7 @@ export interface EngineResult {
   card_last4?: string; total_due?: number; minimum_due?: number; due_date?: string; statement_date?: string; credit_limit?: number; available_limit?: number;
   amount?: number; paid?: boolean; category?: string; reference?: string; plan?: string; cycle?: string; valid_till?: string;
   order_id?: string; items?: string; order_status?: string; expected_delivery?: string; password_rule?: string; evidence?: Record<string, string>;
+  event_name?: string; venue?: string; event_start?: string; seats?: string; quantity?: number; booking_ref?: string; tickets_where?: 'email' | 'attachment' | 'app' | 'later'; tickets_app?: string; event_kind?: string;
   travel_type?: 'booking' | 'boarding_pass' | 'change' | 'cancellation' | 'reminder'; flight_number?: string; from_airport?: string; to_airport?: string; depart?: string; pnr?: string; passenger?: string;
 }
 export interface EngineInput { from?: string; subject?: string; date?: string; text: string; attachments?: { name: string; text?: string }[]; hint?: string }
@@ -77,17 +78,27 @@ export function checkResult(r: EngineResult, text: string, today = new Date().to
   if (out.card_last4 && !new RegExp(`${out.card_last4}(?!\\d)`).test(text)) { delete out.card_last4; dropped.push('card_last4'); }
   // Travel: flight number, airports and booking reference must be printed somewhere (email, PDF or links).
   const flat = text.toUpperCase().replace(/\s+/g, '');
-  for (const f of ['flight_number', 'from_airport', 'to_airport', 'pnr'] as const) {
+  for (const f of ['flight_number', 'from_airport', 'to_airport', 'pnr', 'booking_ref'] as const) {
     const v = out[f];
     if (v && !flat.includes(v.toUpperCase().replace(/\s+/g, ''))) { delete out[f]; dropped.push(f); }
   }
-  if (out.depart && !dates.has(out.depart.slice(0, 10))) { delete out.depart; dropped.push('depart'); }
+  // Event and travel dates are often printed without the year ("Sat 30 Jan, 20:00"): day and month must be there.
+  if (out.depart && !dates.has(out.depart.slice(0, 10)) && !dayMonthIn(text, out.depart)) { delete out.depart; dropped.push('depart'); }
+  if (out.event_start && !dates.has(out.event_start.slice(0, 10)) && !dayMonthIn(text, out.event_start)) { delete out.event_start; dropped.push('event_start'); }
   // Common sense.
   if (out.total_due != null && out.minimum_due != null && out.minimum_due > out.total_due + 0.01) problems.push('the minimum due is more than the total due');
   if (out.due_date && out.statement_date && out.due_date < out.statement_date) problems.push('the due date is before the statement date');
   if (out.due_date && out.due_date < addDays(today, -120)) problems.push('the due date is months in the past');
   if (out.credit_limit != null && out.available_limit != null && out.available_limit > out.credit_limit + 0.01) problems.push('the available limit is more than the credit limit');
   return { result: out, dropped, problems };
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** "30 Jan" / "Jan 30" / "30th January" printed in the text for this date. */
+function dayMonthIn(text: string, iso: string): boolean {
+  const d = Number(iso.slice(8, 10)), mon = MONTHS[Number(iso.slice(5, 7)) - 1];
+  if (!d || !mon) return false;
+  return new RegExp(`\\b0?${d}(?:st|nd|rd|th)?\\s+${mon}|\\b${mon}[a-z]*\\.?\\s+0?${d}\\b`, 'i').test(text);
 }
 
 const addDays = (iso: string, n: number) => { const d = new Date(`${iso}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };

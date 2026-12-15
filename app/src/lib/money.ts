@@ -49,13 +49,22 @@ export function allMoney(s: string): Money[] {
 }
 
 /** Dominant currency of a document (most frequent token). */
-export function dominantCurrency(s: string): string {
+/** The currency of the country a sender's domain belongs to (estatements@mawarid.ae → AED). */
+export function senderCurrency(from?: string): string | undefined {
+  const dom = (from?.match(/@([^>\s]+)/)?.[1] ?? from ?? '').toLowerCase().replace(/[>\s].*$/, '');
+  const tld = dom.split('.').pop() ?? '';
+  return ({ ae: 'AED', sa: 'SAR', qa: 'QAR', om: 'OMR', kw: 'KWD', bh: 'BHD', sg: 'SGD', uk: 'GBP', in: 'INR' } as Record<string, string>)[tld]
+    ?? (/(emiratesnbd|mashreq|rakbank|bankfab|adcb|adib|dib\.ae|cbd\.ae|wio|liv\.me|deem|mawarid|dewa|etisalat|\bdu\.ae|taqa|addc|sewa|fewa|salik|noon\.com|talabat|careem|starcinemas|platinumlist)/.test(dom) ? 'AED' : undefined);
+}
+
+export function dominantCurrency(s: string, from?: string): string {
   const counts = new Map<string, number>();
   for (const m of allMoney(s)) counts.set(m.currency, (counts.get(m.currency) ?? 0) + 1);
   // Column headings like "Debit in AED" also tell us the currency when amounts are bare numbers.
   for (const m of s.matchAll(/\b(?:in|amount\s*\(?|currency\s*:?)\s*(AED|USD|INR|EUR|GBP|SAR|QAR|OMR|KWD|BHD|SGD)\b/gi)) counts.set(m[1].toUpperCase(), (counts.get(m[1].toUpperCase()) ?? 0) + 2);
-  if (!counts.size && /\b(UAE|Dubai|Abu Dhabi|Sharjah|dirham)\b/i.test(s)) counts.set('AED', 1);
-  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'INR';
+  if (!counts.size && /\b(UAE|Dubai|Abu Dhabi|Sharjah|dirham)\b|درهم/i.test(s)) counts.set('AED', 1);
+  // Bare numbers everywhere: the sender's country decides (a .ae bank bills in dirhams), not a default.
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? senderCurrency(from) ?? 'INR';
 }
 
 // ---------- Formatting & conversion ----------

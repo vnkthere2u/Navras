@@ -20,7 +20,7 @@ import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } fr
 import { parseIcs, birthdayName } from './ics';
 import { parseCalendar, type ParsedCalendar } from '../calendar';
 import { type EngineReader, type EngineResult, NOISE, NOISE_LABEL, checkResult, requiredFor, reasonText } from '../engine';
-import { fmtMoney } from '../money';
+import { fmtMoney, senderCurrency } from '../money';
 import { parseVcf } from './vcf';
 import { readXlsx, readCsv, holdingsFromSheets, asOfFromSheets } from './sheet';
 import { randomId, sha256Hex } from '../crypto';
@@ -343,13 +343,18 @@ const linksOf = (html?: string) => {
   const hrefs = [...html.matchAll(/href\s*=\s*["']([^"']{12,600})["']/gi)].map(x => { try { return decodeURIComponent(x[1].replace(/&amp;/g, '&')); } catch { return x[1]; } }).filter(u => /[?&][a-z]/i.test(u));
   return hrefs.length ? `\nLinks: ${[...new Set(hrefs)].join('\n').slice(0, 2500)}` : '';
 };
+/** "AMOUNT PAID - AED 52.50" / "Total paid: ₹1,250": the figure printed on the paid line. */
+const paidLine = (t: string): number | undefined => {
+  const m = t.match(/(?:amount|total)\s+paid\s*[-:]?\s*(?:[A-Z]{3}|[₹$€£])?\s*([\d,]+(?:\.\d{1,2})?)/i);
+  return m ? Number(m[1].replace(/,/g, '')) : undefined;
+};
 const nonNull = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
 
 /** The engine's (checked) answer as a Navras item. */
 export function engineEntity(kind: EngineResult['kind'], r: EngineResult, from: string | undefined, full: string, date?: string, subject = ''): { type: EntityType; section: SectionId; data: Record<string, unknown>; summary: string } | undefined {
   if (!['card_statement', 'bill', 'subscription', 'payment_receipt', 'order'].includes(kind)) return undefined;
   const company = (kind === 'card_statement' ? institutionOf(from, full) : undefined) ?? r.company ?? senderName(from);
-  const cur = r.currency;
+  const cur = r.currency ?? senderCurrency(from);
   const m = { date, subject };
   let type: EntityType, section: SectionId, data: Record<string, unknown>, summary: string;
   if (kind === 'card_statement') {
@@ -404,6 +409,33 @@ async function useEngine(er: EngineResult, x: {
     const title = er.title || m.subject || 'Documents';
     res.autoCommit.push({ id: randomId(), source, section: 'notes', summary: title, confidence: 0.9, entity: { type: 'note', data: { title, body: [er.summary, `From ${senderName(m.from)}${files.length ? ` · ${files.length} file${files.length > 1 ? 's' : ''}` : ''}`].filter(Boolean).join('\n'), files: files.length ? files : undefined } } });
     return 'done';
+  }
+
+  // Tickets for a movie, concert, show or match: their own card under Travel → Tickets, with the entry
+  // QR code and ticket PDFs from the mail. Never an "order".
+  if (kind === 'event_ticket') {
+    const full = [m.subject, x.body, ...x.pdfTexts].join('\n');
+    const r = checkResult(er, full).result;
+    const title = (r.event_name ?? r.title ?? '').trim();
+    if (!title || (!r.event_start && !r.booking_ref)) return undefined;
+    let qr: { blobId: string; name: string; mime: string } | undefined;
+    const files: { blobId: string; name: string; mime: string }[] = [];
+    if (ctx.saveBlob) for (const a of x.files) {
+      if (a.content.length > 15e6) continue;
+      const name = a.filename || '';
+      if (/^image\//i.test(a.mimeType) && /qr|barcode|ticket|pass|entry/i.test(name)) { if (!qr) qr = { blobId: await ctx.saveBlob(a.content), name: name || 'qr.png', mime: a.mimeType }; }
+      else if (/pdf/i.test(a.mimeType) || /\.pdf$/i.test(name)) files.push({ blobId: await ctx.saveBlob(a.content), name: name || 'ticket.pdf', mime: 'application/pdf' });
+    }
+    const kinds = ['movie', 'concert', 'show', 'sports', 'attraction', 'other'];
+    const data = nonNull({
+      kind: kinds.includes(r.event_kind ?? '') ? r.event_kind : /cinema|movie|film|screen\s*\d/i.test(full) ? 'movie' : 'other',
+      title, provider: r.company ?? senderName(m.from), venue: r.venue, start: r.event_start, seats: r.seats, quantity: r.quantity, ref: r.booking_ref,
+      ticketsAt: r.tickets_where ?? (qr ? 'email' : files.length ? 'attachment' : undefined), ticketsApp: r.tickets_app,
+      qr, files: files.length ? files : undefined, amount: r.amount ?? r.total_due ?? paidLine(full), currency: r.currency ?? senderCurrency(m.from)
+    });
+    drafts.length = 0;
+    x.push('travel', `${title}${r.event_start ? ` · ${r.event_start.replace('T', ' ')}` : ''}${r.venue ? ` · ${r.venue.split(',')[0]}` : ''}`, 0.92, 'ticket', data, { missing: [] });
+    return 'auto';
   }
 
   // Travel the built-in readers couldn't read in full (boarding passes, check-in, changes): the engine's

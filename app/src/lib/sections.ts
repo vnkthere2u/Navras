@@ -21,6 +21,7 @@ const S = (id: SectionId, label: string, blurb: string, icon: LucideIcon, art: A
 /** What's inside sections that hold more than their name says (shown under the name on tiles). */
 export const SUBTEXT: Partial<Record<SectionId, string>> = {
   investments: 'Stocks, MF, Deposits & Loan tracker',
+  travel: 'Flights, stays, movies & events',
   notes: 'Notes, IDs, Insurance'
 };
 
