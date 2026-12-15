@@ -5,7 +5,7 @@ import { repairDuplicates } from './holdings';
 // Encrypted persistence. The vault is a single AES-GCM sealed JSON document in IndexedDB.
 // Passcode-derived key wraps a random data key; nothing is ever stored in plaintext.
 
-import { get, set, del } from 'idb-keyval';
+import { get, set, del, keys } from 'idb-keyval';
 import { createVaultKey, unlockVaultKey, rewrapVaultKey, sealJson, openJson, type VaultEnvelope } from './crypto';
 import type { VaultData } from './types';
 
@@ -266,7 +266,8 @@ export async function importVaultFile(text: string): Promise<void> {
 
 export async function wipeVault(): Promise<void> {
   await del(KEY);
-  await del(RESTORE);   // "Erase" means everything, earlier copies included
+  await del(RESTORE);   // "Erase" means everything, earlier copies and files included
+  for (const id of await allBlobIds()) await del(BLOB(id));
 }
 
 // ---------- Encrypted blobs (locked statement PDFs waiting for a password) ----------
@@ -284,6 +285,11 @@ export async function loadBlob(dek: CryptoKey, id: string): Promise<Uint8Array |
   const rec = (await get(BLOB(id))) as { iv: Uint8Array<ArrayBuffer>; ct: Uint8Array<ArrayBuffer> } | undefined;
   if (!rec) return undefined;
   return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, dek, rec.ct));
+}
+
+/** Every encrypted file kept on this phone (statements, tickets, documents), by id. */
+export async function allBlobIds(): Promise<string[]> {
+  return (await keys()).map(String).filter(k => k.startsWith('navras.blob.')).map(k => k.slice('navras.blob.'.length));
 }
 
 export async function deleteBlob(id: string): Promise<void> {

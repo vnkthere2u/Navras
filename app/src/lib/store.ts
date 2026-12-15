@@ -5,7 +5,7 @@ import { parseTrainTicket, TRAIN_V } from './ingest/trains';
 import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem, UpdateEntry, EventTicket } from './types';
 import { STATUS_RANK } from './ingest/orders';
 import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice, clearBase, clearPendingLink, type SyncConfig } from './sync';
-import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
+import { itemCount, createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
 import { demoVault } from './demo';
 import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, confirmedBooking, bookedVia, engineEntity, type IngestResult, type IngestContext } from './ingest/pipeline';
 import { convertEntity, rereadAs } from './convert';
@@ -21,6 +21,7 @@ import { senderDomain, isPersonalMailDomain, addCycle } from './ingest/extract';
 import { cleanSharedText } from './share';
 import { scheduleAll } from './notify';
 import { fetchNavs, fetchPrevNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
+import { findLeftovers, mergeMissing, readFile, sniff } from './recover';
 import { addTransactions, applyStatement, uniqueTxns, txnKey, type Txn } from './holdings';
 
 type Phase = 'loading' | 'welcome' | 'locked' | 'ready';
@@ -85,6 +86,7 @@ interface State {
   /** Once a day after market close (8 pm IST), when the app is opened. */
   dailyPrices(): Promise<void>;
   rereadTickets(): Promise<void>;
+  recoverLeftovers(auto?: boolean): Promise<{ items: number; files: number } | undefined>;
   updateTripFromFile(tripId: string, file: File): Promise<boolean>;
   /** Check locked-screen reminder delivery with the relay and repair it if broken. */
   repairPush(force?: boolean): Promise<string | undefined>;
@@ -568,6 +570,7 @@ export const useStore = create<State>((set, get) => ({
     setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
     setTimeout(() => get().repairPush().catch(() => {}), 3000);
     setTimeout(() => get().syncDevices().catch(() => {}), 800);
+    setTimeout(() => get().recoverLeftovers(true).then(r => { if (r?.items) get().toast(`Recovered ${r.items} items from your phone`, 'ok'); }).catch(() => {}), 4000);
     settleLater(get);
     return true as const;
   },
@@ -590,6 +593,7 @@ export const useStore = create<State>((set, get) => ({
       setTimeout(() => get().syncAll(true).catch(() => {}), 400);
       setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
       setTimeout(() => get().rereadTickets().catch(() => {}), 2500);
+      setTimeout(() => get().recoverLeftovers(true).then(r => { if (r?.items) get().toast(`Recovered ${r.items} items from your phone`, 'ok'); }).catch(() => {}), 4000);
       settleLater(get);
       setTimeout(() => get().repairPush().catch(() => {}), 3000);
       setTimeout(() => get().syncDevices().catch(() => {}), 800);
@@ -1090,6 +1094,49 @@ export const useStore = create<State>((set, get) => ({
 
   /** Trips keep their ticket PDFs (encrypted). When the ticket reader improves, read them again
    *  on this phone so older trips get every detail (per-flight PNR, baggage, e-tickets). */
+  async recoverLeftovers(auto) {
+    const { dek, data } = get();
+    if (!dek || get().phase !== 'ready' || data.settings.demo) return undefined;
+    const mine = session;
+    const left = await findLeftovers(dek, data);
+    if (!left.copy && !left.files.length) return undefined;
+    // On its own only when the data has clearly been lost (files of a full vault, almost nothing in it),
+    // so files of items you deleted on purpose don't come back. From Settings it always runs.
+    if (auto && !left.copy && !(left.files.length >= 3 && itemCount(data) < Math.max(15, left.files.length))) return undefined;
+    let items = 0;
+    if (left.copy) await get().update(d => { items += mergeMissing(d, left.copy!); });
+    let files = 0;
+    for (const id of left.files) {
+      if (mine !== session) return undefined;
+      const bytes = await readFile(dek, id);
+      if (!bytes) { await get().update(d => { d.recovered = [...(d.recovered ?? []), id]; }); continue; }
+      const { ext, mime } = sniff(bytes);
+      const name = `Recovered file ${files + 1}.${ext}`;
+      let r: IngestResult | undefined;
+      if (ext === 'pdf' || ext === 'xlsx') {
+        r = await ingestFile({ name, type: mime, bytes }, { channel: 'share', identity: get().data.identity, senders: get().data.senders, seen: new Set(get().data.seenMessageIds), saveBlob: blobSaver(dek) }).catch(() => undefined);
+      }
+      if (mine !== session) return undefined;
+      await get().update(d => {
+        const found = r ? r.items.filter(p => !p.locked).length + r.autoCommit.length : 0;
+        if (r) {
+          // These were yours already: what is recognised is filed straight back, not sent to Review.
+          for (const p of [...r.autoCommit, ...r.items.filter(p => !p.locked)]) { p.source = { ...p.source, sender: 'Recovered from this phone' }; const c = commit(d, p); if (c) items++; }
+          for (const p of r.items.filter(p => p.locked)) d.pending.unshift(p);
+        }
+        // Not recognised (a photo of an ID, a ticket QR, a document): kept as a note with the file.
+        if (!found) {
+          d.notes.unshift({ id: randomId(), createdAt: new Date().toISOString(), title: ext === 'pdf' ? 'Recovered document' : ext === 'bin' ? 'Recovered file' : 'Recovered photo', body: '', files: [{ blobId: id, name, mime }], source: { channel: 'share', sender: 'Recovered from this phone' } } as any);
+          items++;
+        }
+        d.recovered = [...(d.recovered ?? []), id];
+      });
+      files++;
+    }
+    if (items || files) await get().update(d => { addUpdate(d, { kind: 'new', route: 'today', title: `Recovered ${items} item${items === 1 ? '' : 's'} from what was left on this phone`, detail: files ? `${files} file${files === 1 ? '' : 's'} read again` : undefined }); });
+    return { items, files };
+  },
+
   async rereadTickets() {
     const dek = get().dek;
     if (!dek) return;

@@ -153,6 +153,7 @@ export function Settings() {
         <Button full variant="secondary" onClick={async () => { const b = await exportVaultFile(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `navras-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); }}><Download size={16} /> Export encrypted backup</Button>
         <Button full variant="ghost" onClick={() => fileRef.current?.click()}><Upload size={16} /> Restore from backup</Button>
         <RestorePoints />
+        <Button full variant="ghost" onClick={async () => { toast('Looking for files left on this phone…'); const r = await useStore.getState().recoverLeftovers(); toast(r ? `Recovered ${r.items} items (${r.files} files read again)` : 'Nothing left over to recover'); }}><Upload size={16} /> Recover files left on this phone</Button>
         <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; try { await importVaultFile(await f.text()); toast('Backup restored. Unlock it with that backup’s passcode.'); lock(true); } catch (err: any) { toast(err.message, 'err'); } }} />
       </Card>
       </Group>
