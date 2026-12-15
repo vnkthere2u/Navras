@@ -12,13 +12,15 @@ import { otpFirewall, isForwardingVerification, extractVerification, redactCodes
 import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
 import { ldToOrder, STATUS_LABEL } from './orders';
 import { knownSender } from './knownSenders';
-import { extractGeneric, senderDomain, senderName, classify, normalizeGlyphs, isPersonalMailDomain } from './extract';
+import { extractGeneric, senderDomain, senderName, classify, normalizeGlyphs, isPersonalMailDomain, institutionOf } from './extract';
 import { extractPdfText, type PdfCell } from './pdf';
 import { readLayout } from './layout';
 import { readPasswordRule, ruleCandidates } from './pwrule';
 import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } from './invest';
 import { parseIcs, birthdayName } from './ics';
 import { parseCalendar, type ParsedCalendar } from '../calendar';
+import { type EngineReader, type EngineResult, NOISE, NOISE_LABEL, checkResult, requiredFor, reasonText } from '../engine';
+import { fmtMoney } from '../money';
 import { parseVcf } from './vcf';
 import { readXlsx, readCsv, holdingsFromSheets, asOfFromSheets } from './sheet';
 import { randomId, sha256Hex } from '../crypto';
@@ -32,6 +34,8 @@ export interface IngestContext {
   sample?: boolean;
   /** Persist a locked PDF (encrypted) so the user can unlock it later. Returns a blob id. */
   saveBlob?: (bytes: Uint8Array) => Promise<string>;
+  /** Navras's reading engine (through the relay). Without it, the built-in readers work alone. */
+  read?: EngineReader;
 }
 
 export interface IngestResult {
@@ -149,22 +153,35 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   //    remembered password, then the usual Indian statement patterns.
   const pdfNotes: string[] = [];
   const pdfTexts: string[] = [];
+  const pdfNamed: { name: string; text: string }[] = [];
+  let engineRule: ReturnType<typeof readPasswordRule> | null | undefined;   // asked of the engine once, when a PDF stays locked
   const rule = readPasswordRule(`${m.text}\n${m.html ? m.html.replace(/<[^>]+>/g, ' ') : ''}`);
   for (const a of m.attachments) {
     if (!/pdf/i.test(a.mimeType) && !/\.pdf$/i.test(a.filename)) continue;
     try {
       const extra = [...ruleCandidates(rule, ctx.identity), ...(profile?.pdfPassword ? [profile.pdfPassword] : [])];
-      const pdf = await extractPdfText(a.content, ctx.identity, profile?.pdfPasswordPattern ? [profile.pdfPasswordPattern] : undefined, extra);
+      let pdf = await extractPdfText(a.content, ctx.identity, profile?.pdfPasswordPattern ? [profile.pdfPasswordPattern] : undefined, extra);
+      // Still locked: ask the engine how this bank makes the password (from the email's own words).
+      if (pdf.locked && ctx.read && engineRule === undefined) {
+        const r = await ctx.read({ from: m.from, subject: m.subject, date: m.date, text: (m.text.length > 200 || !m.html ? m.text : htmlToText(m.html)).slice(0, 6000) }).catch(() => undefined);
+        engineRule = r?.password_rule ? readPasswordRule(`password: ${r.password_rule}`) ?? null : null;
+      }
+      if (pdf.locked && engineRule) {
+        const more = ruleCandidates(engineRule, ctx.identity).filter(x => !extra.includes(x));
+        if (more.length) pdf = await extractPdfText(a.content, ctx.identity, undefined, more);
+      }
+      const usedRule = engineRule ?? rule;
       if (pdf.locked) {
         (res.lockedPdf ??= []).push({ sender: domain, filename: a.filename });
         const blobId = ctx.saveBlob ? await ctx.saveBlob(a.content) : '';
         const section = forced ?? classify(m.subject, m.text).section;
-        push(section, `Locked PDF from ${senderName(m.from)}: ${a.filename}`, 0.5, 'locked', { filename: a.filename }, { locked: { blobId, filename: a.filename, sender: domain, rule: rule?.describe, ruleJson: rule ? JSON.stringify(rule) : undefined, tried: extra.length } });
+        push(section, `Locked PDF from ${senderName(m.from)}: ${a.filename}`, 0.5, 'locked', { filename: a.filename }, { locked: { blobId, filename: a.filename, sender: domain, rule: usedRule?.describe, ruleJson: usedRule ? JSON.stringify(usedRule) : undefined, tried: extra.length } });
         continue;
       }
       if (pdf.passwordPattern || pdf.usedPassword) res.learnedPassword = { sender: domain, pattern: pdf.passwordPattern };
       pdf.text = normalizeGlyphs(pdf.text);
       pdfTexts.push(pdf.text);
+      pdfNamed.push({ name: a.filename || 'document.pdf', text: pdf.text });
       const before = drafts.length;
       ingestDocumentText(pdf.text, m.from, m.subject, push, m.date, forced, pdf.cells);
       for (const d of drafts.slice(before)) {
@@ -259,10 +276,30 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     }
   }
 
+  // 2d. Navras's engine reads the whole mail (body + unlocked PDFs) and says what it is. Its answer is
+  //     checked against the text (engine.ts) before it is used. Readers that are exact for their
+  //     formats (flight/train tickets, fund statements, calendar) keep the final word.
+  let engineAuto: boolean | undefined;
+  const strong = drafts.some(d => (d.entity.type === 'trip' && d.entity.data.legs?.length) || d.entity.type === 'holding');
+  if (ctx.read && !strong && !drafts.some(d => d.locked) && !laterCal) {
+    const body = m.text.length > 200 || !m.html ? m.text : htmlToText(m.html);
+    const files = m.attachments.filter(a => !/\.(ics|vcs)$/i.test(a.filename) && !/calendar/i.test(a.mimeType));
+    const er = await ctx.read({
+      from: m.from, subject: m.subject, date: m.date, text: body,
+      attachments: files.map(a => ({ name: a.filename || a.mimeType, text: pdfNamed.find(p => p.name === a.filename)?.text ?? '' })),
+      hint: profile?.section ? `the person files mail from this sender under ${profile.section}` : undefined
+    }).catch(() => undefined);
+    if (er) {
+      const decided = await useEngine(er, { m, body, files, drafts, push, source, ctx, res, profile, muted, pdfTexts });
+      if (decided === 'done') return;
+      if (decided === 'auto' || decided === 'review') engineAuto = decided === 'auto';
+    }
+  }
+
   if (laterCal && drafts.length === 0) { (res.calendars ??= []).push(...laterCal.map(cal => ({ cal, source: { ...source, channel: 'calendar' as const } }))); return; }
 
   // 3. Body text
-  if (drafts.length === 0) {
+  if (drafts.length === 0 && engineAuto === undefined) {
     const section = forced ?? classify(m.subject, m.text).section;
     if (section === 'investments') {
       const h = parseInvestmentEmail(m.subject, m.text);
@@ -283,9 +320,99 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   // (ignoring a travel site's offers must not hide your actual ticket).
   const booking = drafts.some(d => d.entity.type === 'trip' && d.entity.data.legs?.length);
   if (muted && !booking) { res.ignored++; (res.ignoredItems ??= []).push(...drafts.filter(d => !d.locked)); return; }
+  if (engineAuto !== undefined) { (engineAuto ? res.autoCommit : res.items).push(...drafts); return; }
   if (drafts.length && drafts.every(confirmedBooking)) res.autoCommit.push(...drafts);
   else if (profile?.decision === 'track' && drafts.every(d => !d.locked && !(d.missing?.length))) res.autoCommit.push(...drafts);
   else res.items.push(...drafts);
+}
+
+const CYCLE: Record<string, 'weekly' | 'monthly' | 'quarterly' | 'yearly'> = { weekly: 'weekly', monthly: 'monthly', quarterly: 'quarterly', yearly: 'yearly', annual: 'yearly', annually: 'yearly' };
+const BILL_CAT: Record<string, string> = { utility: 'utility', telecom: 'utility', internet: 'utility', rent: 'rent', education: 'education', tax: 'tax', insurance: 'insurance', loan: 'loan' };
+const ORDER_ST = ['ordered', 'shipped', 'out_for_delivery', 'delivered', 'cancelled', 'returned', 'refunded'];
+const nonNull = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
+
+/** The engine's (checked) answer as a Navras item. */
+export function engineEntity(kind: EngineResult['kind'], r: EngineResult, from: string | undefined, full: string, date?: string, subject = ''): { type: EntityType; section: SectionId; data: Record<string, unknown>; summary: string } | undefined {
+  if (!['card_statement', 'bill', 'subscription', 'payment_receipt', 'order'].includes(kind)) return undefined;
+  const company = (kind === 'card_statement' ? institutionOf(from, full) : undefined) ?? r.company ?? senderName(from);
+  const cur = r.currency;
+  const m = { date, subject };
+  let type: EntityType, section: SectionId, data: Record<string, unknown>, summary: string;
+  if (kind === 'card_statement') {
+    type = 'card'; section = 'money';
+    data = nonNull({ kind: 'credit_card', institution: company, last4: r.card_last4, currency: cur, outstanding: r.total_due, minDue: r.minimum_due, dueDate: r.due_date, statementDate: r.statement_date, limit: r.credit_limit });
+    summary = `${company} card${r.card_last4 ? ` ••${r.card_last4}` : ''}${r.total_due != null ? ` · ${fmtMoney(r.total_due, cur ?? 'INR')} due${r.due_date ? ` by ${r.due_date}` : ''}` : ' statement'}`;
+  } else if (kind === 'subscription') {
+    type = 'subscription'; section = 'subscriptions';
+    const cycle = CYCLE[(r.cycle ?? '').toLowerCase()] ?? 'monthly';
+    data = nonNull({ merchant: company, plan: r.plan, amount: r.amount, currency: cur, cycle, lastCharged: m.date?.slice(0, 10), validTill: r.valid_till, renewsOn: r.valid_till, active: true });
+    summary = `${company} subscription${r.amount != null ? ` · ${fmtMoney(r.amount, cur ?? 'INR')}` : ''}`;
+  } else if (kind === 'order') {
+    type = 'order'; section = 'orders';
+    const st = ORDER_ST.includes(r.order_status ?? '') ? r.order_status : 'ordered';
+    const at = m.date ?? new Date().toISOString();
+    data = nonNull({ merchant: company, items: r.items ?? m.subject, status: st, statusAt: at, orderId: r.order_id, expected: r.expected_delivery, amount: r.amount, currency: cur, history: [{ status: st, at }] });
+    summary = `${company}: ${r.items ?? m.subject}`;
+  } else {
+    type = 'bill'; section = 'bills';
+    const paid = kind === 'payment_receipt' || !!r.paid;
+    data = nonNull({ payee: company, category: BILL_CAT[(r.category ?? '').toLowerCase()] ?? 'other', amount: r.amount ?? r.total_due, currency: cur, dueDate: r.due_date, paid: paid || undefined, reference: r.reference, recurring: CYCLE[(r.cycle ?? '').toLowerCase()] ?? 'none' });
+    summary = `${company}${(r.amount ?? r.total_due) != null ? ` · ${fmtMoney((r.amount ?? r.total_due)!, cur ?? 'INR')}${paid ? ' paid' : r.due_date ? ` due ${r.due_date}` : ''}` : ''}`;
+  }
+  return { type, section, data, summary };
+}
+
+/** Act on the engine's answer. 'done' = handled here (filed away or saved); 'auto' / 'review' = the
+ *  mail's one draft is now in `drafts`, to be filed automatically or to wait in Review; undefined =
+ *  the built-in readers carry on as before. */
+async function useEngine(er: EngineResult, x: {
+  m: ParsedMail; body: string; files: ParsedMail['attachments']; drafts: PendingItem[]; push: Push; source: SourceRef; ctx: IngestContext; res: IngestResult;
+  profile?: SenderProfile; muted: boolean; pdfTexts: string[];
+}): Promise<'done' | 'auto' | 'review' | undefined> {
+  const { m, drafts, source, ctx, res, profile } = x;
+  const tracked = profile?.decision === 'track';
+  const hasDocs = x.files.some(a => /pdf|image\//i.test(a.mimeType) || /\.(pdf|jpe?g|png|heic)$/i.test(a.filename));
+  const kind = er.kind === 'personal' && hasDocs ? 'personal_document' : er.kind;
+
+  // Promotions, newsletters, chat, security mail: kept out of sight (Review → Ignored, 90 days).
+  if (NOISE.includes(kind) && er.confidence >= 0.6 && !tracked && !drafts.some(d => d.entity.type === 'order')) {
+    res.ignored++;
+    (res.ignoredItems ??= []).push({ id: randomId(), source, section: 'notes', summary: `${NOISE_LABEL[kind] ?? 'Filed away'}: ${m.subject || '(no subject)'}`, confidence: er.confidence, entity: { type: 'note', data: { title: m.subject || 'Email', body: er.summary ?? '' } }, note: 'Filed away automatically' });
+    res.log.push(`${NOISE_LABEL[kind] ?? 'Filed away'} filed away`);
+    return 'done';
+  }
+
+  // Documents someone sent themselves or the family: kept as a note with the files (encrypted).
+  if (kind === 'personal_document') {
+    const files: { blobId: string; name: string; mime: string }[] = [];
+    if (ctx.saveBlob) for (const a of x.files) if (a.content.length <= 15e6 && (/pdf|image\//i.test(a.mimeType) || /\.(pdf|jpe?g|png|heic)$/i.test(a.filename)))
+      files.push({ blobId: await ctx.saveBlob(a.content), name: a.filename || 'document', mime: a.mimeType || 'application/octet-stream' });
+    const title = er.title || m.subject || 'Documents';
+    res.autoCommit.push({ id: randomId(), source, section: 'notes', summary: title, confidence: 0.9, entity: { type: 'note', data: { title, body: [er.summary, `From ${senderName(m.from)}${files.length ? ` · ${files.length} file${files.length > 1 ? 's' : ''}` : ''}`].filter(Boolean).join('\n'), files: files.length ? files : undefined } } });
+    return 'done';
+  }
+
+  if (!['card_statement', 'bill', 'subscription', 'payment_receipt', 'order'].includes(kind)) return undefined;
+  const full = [m.subject, x.body, ...x.pdfTexts].join('\n');
+  const c = checkResult(er, full);
+  const { type, section, data, summary } = engineEntity(kind, c.result, m.from, full, m.date, m.subject)!;
+  const company = (data.institution ?? data.payee ?? data.merchant) as string | undefined;
+  const r = c.result;
+  // The built-in reader's answer for the same mail: kept where it is complete (it is exact for the
+  // formats it knows); the engine fills its gaps and corrects its category.
+  const det = drafts.find(d => d.entity.type === type && !d.locked);
+  if (det && type === 'order') return undefined;
+  const detDone = det && !(det.missing?.length);
+  const merged = detDone ? { ...data, ...nonNull(det!.entity.data) } : { ...(det ? nonNull(det.entity.data) : {}), ...data };
+  const need = requiredFor(kind, { ...r, total_due: merged.outstanding as number ?? r.total_due, amount: (merged.amount as number) ?? r.amount, due_date: (merged.dueDate as string) ?? r.due_date, company });
+  const missing = type === 'card' ? (['outstanding', 'dueDate'] as const).filter(k => merged[k] == null && !(k === 'dueDate' && merged.outstanding === 0))
+    : type === 'bill' ? (['amount', 'dueDate'] as const).filter(k => merged[k] == null && !(k === 'dueDate' && merged.paid))
+    : type === 'subscription' ? (['amount'] as const).filter(k => merged[k] == null) : [];
+  const ok = !missing.length && !c.problems.length && er.confidence >= 0.7;
+  const docText = full.slice(0, 8000);
+  drafts.length = 0;
+  x.push(section, er.title && type !== 'order' ? `${summary}` : summary, ok ? 0.92 : 0.6, type, merged, { missing: [...missing], docText, note: ok ? undefined : reasonText(c, need) || undefined });
+  return ok ? 'auto' : 'review';
 }
 
 /** A booking read in full (flights + an airline/booking reference): it goes straight to Travel —

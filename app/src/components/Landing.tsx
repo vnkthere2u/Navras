@@ -41,28 +41,42 @@ function Reveal({ children, className, delay = 0 }: { children: React.ReactNode;
 const Kicker = ({ children, light }: { children: React.ReactNode; light?: boolean }) =>
   <div className={clsx('mb-3 text-[11.5px] font-bold uppercase tracking-[.16em]', light ? 'text-[#F3D9A4]' : 'text-[#8A5A12]')}>{children}</div>;
 
-/** Safer by design: what a typical AI assistant app needs vs what Navras needs. Claims kept factual. */
+/** Navras vs AI personal agents, parameter by parameter. Claims kept factual (see the note under the table). */
 const COMPARE: { topic: string; them: string; us: string }[] = [
-  { topic: 'Your inbox', them: 'An AI reads your whole inbox to learn about you', us: 'Looks only for bills, statements, receipts and bookings. Or forward just what you choose.' },
-  { topic: 'Passwords & OTPs', them: 'OTP and password-reset mails are part of what it reads', us: 'Never asks for a password. OTP and login mails are skipped, and destroyed if one slips through.' },
-  { topic: 'Where it’s read', them: 'On the company’s cloud servers', us: 'On your phone. Stored data is locked with your key.' },
-  { topic: 'Acting as you', them: 'Can send emails, buy and book in your name', us: 'Can’t pay, buy, log in or delete mail. It only ever sends to your own Navras address.' },
-  { topic: 'AI training & ads', them: 'Your chats often train models; many are ad-funded', us: 'No cloud AI, no training on your data, no ads, no trackers.' },
-  { topic: 'If servers are hacked', them: 'Your data, and access to your inbox, can be exposed', us: 'Only locked data. The keys never leave your phone.' }
+  { topic: 'What it sees', them: 'Your whole inbox, often your calendar, chats and files too', us: 'Only bills, statements, receipts, bookings and orders' },
+  { topic: 'Where your life is kept', them: 'On the company’s cloud', us: 'On your phone, locked with your passcode' },
+  { topic: 'Without internet', them: 'Stops working', us: 'Everything you’ve saved opens, even in airplane mode' },
+  { topic: 'Passwords & OTPs', them: 'Login and OTP mails are part of what it reads', us: 'Never asks for a password. OTP and login mails are destroyed unread' },
+  { topic: 'Acting in your name', them: 'Can send emails, buy and book for you', us: 'Can’t pay, buy, log in, reply or delete mail' },
+  { topic: 'Who else gets your data', them: 'Outside AI companies process it; it may train their models', us: 'No outside company. Nothing is used for training' },
+  { topic: 'If its servers are breached', them: 'Your inbox history and connected accounts can be exposed', us: 'Only locked data. The key stays on your phone' },
+  { topic: 'Ads & trackers', them: 'Many are ad-funded or collect usage data', us: 'No ads, no data selling' },
+  { topic: 'Price', them: 'Usually a monthly subscription', us: 'Free' }
 ];
+
+/** Plain answers for the curious, collapsed at the end of the page. */
+const HOW: { q: string; a: string }[] = [
+  { q: 'How do I know my data isn’t in the cloud?', a: 'Turn on airplane mode and open Navras: your cards, bills, trips, notes and documents are all there. They live on your phone, encrypted with a key made from your passcode. Without the passcode nobody can open them, including us, and we can’t reset it for you.' },
+  { q: 'What happens to an email when it arrives?', a: 'Your Navras address receives it. Navras’s own reading engine reads it once, in memory, on Navras’s servers, to work out what it is (a statement, a bill, a booking or just a promotion) and to pull out the bank, amount and due date. The email is then locked with a key that only your phone has, and nothing readable is kept. Your phone collects it, checks every figure against the email itself, files it, and the server copy is deleted.' },
+  { q: 'Does an outside AI company see my mail?', a: 'No. The reading engine runs on Navras’s own servers. No outside company receives your mail, nobody reads it, and it is never used to train anything.' },
+  { q: 'What about passwords, OTPs and locked statements?', a: 'Navras never asks for your bank or email password. Login and OTP emails are destroyed unread. Statement PDFs that banks lock with simple codes (like your name and date of birth) are opened on your phone, using details that never leave it.' },
+  { q: 'What does one-tap Gmail setup allow?', a: 'A small Navras script runs inside your own Google account. It looks only for statements, bills, receipts, bookings and orders (never Promotions or Social) and sends copies to your private Navras address. It can’t delete or change mail. Disconnect from Navras at any time; that also removes its access.' },
+  { q: 'Can I check the code?', a: 'Yes. Navras’s code is public on GitHub, so anyone can see exactly what it does.' }
+];
+
 
 export function SaferByDesign() {
   return (
     <section className="relative z-10 mx-auto max-w-6xl px-5 pt-12 sm:pt-16">
       <Reveal className="mx-auto max-w-2xl text-center">
-        <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#E3EFE0] px-3 py-1 text-[12px] font-bold text-[#2F6B2A]"><ShieldCheck size={14} /> Safer by design</div>
-        <h2 className="display text-[28px] font-extrabold leading-tight sm:text-[38px]">Other AI assistants take your whole inbox. Navras doesn’t.</h2>
-        <p className="mt-3 text-[15px] leading-relaxed text-[#4a433b]">Most AI personal assistants run your entire inbox through their cloud and can act in your name. Navras only picks out the bills and receipts, and reads them on your phone, so there is far less that can go wrong.</p>
+        <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-[#E3EFE0] px-3 py-1 text-[12px] font-bold text-[#2F6B2A]"><ShieldCheck size={14} /> Navras vs AI personal agents</div>
+        <h2 className="display text-[28px] font-extrabold leading-tight sm:text-[38px]">They take your whole inbox. Navras takes only what matters.</h2>
+        <p className="mt-3 text-[15px] leading-relaxed text-[#4a433b]">The same help with bills, cards and trips, without handing your life to someone else’s cloud.</p>
       </Reveal>
       <Reveal delay={80} className="mt-7 overflow-hidden rounded-[24px] bg-white shadow-[0_18px_40px_-30px_rgba(60,40,20,.6)] ring-1 ring-[#191714]/[.06]">
         <div className="grid grid-cols-[1fr_1fr] text-[11.5px] font-bold uppercase tracking-[.1em] sm:grid-cols-[170px_1fr_1fr]">
           <div className="hidden px-4 py-3 text-[#9A9184] sm:block" />
-          <div className="bg-[#F6F1EC] px-4 py-3 text-[#8A7F70]">Typical AI assistant</div>
+          <div className="bg-[#F6F1EC] px-4 py-3 text-[#8A7F70]">AI personal agents</div>
           <div className="bg-[#191714] px-4 py-3 text-[#F3D9A4]">Navras</div>
         </div>
         {COMPARE.map(r => (
@@ -76,7 +90,7 @@ export function SaferByDesign() {
           </div>
         ))}
       </Reveal>
-      <p className="mt-3 text-center text-[11.5px] text-[#9A9184]">Comparison with how AI assistants that connect to your whole email account commonly work. Features and settings vary by app.</p>
+      <p className="mt-3 text-center text-[11.5px] text-[#9A9184]">Compared with how AI agents that connect to your whole email account commonly work. Features and settings vary by app.</p>
     </section>
   );
 }
@@ -132,7 +146,7 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
           </p>
           <div className="mt-6">{ctas()}</div>
           <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1.5 text-[12px] font-semibold text-[#6E675D]">
-            {['Free', 'No passwords or OTPs', 'Read on your phone', 'One-tap Gmail setup'].map(x => <span key={x} className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-[#2F6B2A]" />{x}</span>)}
+            {['Free', 'No passwords or OTPs', 'Works in airplane mode', 'One-tap Gmail setup'].map(x => <span key={x} className="flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-[#2F6B2A]" />{x}</span>)}
           </div>
         </div>
       </section>
@@ -227,15 +241,15 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
         <div className="relative mx-auto max-w-6xl px-5">
           <Reveal className="max-w-2xl">
             <Kicker light>Your safety comes first</Kicker>
-            <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[40px]">Nothing readable ever leaves your phone.</h2>
-            <p className="mt-3 text-[15px] leading-relaxed text-white/70">No readable cloud copy of your life, and nobody at Navras who can open your data.</p>
+            <h2 className="display text-[30px] font-extrabold leading-tight sm:text-[40px]">Your data is your business, not ours.</h2>
+            <p className="mt-3 text-[15px] leading-relaxed text-white/70">Switch on airplane mode and open Navras: everything is still there. That’s because it lives on your phone, not in someone’s cloud.</p>
           </Reveal>
           <div className="mt-8 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
             {[
-              { icon: Smartphone, t: 'Lives on your phone', d: 'Encrypted with your passcode. Without it, nobody can read it, not even us.' },
-              { icon: KeyRound, t: 'No passwords, no OTPs', d: 'Only bills, tickets and statements come in. Login and OTP mails are skipped, and destroyed if one slips through.' },
-              { icon: Lock, t: 'Sealed on arrival', d: 'Forwarded mail is locked to your phone’s key, collected, then deleted from the relay.' },
-              { icon: Ban, t: 'No ads, no trackers', d: 'No analytics, no cloud AI, no selling data. Information only: no payments, no advice.' }
+              { icon: Smartphone, t: 'Works in airplane mode', d: 'Your cards, bills and papers live on your phone, locked with your passcode.' },
+              { icon: KeyRound, t: 'No passwords, no OTPs', d: 'We never ask for one. Login and OTP mails are destroyed unread.' },
+              { icon: Lock, t: 'Nobody can read it', d: 'Not us, not anyone. Without your passcode it’s just locked data.' },
+              { icon: Ban, t: 'No ads, no selling', d: 'No outside company sees your mail. Information only: no payments, no advice.' }
             ].map(({ icon: Icon, t, d }, i) => (
               <Reveal key={t} delay={i * 70} className="rounded-[20px] bg-white/[.06] p-4 ring-1 ring-white/10">
                 <Icon size={20} strokeWidth={1.7} className="text-[#F3D9A4]" />
@@ -256,7 +270,7 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
             {[
               { icon: Smartphone, t: 'Install', d: 'Add Navras to your home screen.' },
               { icon: Mail, t: 'Connect Gmail', d: 'One tap. No password.' },
-              { icon: Wand2, t: 'Relax', d: 'It learns your senders in a week, then runs itself.' }
+              { icon: Wand2, t: 'Relax', d: 'Bills and statements file themselves from day one.' }
             ].map(({ icon: Icon, t, d }, i) => (
               <div key={t} className="flex items-center gap-3 rounded-[18px] bg-white p-3.5 ring-1 ring-[#191714]/[.06]">
                 <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#F3D9A4]"><Icon size={18} /></span>
@@ -268,6 +282,15 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
           <div className="mt-5 flex flex-col items-center gap-1.5 text-[13px] font-semibold">
             <button onClick={onLink} className="underline">Already use Navras on another device? Link this one</button>
             <button onClick={onPasteShare} className="text-[#6E675D] underline">Someone sent you a Navras link? Paste it</button>
+          </div>
+          <div className="mx-auto mt-10 max-w-3xl text-left">
+            <div className="mb-2 text-center text-[12px] font-bold uppercase tracking-[.14em] text-[#8A7F70]">For the curious</div>
+            {HOW.map(h => (
+              <details key={h.q} className="group border-t border-[#191714]/10 py-3 last:border-b">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-3 text-[14px] font-bold [&::-webkit-details-marker]:hidden">{h.q}<ChevronDown size={16} className="shrink-0 text-[#9A9184] transition-transform group-open:rotate-180" /></summary>
+                <p className="mt-2 text-[13.5px] leading-relaxed text-[#4a433b]">{h.a}</p>
+              </details>
+            ))}
           </div>
           <p className="mt-6 text-[11.5px] text-[#9A9184]">Shows information only. No investment advice and no payments. Examples use sample data.</p>
           <p className="mt-2 text-[11px] tracking-wide text-[#191714]/25">Created by Vinayak</p>

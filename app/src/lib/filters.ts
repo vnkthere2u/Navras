@@ -18,24 +18,26 @@ export const EXCLUDE_TERMS = [
 
 // Exclusions apply to the SUBJECT only: many statements and order mails carry body warnings like
 // "we never ask for your OTP". Real OTP mails that slip through are destroyed on the phone.
+/** Gmail's own Promotions / Social / Forums tabs never hold statements or bills: never forwarded. */
+export const NOT_BULK = ' -category:promotions -category:social -category:forums';
 const subjectExclusions = () => `-subject:(${EXCLUDE_TERMS.join(' OR ')})`;
 
 export function gmailQuery(ignoredSenders: string[] = []): string {
   const ex = subjectExclusions();
   const ign = ignoredSenders.length ? ` -from:(${ignoredSenders.join(' OR ')})` : '';
-  return `{${INTENT_TERMS.join(' ')}} ${ex}${ign}`;
+  return `{${INTENT_TERMS.join(' ')}} ${ex}${NOT_BULK}${ign}`;
 }
 
 /** Shipment updates often include a delivery OTP, so this rule only excludes account-login mail. */
 export function gmailOrdersQuery(ignoredSenders: string[] = []): string {
   const ign = ignoredSenders.length ? ` -from:(${ignoredSenders.join(' OR ')})` : '';
-  return `{"out for delivery" delivered shipped dispatched shipment "on its way" "on the way" "order placed" "arriving today" "your order" "your package"} -subject:("sign-in" OR "sign in" OR password OR "verification code" OR "login code" OR "new device")${ign}`;
+  return `{"out for delivery" delivered shipped dispatched shipment "on its way" "on the way" "order placed" "arriving today" "your order" "your package"} -subject:("sign-in" OR "sign in" OR password OR "verification code" OR "login code" OR "new device")${NOT_BULK}${ign}`;
 }
 
 export function gmailPdfQuery(ignoredSenders: string[] = []): string {
   const ex = subjectExclusions();
   const ign = ignoredSenders.length ? ` -from:(${ignoredSenders.join(' OR ')})` : '';
-  return `has:attachment filename:pdf ${ex}${ign}`;
+  return `has:attachment filename:pdf ${ex}${NOT_BULK}${ign}`;
 }
 
 const xmlEsc = (s: string) => s.replace(/&/g, '&amp;').replace(/'/g, '&apos;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');

@@ -293,6 +293,7 @@ export interface Note extends Base {
   repeat?: Repeat;            // reminder repeats (rent, SIP, quarterly tax…)
   until?: string;             // last date a repeating reminder runs (optional)
   before?: number[];          // also remind this many days before (e.g. [3, 1])
+  files?: { blobId: string; name: string; mime: string }[];   // documents kept from an email (encrypted)
 }
 
 export interface SenderProfile {
@@ -314,6 +315,7 @@ export interface PendingItem {
   docText?: string;           // text read from the attached PDF (kept only while in Review, to check what was read)
   note?: string;              // what happened while reading (e.g. the attached PDF couldn't be read)
   locked?: { blobId: string; filename: string; sender: string; rule?: string; ruleJson?: string; tried?: number }; // password-protected PDF waiting for the user
+  checked?: boolean;          // already re-read by Navras's engine (Review clean-up)
 }
 
 export type EntityType = 'card' | 'bill' | 'subscription' | 'holding' | 'trip' | 'person' | 'note' | 'order' | 'locked';

@@ -1,0 +1,91 @@
+// Navras's reading engine: an open-weight model (Apache 2.0) run on Navras's own Cloudflare account.
+// It reads one email (or the text the phone unlocked from a statement PDF) in memory and answers
+// with a fixed JSON form. Nothing it reads is stored or logged; the phone checks every answer
+// against the text before anything is filed.
+
+export const ENGINE_MODEL = '@cf/mistralai/mistral-small-3.1-24b-instruct';
+const MAX_INPUT = 16000;           // characters of mail text sent to the model
+
+export const KINDS = ['card_statement', 'bill', 'subscription', 'payment_receipt', 'order', 'travel', 'investment', 'insurance', 'loan', 'bank_statement',
+  'personal_document', 'personal', 'promotion', 'newsletter', 'security_alert', 'other'] as const;
+
+export interface ReadInput { from?: string; subject?: string; date?: string; text: string; attachments?: { name: string; text?: string }[]; hint?: string }
+
+const SYSTEM = `You read one email for a personal finance and life-admin app and fill in a JSON form. Answer with JSON only.
+
+Pick "kind":
+- card_statement: a credit card statement (total amount due, minimum due, payment due date).
+- bill: something the person must pay (utility, phone, internet, rent, school fee, tax, insurance premium notice, loan EMI notice).
+- subscription: a recurring service they pay for (streaming, software, cloud, membership), including its renewal or receipt.
+- payment_receipt: confirmation that a payment was made or received (bill paid, card payment received) that is not a subscription.
+- order: an online purchase, shipment or delivery update.
+- travel: flight, train, bus, hotel or car booking or change.
+- investment: mutual fund, shares, demat, SIP, contract note, holdings statement.
+- insurance: an insurance policy document or renewal.
+- loan: a loan account statement or schedule.
+- bank_statement: a bank account statement (not a credit card).
+- personal_document: a personal email that carries documents to keep (IDs, certificates, contracts, records).
+- personal: any other personal or work message between people.
+- promotion: marketing, offers, discounts, sales, new products, rewards promotions, loan or card offers, surveys, "pre-approved".
+- newsletter: news, digests, blogs, community updates.
+- security_alert: login, OTP, password reset, new device, verification.
+- other: anything else.
+A bank sending an offer is "promotion", not a statement. A statement or bill that also contains offers is still the statement or bill.
+
+Copy values exactly as printed. Never guess: leave a field out if it is not in the text. Dates as YYYY-MM-DD. Amounts as plain numbers (no commas, no currency). currency as an ISO code (AED, INR, USD…), from the symbol or words in the text.
+
+Form:
+{"kind":"…","confidence":0.0-1.0,"company":"issuer, biller or merchant name","title":"short title a person would recognise, e.g. Emirates NBD credit card statement","summary":"one line with what matters",
+"currency":"","card_last4":"","total_due":0,"minimum_due":0,"due_date":"","statement_date":"","credit_limit":0,"available_limit":0,
+"amount":0,"paid":false,"category":"utility|telecom|internet|rent|education|tax|insurance|loan|other","reference":"account or consumer number",
+"plan":"","cycle":"monthly|quarterly|yearly|weekly","valid_till":"","order_id":"","items":"","order_status":"ordered|shipped|out_for_delivery|delivered|cancelled|returned|refunded",
+"expected_delivery":"","password_rule":"how the attached PDF's password is made, if the email says","evidence":{"field name":"the exact words in the text the value came from"}}`;
+
+const clip = (s: string | undefined, n: number) => (s ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').slice(0, n);
+
+export function buildPrompt(inp: ReadInput): string {
+  const atts = (inp.attachments ?? []).map(a => `--- attachment: ${clip(a.name, 120)}\n${clip(a.text, 9000)}`).join('\n');
+  const head = `From: ${clip(inp.from, 200)}\nSubject: ${clip(inp.subject, 300)}\nDate: ${clip(inp.date, 40)}\n${inp.hint ? `Known about this sender: ${clip(inp.hint, 300)}\n` : ''}`;
+  const body = clip(inp.text, 7000);
+  return `${head}\n${body}\n${atts}`.slice(0, MAX_INPUT);
+}
+
+/** First JSON object in the reply (models sometimes wrap it in prose or ``` fences). */
+export function parseReply(s: string): Record<string, unknown> | undefined {
+  const t = s.replace(/```(?:json)?/g, '');
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a < 0 || b <= a) return undefined;
+  try { const o = JSON.parse(t.slice(a, b + 1)); return o && typeof o === 'object' ? o : undefined; } catch { return undefined; }
+}
+
+/** Keep only known fields of the right type, so nothing odd reaches the phone. */
+export function clean(o: Record<string, unknown>): Record<string, unknown> {
+  const str = (v: unknown, n = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined);
+  const num = (v: unknown) => { const x = typeof v === 'string' ? Number(v.replace(/[^0-9.-]/g, '')) : v; return typeof x === 'number' && isFinite(x) && x !== 0 ? x : undefined; };
+  const date = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : undefined);
+  const kind = (KINDS as readonly string[]).includes(String(o.kind)) ? String(o.kind) : 'other';
+  const ev: Record<string, string> = {};
+  if (o.evidence && typeof o.evidence === 'object') for (const [k, v] of Object.entries(o.evidence as object).slice(0, 25)) if (typeof v === 'string') ev[k.slice(0, 40)] = v.slice(0, 200);
+  const out: Record<string, unknown> = {
+    kind, confidence: Math.max(0, Math.min(1, Number(o.confidence) || 0.5)),
+    company: str(o.company, 120), title: str(o.title, 140), summary: str(o.summary, 240), currency: str(o.currency, 3)?.toUpperCase(),
+    card_last4: str(o.card_last4, 4)?.replace(/\D/g, '') || undefined, total_due: num(o.total_due), minimum_due: num(o.minimum_due),
+    due_date: date(o.due_date), statement_date: date(o.statement_date), credit_limit: num(o.credit_limit), available_limit: num(o.available_limit),
+    amount: num(o.amount), paid: o.paid === true || undefined, category: str(o.category, 20), reference: str(o.reference, 60), plan: str(o.plan, 80),
+    cycle: str(o.cycle, 12), valid_till: date(o.valid_till), order_id: str(o.order_id, 60), items: str(o.items, 200), order_status: str(o.order_status, 20),
+    expected_delivery: date(o.expected_delivery), password_rule: str(o.password_rule, 400), evidence: Object.keys(ev).length ? ev : undefined
+  };
+  if (o.total_due === 0 || o.total_due === '0' || o.total_due === '0.00') out.total_due = 0;
+  for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];
+  return out;
+}
+
+export async function readWithEngine(ai: Ai, inp: ReadInput): Promise<Record<string, unknown> | undefined> {
+  const run = async (temperature: number) => {
+    const r: any = await ai.run(ENGINE_MODEL as any, { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: buildPrompt(inp) }], max_tokens: 900, temperature } as any);
+    const text = typeof r?.response === 'string' ? r.response : r?.choices?.[0]?.message?.content ?? (typeof r?.response === 'object' ? JSON.stringify(r.response) : '');
+    return parseReply(String(text ?? ''));
+  };
+  const first = (await run(0)) ?? (await run(0.2));
+  return first ? clean(first) : undefined;
+}

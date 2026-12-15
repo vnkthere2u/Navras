@@ -10,6 +10,7 @@
 
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { senderKey, ALWAYS_PING } from './sender';
+import { readWithEngine } from './engine';
 import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
 import { checkUsage, currentUsage, overLimit, addAdminSub, HARD_STOP_PCT } from './usage';
 
@@ -25,6 +26,9 @@ export interface Env {
   ADMIN_CODE?: string;
   ALERT_EMAIL?: string;
   ALERT_MAILER?: SendEmail;
+  AI?: Ai;
+  ENGINE_DAILY_PER_ADDRESS?: string;
+  ENGINE_DAILY_TOTAL?: string;
 }
 
 interface AliasRecord { pub: JsonWebKey; tokenHash: string; createdAt: string }
@@ -351,6 +355,26 @@ export default {
       if (!body) return json({ error: 'unavailable' }, 503);
       return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300', ...cors } });
     }
+    // POST /v1/read  — Navras's engine reads one email for the phone that owns this address.
+    // Auth: the address's own token. Read in memory only: nothing is stored or logged.
+    if (req.method === 'POST' && parts[1] === 'read' && parts[2]) {
+      const alias = parts[2].toLowerCase();
+      if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
+      if (!env.AI) return json({ error: 'engine_unavailable' }, 503);
+      const day = new Date().toISOString().slice(0, 10);
+      const perKey = `engine:${day}:${alias}`, allKey = `engine:${day}:all`;
+      const [mine, all] = await Promise.all([env.ALIASES.get(perKey), env.ALIASES.get(allKey)]);
+      if (Number(mine ?? 0) >= Number(env.ENGINE_DAILY_PER_ADDRESS ?? 600) || Number(all ?? 0) >= Number(env.ENGINE_DAILY_TOTAL ?? 50000)) return json({ error: 'daily_limit' }, 429);
+      const body = await req.json<any>().catch(() => null);
+      if (!body || typeof body.text !== 'string') return json({ error: 'bad_request' }, 400);
+      const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 6).map((a: any) => ({ name: String(a?.name ?? ''), text: typeof a?.text === 'string' ? a.text : '' })) : [];
+      let result;
+      try { result = await readWithEngine(env.AI, { from: body.from, subject: body.subject, date: body.date, text: body.text, attachments, hint: typeof body.hint === 'string' ? body.hint : undefined }); }
+      catch { return json({ error: 'engine_failed' }, 502); }
+      await Promise.all([env.ALIASES.put(perKey, String(Number(mine ?? 0) + 1), { expirationTtl: 172800 }), env.ALIASES.put(allKey, String(Number(all ?? 0) + 1), { expirationTtl: 172800 })]);
+      return result ? json({ result }) : json({ error: 'unreadable' }, 422);
+    }
+
     // GET /v1/market/fx — INR-based reference rates.
     if (req.method === 'GET' && parts[1] === 'market' && parts[2] === 'fx') {
       const body = await cachedOr(env, FX_KEY, 20, refreshFx);

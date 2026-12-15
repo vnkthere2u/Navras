@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { Sparkles, Check, X, Inbox as InboxIcon, Lock, KeyRound, Loader2, AlertCircle, ChevronDown, Info } from 'lucide-react';
+import { Check, X, Inbox as InboxIcon, Lock, KeyRound, Loader2, AlertCircle, ChevronDown, Info } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { senderDomain, senderName } from '../lib/ingest/extract';
@@ -10,14 +10,12 @@ import { useApproxInr } from '../components/Amt';
 import { Screen, Card, IconTile, Pill, Empty, SourceChip, Segmented, CopyButton } from '../components/ui';
 import { relDay, longDate } from '../lib/format';
 import type { PendingItem, SectionId } from '../lib/types';
-import { learningPhase } from '../lib/setup';
 
 const CHOICES: SectionId[] = ['orders', 'money', 'bills', 'subscriptions', 'travel', 'health', 'notes'];
 const CURRENCIES = ['INR', 'USD', 'AED', 'EUR', 'GBP', 'SGD', 'SAR', 'QAR', 'AUD', 'CAD'];
 
 export function Inbox() {
   const pending = useStore(s => s.data.pending);
-  const learning = useStore(s => learningPhase(s.data.mailboxes));
   const ignoredCount = useStore(s => (s.data.ignored?.length ?? 0) + s.data.senders.length);
   const [tab, setTab] = useState<'review' | 'ignored'>('review');
   const locked = pending.filter(p => p.locked);
@@ -29,18 +27,9 @@ export function Inbox() {
   }
 
   return (
-    <Screen lead="New things to" title="review" subtitle="Confirm once, fix anything that’s wrong, and Navras remembers.">
+    <Screen lead="New things to" title="review" subtitle="Only what Navras couldn’t file on its own.">
       <Segmented value={tab} onChange={setTab} options={[{ value: 'review', label: `To review (${pending.length})` }, { value: 'ignored', label: `Ignored & senders${ignoredCount ? ` (${ignoredCount})` : ''}` }]} />
       {tab === 'ignored' ? <IgnoredPanel /> : (<>
-      {learning && pending.length > 0 && (
-        <div className="rise flex gap-3 rounded-2xl bg-[#DCD6F7] p-3.5">
-          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-white"><Sparkles size={16} /></div>
-          <div className="text-[12.5px] leading-snug text-[#2c2560]">
-            <div className="text-[13.5px] font-bold text-[#191714]">Your assistant is learning</div>
-            In the first few days Navras learns how each of your senders writes. Once it knows a pattern, it files those emails on its own and only asks you when it sees something new.
-          </div>
-        </div>
-      )}
       {pending.length === 0 && <Empty icon={<InboxIcon size={26} />} title="All caught up" body="Items from senders Navras hasn’t seen before, and locked statements, wait here for one tap." />}
 
       {locked.length > 0 && (
@@ -54,7 +43,7 @@ export function Inbox() {
         <div key={sender} className={clsx('rise', `rise-${Math.min(6, gi + 1)}`)}>
           <div className="mb-1.5 flex items-center justify-between gap-2 px-1">
             <span className="truncate text-[12.5px] font-bold text-slate-700">{senderName(items[0].source.sender)} <span className="font-normal text-slate-400">· {sender}</span></span>
-            <SourceChip source={items[0].source} />
+            {items.length > 1 ? <GroupActions items={items} /> : <SourceChip source={items[0].source} />}
           </div>
           <div className="space-y-3">{items.map(p => <ReviewCard key={p.id} p={p} />)}</div>
         </div>
@@ -65,13 +54,13 @@ export function Inbox() {
   );
 }
 
-const LABELS: Record<string, string> = { items: 'Item', expected: 'Delivery', amount: 'Amount', outstanding: 'Amount due', dueDate: 'Due date', validTill: 'Valid till', start: 'Date', remindAt: 'Date', title: 'Title', payee: 'Paid to', merchant: 'Service', institution: 'Bank / card' };
+const LABELS: Record<string, string> = { items: 'Item', expected: 'Delivery', amount: 'Amount', outstanding: 'Amount due', dueDate: 'Due date', validTill: 'Valid till', start: 'Date', remindAt: 'Date', title: 'Title', payee: 'Paid to', merchant: 'Service', institution: 'Bank / card', minDue: 'Minimum', last4: 'Card ••', statementDate: 'Statement', reference: 'Account no.', plan: 'Plan' };
 
 function fieldsFor(type: string): string[] {
   switch (type) {
-    case 'bill': return ['payee', 'amount', 'dueDate'];
-    case 'subscription': return ['merchant', 'amount', 'validTill'];
-    case 'card': return ['institution', 'outstanding', 'dueDate'];
+    case 'bill': return ['payee', 'amount', 'dueDate', 'reference'];
+    case 'subscription': return ['merchant', 'plan', 'amount', 'validTill'];
+    case 'card': return ['institution', 'last4', 'outstanding', 'minDue', 'dueDate', 'statementDate'];
     case 'trip': return ['title', 'start'];
     case 'note': return ['title', 'remindAt'];
     case 'order': return ['merchant', 'items', 'expected'];
@@ -98,20 +87,17 @@ function ReviewCard({ p }: { p: PendingItem }) {
       <div className="flex items-start gap-3">
         <IconTile meta={meta} size={36} />
         <div className="min-w-0 flex-1">
-          <div className="text-[14.5px] font-semibold">{p.summary}</div>
-          <div className="mt-0.5 truncate text-[12px] text-slate-500">“{p.source.subject}” · {relDay(p.source.receivedAt)}</div>
-          <div className="mt-1.5 flex flex-wrap gap-1.5">
-            <Pill tone={p.confidence > 0.8 ? 'green' : p.confidence > 0.5 ? 'amber' : 'slate'}>{Math.round(p.confidence * 100)}% sure</Pill>
-            {missing.size > 0 && <Pill tone="amber"><AlertCircle size={11} /> Needs {[...missing].map(m => LABELS[m] ?? m).join(', ').toLowerCase()}</Pill>}
-          </div>
+          <div className="text-[14.5px] leading-snug font-semibold">{p.summary}</div>
+          <div className="mt-0.5 text-[12px] text-slate-500">From <b className="font-semibold text-slate-600">{senderName(p.source.sender)}</b>{p.source.receivedAt ? ` · ${relDay(p.source.receivedAt)}` : ''}</div>
+          {p.source.subject && <div className="mt-0.5 line-clamp-2 text-[12px] text-slate-500">“{p.source.subject}”</div>}
+          {missing.size > 0 && <div className="mt-1.5"><Pill tone="amber"><AlertCircle size={11} /> Needs {[...missing].map(m => LABELS[m] ?? m).join(', ').toLowerCase()}</Pill></div>}
         </div>
       </div>
 
-      {p.note && <div className="mt-3 flex gap-2 rounded-2xl bg-[#F6F1EC] p-3 text-[12.5px] leading-snug text-[#3d352f]"><Info size={15} className="mt-0.5 shrink-0" />{p.note}</div>}
+      <div className="mt-3 flex gap-2 rounded-2xl bg-[#F6F1EC] p-3 text-[12.5px] leading-snug text-[#3d352f]"><Info size={15} className="mt-0.5 shrink-0" /><span><b>Why it’s here: </b>{p.note ?? (missing.size ? 'Some details weren’t in the email. Add them below.' : 'A sender Navras hasn’t filed before. Check the details once.')}</span></div>
       {p.docText && (
         <details className="mt-2 rounded-2xl bg-[#191714]/[.03] px-3 py-2">
-          <summary className="cursor-pointer text-[12.5px] font-semibold text-[#6E675D]">See what Navras read from the PDF</summary>
-          <p className="mt-2 text-[11.5px] text-[#6E675D]">This text stays on your phone. If the amount or date is wrong, copy it and send it to whoever maintains Navras so the reader can learn this layout (you can blank out names and numbers you don’t want to share).</p>
+          <summary className="cursor-pointer text-[12.5px] font-semibold text-[#6E675D]">See the email and statement text</summary>
           <pre className="mt-2 max-h-[40vh] overflow-auto rounded-xl bg-white p-2 text-[10.5px] leading-snug whitespace-pre-wrap">{p.docText}</pre>
           <div className="mt-2"><CopyButton text={p.docText} label="Copy the text" /></div>
         </details>
@@ -134,7 +120,7 @@ function ReviewCard({ p }: { p: PendingItem }) {
           <div className="mt-3 space-y-2">
             {fields.map(f => {
               const isDate = /date|till|start|remindAt|expected/i.test(f);
-              const isMoney = f === 'amount' || f === 'outstanding';
+              const isMoney = f === 'amount' || f === 'outstanding' || f === 'minDue';
               const need = missing.has(f) && (data[f] == null || data[f] === '');
               return (
                 <label key={f} className={clsx('flex items-center gap-2 rounded-xl px-3 py-1.5', need ? 'bg-amber-50 ring-1 ring-amber-300' : 'bg-slate-50')}>
@@ -275,5 +261,17 @@ function IgnoredPanel() {
       )}
       <p className="px-3 text-center text-[11.5px] text-[#6E675D]">Mail from ignored senders is still read and kept here (not on your screens) for 90 days, so nothing is lost if you ignored by mistake.</p>
     </>
+  );
+}
+
+/** "Track all" / "Ignore all" for several items from the same sender. */
+function GroupActions({ items }: { items: PendingItem[] }) {
+  const decide = useStore(s => s.decide);
+  const all = (d: 'track' | 'ignore') => items.reduce((pr, p) => pr.then(() => decide(p.id, d, {})), Promise.resolve());
+  return (
+    <span className="flex shrink-0 gap-1.5">
+      <button onClick={() => all('ignore')} className="pressable rounded-lg bg-slate-100 px-2 py-1 text-[11.5px] font-semibold text-slate-600">Ignore all</button>
+      <button onClick={() => all('track')} className="pressable rounded-lg bg-[#191714] px-2 py-1 text-[11.5px] font-semibold text-white">Track all</button>
+    </span>
   );
 }

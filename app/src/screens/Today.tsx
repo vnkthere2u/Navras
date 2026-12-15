@@ -314,7 +314,7 @@ export function Today() {
         <DidYouKnow />
 
         <div className="flex items-center justify-center gap-1.5 pt-2 text-[11.5px] text-[#6E675D]">
-          <ShieldCheck size={13} /> Read on this phone · {data.mailboxes.length} inbox{data.mailboxes.length === 1 ? '' : 'es'} linked
+          <ShieldCheck size={13} /> Kept on this phone · {data.mailboxes.length} inbox{data.mailboxes.length === 1 ? '' : 'es'} linked
         </div>
         {data.mailboxes.filter(m => !m.sample && inboxStatus(m) === 'pending').map(m => (
           <button key={m.id} onClick={() => go({ name: 'mailbox', id: m.id })} className="kicker block w-full text-center !text-[#B4441C]">Finish setting up {m.label} →</button>

@@ -13,6 +13,10 @@ id = "0548b46770a64c20bd8bc976dd50203c"
 binding = "BLOBS"
 bucket_name = "navras-blobs"          # wrangler r2 bucket create navras-blobs
 
+# Navras's in-house reading engine (open-weight models run on our own Cloudflare account)
+[ai]
+binding = "AI"
+
 [vars]
 MAIL_DOMAIN = "navras.org"
 MAX_MAIL_BYTES = "20000000"

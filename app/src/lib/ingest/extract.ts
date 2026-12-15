@@ -417,7 +417,13 @@ const ISSUERS: [RegExp, string][] = [
   [/indusind/i, 'IndusInd Bank'], [/aubank|au\s+small\s+finance/i, 'AU Small Finance Bank'], [/americanexpress|aexp|amex/i, 'American Express'],
   [/hsbc/i, 'HSBC'], [/\bsc\.com|standard\s*chartered/i, 'Standard Chartered'], [/citi(?:bank)?\b/i, 'Citibank'], [/bobcard|bank\s+of\s+baroda|bobfinancial/i, 'BOBCARD'],
   [/federalbank|federal\s+bank/i, 'Federal Bank'], [/getonecard|onecard/i, 'OneCard'], [/dbs\b|digibank/i, 'DBS Bank'], [/bankofindia|bank\s+of\s+india/i, 'Bank of India'],
-  [/canarabank|canara\s+bank/i, 'Canara Bank'], [/pnb|punjab\s+national/i, 'PNB'], [/unionbank|union\s+bank/i, 'Union Bank'], [/hsbc/i, 'HSBC'], [/scapia/i, 'Scapia'], [/slice/i, 'slice']
+  [/canarabank|canara\s+bank/i, 'Canara Bank'], [/pnb|punjab\s+national/i, 'PNB'], [/unionbank|union\s+bank/i, 'Union Bank'], [/hsbc/i, 'HSBC'], [/scapia/i, 'Scapia'], [/slice/i, 'slice'],
+  // UAE
+  [/emiratesnbd|emirates\s*nbd|\bliv\.me\b/i, 'Emirates NBD'], [/bankfab|first\s+abu\s+dhabi\s+bank/i, 'First Abu Dhabi Bank'], [/adcb|abu\s+dhabi\s+commercial/i, 'ADCB'],
+  [/mashreq/i, 'Mashreq'], [/rakbank|rak\s*bank/i, 'RAKBANK'], [/emiratesislamic|emirates\s+islamic/i, 'Emirates Islamic'], [/dib\.ae|dubai\s+islamic\s+bank/i, 'Dubai Islamic Bank'],
+  [/adib|abu\s+dhabi\s+islamic/i, 'ADIB'], [/cbd\.ae|commercial\s+bank\s+of\s+dubai/i, 'Commercial Bank of Dubai'], [/deemfinance|\bdeem\b/i, 'Deem'],
+  [/wio\.io|wiobank|\bwio\s+bank/i, 'Wio Bank'], [/nbf\.ae|national\s+bank\s+of\s+fujairah/i, 'National Bank of Fujairah'], [/ajmanbank|ajman\s+bank/i, 'Ajman Bank'],
+  [/citibank\.ae|citi\s*uae/i, 'Citibank'], [/hsbc\.ae/i, 'HSBC']
 ];
 export function institutionOf(from: string | undefined, text: string): string | undefined {
   const dom = from?.match(/@([^>\s]+)/)?.[1] ?? '';

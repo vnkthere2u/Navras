@@ -331,8 +331,8 @@ export function Privacy() {
         <div className="mb-3 text-[13.5px] font-bold">Where things live</div>
         {[
           { icon: Smartphone, t: 'This phone', d: 'All your data, sender choices, statement-password details, mailbox keys', tone: 'green' },
-          { icon: Cloud, t: 'Relay server', d: 'Random addresses, public keys, locked mail it can’t read (deleted after your phone collects it, or after 30 days)', tone: 'indigo' },
-          { icon: ShieldX, t: 'Nobody else', d: 'No analytics, no ad SDKs, no cloud AI', tone: 'slate' }
+          { icon: Cloud, t: 'Navras servers', d: 'Random addresses and locked mail (deleted once your phone collects it, or after 30 days). Navras’s own reading engine reads each email once, in memory, to sort it and pull out the details; nothing readable is kept', tone: 'indigo' },
+          { icon: ShieldX, t: 'Nobody else', d: 'No outside company reads your mail. No ads, no ad SDKs, no selling or training on your data', tone: 'slate' }
         ].map(({ icon: Icon, t, d }) => (
           <div key={t} className="flex gap-3 py-2"><Icon size={18} className="mt-0.5 text-slate-500" /><div><div className="text-[13.5px] font-semibold">{t}</div><div className="text-[12px] text-slate-500">{d}</div></div></div>
         ))}

@@ -19,7 +19,7 @@
 var NAVRAS_DOMAIN = 'navras.org';
 var APP_URL = 'https://navras.org';
 var EVERY_MINUTES = 5;    // Apps Script allows 1, 5, 10, 15 or 30; 5 keeps well inside the 90 min/day trigger quota
-var BACKFILL_DAYS = 30;
+var BACKFILL_DAYS = 30;     // first catch-up; promotions/social/forums are never included
 var MAX_PER_RUN = 40;
 var MAX_RAW_BYTES = 14 * 1024 * 1024;   // the Navras relay accepts 20 MB; base64 adds a third
 var KEEP_IDS = 400;
@@ -30,9 +30,9 @@ var CAL_RECHECK_MS = 6 * 3600 * 1000;   // the window moves on; also re-check fr
 
 // Keep in step with app/src/lib/filters.ts (a test checks this).
 var QUERIES = [
-  '{statement invoice receipt "payment due" "amount due" "due date" renewal subscription "auto-debit" mandate premium EMI booking "e-ticket" itinerary PNR reservation "boarding pass" "tax invoice" "contract note" folio NAV "order confirmation" shipped dispatched shipment "out for delivery" delivered "on its way" "on the way" "order placed" order tracking arriving appointment "lab report" prescription bill} -subject:(OTP OR "one time password" OR "verification code" OR "security code" OR "login code" OR "sign-in" OR "password reset" OR "reset your password" OR "do not share")',
-  'has:attachment filename:pdf -subject:(OTP OR "one time password" OR "verification code" OR "security code" OR "login code" OR "sign-in" OR "password reset" OR "reset your password" OR "do not share")',
-  '{"out for delivery" delivered shipped dispatched shipment "on its way" "on the way" "order placed" "arriving today" "your order" "your package"} -subject:("sign-in" OR "sign in" OR password OR "verification code" OR "login code" OR "new device")'
+  '{statement invoice receipt "payment due" "amount due" "due date" renewal subscription "auto-debit" mandate premium EMI booking "e-ticket" itinerary PNR reservation "boarding pass" "tax invoice" "contract note" folio NAV "order confirmation" shipped dispatched shipment "out for delivery" delivered "on its way" "on the way" "order placed" order tracking arriving appointment "lab report" prescription bill} -subject:(OTP OR "one time password" OR "verification code" OR "security code" OR "login code" OR "sign-in" OR "password reset" OR "reset your password" OR "do not share") -category:promotions -category:social -category:forums',
+  'has:attachment filename:pdf -subject:(OTP OR "one time password" OR "verification code" OR "security code" OR "login code" OR "sign-in" OR "password reset" OR "reset your password" OR "do not share") -category:promotions -category:social -category:forums',
+  '{"out for delivery" delivered shipped dispatched shipment "on its way" "on the way" "order placed" "arriving today" "your order" "your package"} -subject:("sign-in" OR "sign in" OR password OR "verification code" OR "login code" OR "new device") -category:promotions -category:social -category:forums'
 ];
 // Never: mail this account sent, chats, spam, bin, and Navras's own wrappers.
 var ALWAYS = ' -in:sent -in:chats -in:spam -in:trash -from:me -to:' + NAVRAS_DOMAIN;

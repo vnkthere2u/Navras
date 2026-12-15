@@ -1,0 +1,115 @@
+// Navras's engine on the phone: its answers are used only after they pass the proof and common-sense
+// checks. The engine itself is mocked here (it runs on the relay); fictitious values throughout.
+import { describe, it, expect } from 'vitest';
+import { ingestRawEmail } from '../src/lib/ingest/pipeline';
+import { checkResult, type EngineResult } from '../src/lib/engine';
+
+const mail = (o: { from: string; subject: string; body: string; id?: string; attach?: { name: string; mime: string; b64: string } }) => [
+  `From: ${o.from}`, 'To: me@example.com', `Subject: ${o.subject}`, `Message-ID: <${o.id ?? Math.random().toString(36).slice(2)}@example.com>`, 'Date: Wed, 02 Dec 2026 08:00:00 +0000', 'MIME-Version: 1.0',
+  ...(o.attach ? ['Content-Type: multipart/mixed; boundary="b"', '', '--b', 'Content-Type: text/plain; charset=utf-8', '', o.body, '--b', `Content-Type: ${o.attach.mime}; name="${o.attach.name}"`, `Content-Disposition: attachment; filename="${o.attach.name}"`, 'Content-Transfer-Encoding: base64', '', o.attach.b64, '--b--']
+    : ['Content-Type: text/plain; charset=utf-8', '', o.body]), ''
+].join('\r\n');
+const ctx = (answer: EngineResult | undefined, extra: Record<string, unknown> = {}) => ({ channel: 'email' as const, identity: {}, senders: [], seen: new Set<string>(), read: async () => answer, saveBlob: async () => 'blob1', ...extra });
+
+const STATEMENT = `Citibank UAE Credit Card Statement
+Card Number 5412 XXXX XXXX 4417
+Statement Date 30/11/2026      Payment Due Date 25/12/2026
+Credit Limit AED 45,000.00     Available Credit Limit AED 38,212.40
+Total Amount Due AED 6,787.60
+Minimum Amount Due AED 339.38`;
+const CITI: EngineResult = { kind: 'card_statement', confidence: 0.95, company: 'Citibank UAE', currency: 'AED', card_last4: '4417', total_due: 6787.6, minimum_due: 339.38, due_date: '2026-12-25', statement_date: '2026-11-30', credit_limit: 45000, available_limit: 38212.4 };
+
+describe('a card statement from a bank never seen before', () => {
+  it('is filed straight into Cards when every figure is found in the statement', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Citibank <estatements@citibank.ae>', subject: 'Your Citi Credit Card e-Statement', body: STATEMENT }), ctx(CITI));
+    expect(r.items).toEqual([]);
+    expect(r.autoCommit).toHaveLength(1);
+    expect(r.autoCommit[0].entity).toMatchObject({ type: 'card', data: { institution: 'Citibank', last4: '4417', outstanding: 6787.6, minDue: 339.38, dueDate: '2026-12-25', statementDate: '2026-11-30', currency: 'AED', limit: 45000 } });
+    expect(r.autoCommit[0].summary).toContain('••4417');
+  });
+  it('an invented figure is thrown out and the statement waits in Review with the reason', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Citibank <estatements@citibank.ae>', subject: 'Your Citi Credit Card e-Statement', body: STATEMENT }), ctx({ ...CITI, total_due: 9999.99, due_date: '2026-12-28' }));
+    expect(r.autoCommit).toEqual([]);
+    expect(r.items).toHaveLength(1);
+    const d = r.items[0];
+    expect(d.entity.data.outstanding).toBeUndefined();
+    expect(d.missing).toEqual(['outstanding', 'dueDate']);
+    expect(d.note).toMatch(/Couldn’t find the amount due or the due date/);
+  });
+  it('figures that don’t make sense together go to Review', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Citibank <estatements@citibank.ae>', subject: 'Statement', body: STATEMENT }), ctx({ ...CITI, total_due: 339.38, minimum_due: 6787.6 }));
+    expect(r.items[0].note).toMatch(/minimum due is more than the total due/);
+  });
+});
+
+describe('noise never reaches Review', () => {
+  it('a bank promotion is filed away (restorable), not shown', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Emirates NBD <offers@emiratesnbd.com>', subject: '0% instalments this weekend only!', body: 'Enjoy 0% on purchases above AED 1,000. Offer valid till 15 Dec 2026. Unsubscribe.' }), ctx({ kind: 'promotion', confidence: 0.98, company: 'Emirates NBD' }));
+    expect(r.items).toEqual([]);
+    expect(r.autoCommit).toEqual([]);
+    expect(r.ignored).toBe(1);
+    expect(r.ignoredItems?.[0].summary).toBe('Promotion: 0% instalments this weekend only!');
+  });
+  it('…unless the person chose to track that sender', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Shop <news@shop.example>', subject: 'Your weekly picks', body: 'New arrivals this week.' }), ctx({ kind: 'promotion', confidence: 0.9 }, { senders: [{ sender: 'shop.example', decision: 'track' }] }));
+    expect(r.ignored).toBe(0);
+  });
+});
+
+describe('personal documents', () => {
+  it('are kept as a note with the files, without asking', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Test Person <test.person@gmail.com>', subject: 'docs', body: 'Passport and visa copies for records.', attach: { name: 'passport.jpg', mime: 'image/jpeg', b64: Buffer.from('fake-jpeg').toString('base64') } }), ctx({ kind: 'personal', confidence: 0.9, title: 'Passport and visa copies', summary: 'Passport and visa copies for records' }));
+    expect(r.items).toEqual([]);
+    expect(r.autoCommit[0].entity.type).toBe('note');
+    expect(r.autoCommit[0].entity.data).toMatchObject({ title: 'Passport and visa copies', files: [{ blobId: 'blob1', name: 'passport.jpg' }] });
+  });
+});
+
+describe('bills and subscriptions', () => {
+  it('an Arabic/English utility bill is filed into Bills', async () => {
+    const body = 'Dear customer, your bill for account 2003456789 for November 2026 is AED 845.20. Please pay by 20/12/2026. المبلغ المستحق ٨٤٥٫٢٠ درهم';
+    const r = await ingestRawEmail(mail({ from: 'DEWA <noreply@dewa.gov.ae>', subject: 'Your DEWA bill', body }), ctx({ kind: 'bill', confidence: 0.95, company: 'DEWA', currency: 'AED', amount: 845.2, due_date: '2026-12-20', category: 'utility', reference: '2003456789' }));
+    expect(r.autoCommit[0].entity).toMatchObject({ type: 'bill', data: { payee: 'DEWA', amount: 845.2, dueDate: '2026-12-20', category: 'utility', currency: 'AED', reference: '2003456789' } });
+  });
+  it('without the engine, the built-in readers work as before', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Citibank <estatements@citibank.ae>', subject: 'Your Citi Credit Card e-Statement', body: STATEMENT }), ctx(undefined));
+    expect([...r.items, ...r.autoCommit][0].entity.type).toBe('card');
+  });
+});
+
+describe('the proof check', () => {
+  it('finds amounts written with commas, without, or in Arabic digits; and dates in any common form', () => {
+    const t = 'Total AED 6,787.60 · min 339.38 · المبلغ ٨٤٥٫٢٠ · due 25 Dec 2026 · statement 30/11/2026';
+    const c = checkResult({ kind: 'card_statement', confidence: 1, total_due: 6787.6, minimum_due: 339.38, amount: 845.2, due_date: '2026-12-25', statement_date: '2026-11-30' }, t, '2026-12-01');
+    expect(c.dropped).toEqual([]);
+    expect(checkResult({ kind: 'bill', confidence: 1, amount: 123.45, due_date: '2026-12-26' }, t, '2026-12-01').dropped).toEqual(['amount', 'due_date']);
+  });
+});
+
+import { resortPending } from '../src/lib/store';
+import { emptyVault } from '../src/lib/vault';
+
+describe('clean-up of what is already waiting in Review', () => {
+  it('promotions leave Review; a statement it can now read is filed; anything uncertain stays', async () => {
+    const v = emptyVault();
+    v.settings.relayUrl = 'https://relay.example';
+    v.mailboxes.push({ id: 'mb', alias: 'abc@navras.org', relayToken: 't', address: 'me@example.com' } as any);
+    const src = (subject: string, sender: string) => ({ channel: 'email' as const, mailboxId: 'mb', sender, subject, receivedAt: '2026-12-02T08:00:00Z' });
+    v.pending.push(
+      { id: 'p1', source: src('Mega sale!', 'Shop <deals@shop.example>'), section: 'notes', summary: 'Couldn’t tell what this is: Mega sale!', confidence: 0.2, entity: { type: 'note', data: { title: 'Mega sale!', body: '50% off everything' } } },
+      { id: 'p2', source: src('Your Citi Credit Card e-Statement', 'Citibank <estatements@citibank.ae>'), section: 'money', summary: 'Citibank card statement', confidence: 0.55, missing: ['outstanding', 'dueDate'], docText: STATEMENT, entity: { type: 'card', data: { institution: 'Citibank', kind: 'credit_card' } } },
+      { id: 'p3', source: src('Something', 'X <a@x.example>'), section: 'bills', summary: 'X', confidence: 0.5, missing: ['amount'], entity: { type: 'bill', data: { payee: 'X' } } }
+    );
+    const answers: Record<string, EngineResult> = {
+      'Mega sale!': { kind: 'promotion', confidence: 0.97 },
+      'Your Citi Credit Card e-Statement': CITI,
+      Something: { kind: 'bill', confidence: 0.8, company: 'X', amount: 120.5 }    // 120.5 is not in the text: dropped
+    };
+    const get = () => ({ data: v, update: async (fn: (d: typeof v) => void) => fn(v) }) as any;
+    await resortPending(get, () => async inp => answers[inp.subject!]);
+    expect(v.pending.map(p => p.id)).toEqual(['p3']);
+    expect(v.pending[0].checked).toBe(true);
+    expect(v.ignored?.[0].summary).toBe('Promotion: Mega sale!');
+    expect(v.cards[0]).toMatchObject({ institution: 'Citibank', last4: '4417', outstanding: 6787.6, dueDate: '2026-12-25' });
+  });
+});

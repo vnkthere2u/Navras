@@ -7,13 +7,14 @@ import { STATUS_RANK } from './ingest/orders';
 import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice, clearBase, clearPendingLink, type SyncConfig } from './sync';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
 import { demoVault } from './demo';
-import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, confirmedBooking, bookedVia, type IngestResult, type IngestContext } from './ingest/pipeline';
+import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, confirmedBooking, bookedVia, engineEntity, type IngestResult, type IngestContext } from './ingest/pipeline';
 import { convertEntity, rereadAs } from './convert';
 import { ruleCandidates } from './ingest/pwrule';
 import type { SectionId, EntityType } from './types';
 import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
 import { applyCalendar, localParts, type CalendarChange } from './calendar';
+import { relayEngine, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
 import { lastStats, registerAlias, listInbox, fetchItem, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain, isPersonalMailDomain, addCycle } from './ingest/extract';
@@ -377,7 +378,54 @@ export function settleKnownPending(d: VaultData): number {
   }
   return n;
 }
-const settleLater = (get: () => State) => setTimeout(() => { if (settleKnownPending(structuredClone(get().data))) get().update(d => { settleKnownPending(d); }); }, 700);
+const settleLater = (get: () => State) => setTimeout(() => {
+  if (settleKnownPending(structuredClone(get().data))) get().update(d => { settleKnownPending(d); });
+  resortPending(get).catch(() => {});
+}, 700);
+
+/** Review clean-up: items that arrived before Navras's engine (or while it was unreachable) are read
+ *  again: promotions and chatter are filed away, statements and bills it can now read completely are
+ *  filed. Anything still uncertain stays. Runs in the background, a few dozen items per unlock. */
+export async function resortPending(get: () => State, readerFor?: (mailboxId?: string) => EngineReader | undefined) {
+  const d0 = get().data;
+  if (d0.settings.demo || !d0.settings.relayUrl) return;
+  const reader = readerFor ?? ((id?: string) => { const mb = get().data.mailboxes.find(m => m.id === id); return mb?.relayToken ? relayEngine(get().data.settings.relayUrl!, mb.alias, mb.relayToken) : undefined; });
+  const todo = d0.pending.filter(p => !p.locked && !p.checked && p.source.channel === 'email' && !p.source.sample).slice(0, 40);
+  for (const p of todo) {
+    const read = reader(p.source.mailboxId);
+    if (!read) continue;
+    const text = [p.docText, typeof p.entity.data?.body === 'string' ? p.entity.data.body : ''].filter(Boolean).join('\n');
+    const er = await read({ from: p.source.sender, subject: p.source.subject, date: p.source.receivedAt, text: text || (p.source.subject ?? '') }).catch(() => undefined);
+    if (!er) { if (!get().data.pending.some(x => x.id === p.id)) continue; break; }   // engine unreachable: try next time
+    await get().update(d => {
+      const cur = d.pending.find(x => x.id === p.id);
+      if (!cur) return;
+      cur.checked = true;
+      const dom = senderDomain(p.source.sender);
+      const tracked = d.senders.some(s => (s.sender === dom || s.sender === p.source.sender) && s.decision === 'track');
+      if (NOISE.includes(er.kind) && er.confidence >= 0.6 && !tracked && cur.entity.type !== 'order') {
+        d.pending = d.pending.filter(x => x !== cur);
+        parkIgnored(d, [{ ...cur, summary: `${NOISE_LABEL[er.kind] ?? 'Filed away'}: ${p.source.subject ?? cur.summary}`, note: 'Filed away automatically' }]);
+        return;
+      }
+      const full = [p.source.subject, text].join('\n');
+      const c = checkResult(er, full);
+      const e = engineEntity(er.kind, c.result, p.source.sender, full, p.source.receivedAt, p.source.subject);
+      if (!e || c.problems.length) return;
+      const merged = { ...Object.fromEntries(Object.entries(cur.entity.data ?? {}).filter(([, v]) => v != null && v !== '')), ...e.data };
+      if (e.type === cur.entity.type || cur.entity.type === 'note') { cur.entity = { type: e.type, data: merged }; cur.section = e.section; cur.summary = e.summary; }
+      const missing = e.type === 'card' ? (['outstanding', 'dueDate'] as const).filter(k => merged[k] == null && !(k === 'dueDate' && merged.outstanding === 0))
+        : e.type === 'bill' ? (['amount', 'dueDate'] as const).filter(k => merged[k] == null && !(k === 'dueDate' && merged.paid))
+        : e.type === 'subscription' ? (['amount'] as const).filter(k => merged[k] == null) : [];
+      cur.missing = [...missing];
+      if (!missing.length && er.confidence >= 0.7 && cur.entity.type === e.type) {
+        const ch = commit(d, cur);
+        if (ch) addUpdate(d, ch, p.source.sender);
+        d.pending = d.pending.filter(x => x !== cur);
+      }
+    });
+  }
+}
 
 function healthCheck(d: VaultData) {
   const now = Date.now();
@@ -628,7 +676,10 @@ export const useStore = create<State>((set, get) => ({
   async ingestEmail(raw, mailboxId, sample) {
     const d = get().data;
     const seen = new Set(d.seenMessageIds);
-    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek) };
+    const mbx = mailboxId ? d.mailboxes.find(x => x.id === mailboxId) : undefined;
+    // Navras's engine reads through the relay with this inbox's own key (not for sample data).
+    const read = !sample && !d.settings.demo && mbx?.relayToken && d.settings.relayUrl ? relayEngine(d.settings.relayUrl, mbx.alias, mbx.relayToken) : undefined;
+    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read };
     const r = await ingestRawEmail(raw, ctx);
     await get().update(v => {
       applyResult(v, r, mailboxId);
@@ -639,7 +690,7 @@ export const useStore = create<State>((set, get) => ({
         const outcome = r.verification ? 'Forwarding confirmation captured'
           : r.blocked.length ? 'Login/OTP email — destroyed unread'
           : r.duplicates ? 'Duplicate of a mail already read'
-          : r.ignored ? 'Sender is ignored — kept under Review → Ignored'
+          : r.ignored ? (r.log.some(l => /filed away/.test(l)) ? `${r.log.find(l => /filed away/.test(l))!.replace(/ filed away$/, '')} — filed away (Review → Ignored)` : 'Sender is ignored — kept under Review → Ignored')
           : r.autoCommit.length ? `Added automatically (${r.autoCommit.map(x => x.section).join(', ')})`
           : r.items.length ? `Waiting in Review (${r.items.map(x => x.section).join(', ')})`
           : 'Nothing found in it';
