@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { MailboxWizard, openInBrowser } from '../components/SetupWizard';
-import { gmailDisconnectUrl, gmailConnectUrl, gmailCalendarUrl, GMAIL_CONNECT_URL } from '../lib/connect';
+import { gmailDisconnectUrl, gmailConnectUrl, gmailCalendarUrl, GMAIL_CONNECT_URL, useGoogleEnabled, googleDisconnect } from '../lib/connect';
+import { ContinueWithGoogle, useGoogleConnection } from '../components/ContinueGoogle';
 import { isIOS } from '../components/PlatformGuide';
 import { inboxReady, inboxStatus } from '../lib/setup';
 import clsx from 'clsx';
@@ -181,12 +182,7 @@ export function MailboxDetail({ id }: { id: string }) {
 
       <MailboxWizard mb={mb} ignored={ignored} />
       {setupDone && <DeliveryCard mb={mb} />}
-      {mb.connected?.via === 'gmail-script' && (
-        <Card className="flex items-center justify-between gap-3 p-4 text-[12.5px] leading-relaxed text-[#6E675D]">
-          <div><b className="text-[#191714]">Connected with one tap.</b> Gmail sends bills and receipts here every 5 minutes.</div>
-          <button type="button" className="shrink-0 font-semibold text-[#B4441C] underline" onClick={() => openInBrowser(gmailDisconnectUrl(), isIOS())}>Stop</button>
-        </Card>
-      )}
+      {(mb.connected?.via === 'gmail-script' || mb.connected?.via === 'google') && <ConnectedCard mb={mb} />}
       {mb.provider === 'gmail' && GMAIL_CONNECT_URL && !mb.sample && <CalendarCard mb={mb} />}
       <div className="grid grid-cols-2 gap-2.5">
         <Button variant="secondary" onClick={() => update(d => { const m = d.mailboxes.find(x => x.id === id)!; m.mode = m.mode === 'auto' ? 'manual' : 'auto'; })}>Switch to {manual ? 'auto' : 'manual'}</Button>
@@ -243,19 +239,50 @@ function DeliveryCard({ mb }: { mb: Mailbox }) {
 /** Google Calendar (read-only) through Navras Connect: meetings to Today and the calendar, birthdays to People. */
 function CalendarCard({ mb }: { mb: Mailbox }) {
   const viaScript = mb.connected?.via === 'gmail-script';
-  const waiting = !mb.calendarAt && mb.calendarAsked && Date.now() - Date.parse(mb.calendarAsked) < 30 * 60e3;
+  const viaGoogle = mb.connected?.via === 'google';
+  const relay = useStore(st => st.data.settings.relayUrl);
+  const googleOn = useGoogleEnabled(relay);
+  const waiting = !mb.calendarAt && (viaGoogle ? !!mb.connected?.calendar : mb.calendarAsked && Date.now() - Date.parse(mb.calendarAsked) < 30 * 60e3);
+  const on = !!mb.calendarAt;
   return (
     <Card className="space-y-2.5 p-4">
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
           <div className="text-[14.5px] font-bold">Google Calendar</div>
-          <div className="text-[12px] text-[#6E675D]">{mb.calendarAt ? `On · last update ${relDay(mb.calendarAt.slice(0, 10)).toLowerCase()}` : waiting ? 'Added · waiting for the first events' : 'Meetings on Today, birthdays in People. Read-only.'}</div>
+          <div className="text-[12px] text-[#6E675D]">{on ? `On · last update ${relDay(mb.calendarAt!.slice(0, 10)).toLowerCase()}` : waiting ? 'On · waiting for the first events' : 'Meetings on Today, birthdays in People. Read-only.'}</div>
         </div>
-        {mb.calendarAt
-          ? <button type="button" className="shrink-0 text-[12.5px] font-semibold text-[#B4441C] underline" onClick={() => openInBrowser(gmailDisconnectUrl(), isIOS())}>Stop</button>
-          : <Button onClick={() => openInBrowser(viaScript ? gmailConnectUrl(mb.alias) : gmailCalendarUrl(mb.alias), isIOS())}>{waiting ? 'Open again' : 'Add'}</Button>}
+        {on || waiting ? (viaGoogle ? null : <button type="button" className="shrink-0 text-[12.5px] font-semibold text-[#B4441C] underline" onClick={() => openInBrowser(gmailDisconnectUrl(), isIOS())}>Stop</button>)
+          : googleOn ? <ContinueWithGoogle mb={mb} label="Add" />
+          : <Button onClick={() => openInBrowser(viaScript ? gmailConnectUrl(mb.alias) : gmailCalendarUrl(mb.alias), isIOS())}>Add</Button>}
       </div>
-      {mb.calendarAt && viaScript && <p className="text-[11.5px] text-[#6E675D]">Stop ends both Gmail and Calendar for this account.</p>}
+      {(on || waiting) && (viaScript || viaGoogle) && <p className="text-[11.5px] text-[#6E675D]">{viaGoogle ? 'Comes with your Google connection. Disconnecting Google stops both.' : 'Stop ends both Gmail and Calendar for this account.'}</p>}
+    </Card>
+  );
+}
+
+/** Connected through Google (or the older one-tap script): who, and a way to stop. */
+function ConnectedCard({ mb }: { mb: Mailbox }) {
+  const relay = useStore(st => st.data.settings.relayUrl);
+  const update = useStore(st => st.update);
+  const toast = useStore(st => st.toast);
+  const [confirm, setConfirm] = useState(false);
+  useGoogleConnection(mb, false);
+  const google = mb.connected?.via === 'google';
+  const stop = async () => {
+    if (!google) { openInBrowser(gmailDisconnectUrl(), isIOS()); return; }
+    if (!confirm) { setConfirm(true); return; }
+    await googleDisconnect(relay!, mb).catch(() => {});
+    await update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m) { m.connected = undefined; m.calendarAt = undefined; m.setup = (m.setup ?? []).filter(k => k !== 'connect'); } });
+    toast('Google disconnected. Navras no longer has access.');
+  };
+  return (
+    <Card className="flex items-center justify-between gap-3 p-4 text-[12.5px] leading-relaxed text-[#6E675D]">
+      <div>{google
+        ? mb.connected?.error ? <><b className="text-[#B4441C]">Google access stopped.</b> Connect again to keep bills coming in.</>
+          : <><b className="text-[#191714]">Connected with Google{mb.connected?.account ? ` as ${mb.connected.account}` : ''}.</b> New bills and statements arrive within minutes.</>
+        : <><b className="text-[#191714]">Connected with one tap.</b> Gmail sends bills and receipts here every 5 minutes.</>}</div>
+      {google && mb.connected?.error ? <ContinueWithGoogle mb={mb} label="Reconnect" />
+        : <button type="button" className="shrink-0 font-semibold text-[#B4441C] underline" onClick={stop}>{confirm ? 'Tap to disconnect' : 'Disconnect'}</button>}
     </Card>
   );
 }

@@ -11,6 +11,7 @@
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { senderKey, ALWAYS_PING } from './sender';
 import { readWithEngine } from './engine';
+import * as G from './google';
 import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
 import { checkUsage, currentUsage, overLimit, addAdminSub, HARD_STOP_PCT } from './usage';
 
@@ -28,6 +29,9 @@ export interface Env {
   ALERT_MAILER?: SendEmail;
   AI?: Ai;
   ENGINE_DAILY_PER_ADDRESS?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  TOKEN_KEY?: string;
   ENGINE_DAILY_TOTAL?: string;
 }
 
@@ -355,6 +359,20 @@ export default {
       if (!body) return json({ error: 'unavailable' }, 503);
       return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300', ...cors } });
     }
+    // Continue with Google (see google.ts).
+    if (parts[1] === 'google') {
+      if (parts[2] === 'config') return json({ enabled: G.enabled(env) });
+      if (!G.enabled(env)) return json({ error: 'not_configured' }, 503);
+      if (parts[2] === 'start' && req.method === 'GET') return G.start(env, url.searchParams.get('t') ?? '');
+      if (parts[2] === 'callback' && req.method === 'GET') return G.callback(env, url);
+      const alias = (parts[3] ?? '').toLowerCase();
+      if (!alias || !(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
+      if (parts[2] === 'ticket' && req.method === 'POST') { const b = await req.json<any>().catch(() => ({})); return json({ url: await G.newTicket(env, alias, typeof b.hint === 'string' ? b.hint : undefined) }); }
+      if (parts[2] === 'status' && req.method === 'GET') return json(await G.status(env, alias));
+      if (parts[2] === 'disconnect' && req.method === 'POST') { await G.disconnect(env, alias); return json({ ok: true }); }
+      return json({ error: 'not_found' }, 404);
+    }
+
     // POST /v1/read  — Navras's engine reads one email for the phone that owns this address.
     // Auth: the address's own token. Read in memory only: nothing is stored or logged.
     if (req.method === 'POST' && parts[1] === 'read' && parts[2]) {
@@ -408,7 +426,18 @@ export default {
     if (controller.cron === '* * * * *') {
       // Every 30 minutes: one ticker refresh for everyone.
       if (new Date(controller.scheduledTime).getUTCMinutes() % 30 === 3) await refreshTicker(env).catch(() => {});
-      await sendDue(env); return;
+      await sendDue(env);
+      // Continue with Google: new mail and calendar changes, sealed to the phone like forwarded mail.
+      await G.collectAll(env, controller.scheduledTime, async (alias, raw, quiet) => {
+        const rec = await env.ALIASES.get<AliasRecord>(`alias:${alias}`, 'json');
+        if (!rec || (await overLimit(env))) return;
+        const from = G.fromOf(raw);
+        const sealed = await sealToPublicKey(rec.pub, raw);
+        await env.BLOBS.put(`inbox/${alias}/${Date.now()}-${randomAlias(6)}`, JSON.stringify(sealed), { httpMetadata: { contentType: 'application/json' } });
+        await aliasStat(env, alias, {});
+        if (!quiet) await notifyWatchers(env, alias, { key: from }).catch(() => 0);
+      }).catch(() => {});
+      return;
     }
     if (controller.cron === '17 * * * *') { await checkUsage(env); return; }
     // 8:00 pm IST on weekdays: the day's closing prices are out — refresh once for everyone.

@@ -24,7 +24,7 @@ export interface Mailbox {
   verification?: { code?: string; link?: string; at: string };
   relay?: { received: number; last?: string; rejected?: number; reason?: string; checkedAt: string };   // what reached the server
   recent?: { at: string; subject: string; from?: string; outcome: string }[];                          // last mails processed on this phone
-  connected?: { via: 'gmail-api' | 'gmail-script'; forwarding: 'accepted' | 'pending'; filter: boolean; at: string };
+  connected?: { via: 'gmail-api' | 'gmail-script' | 'google'; forwarding: 'accepted' | 'pending'; filter: boolean; at: string; account?: string; calendar?: boolean; error?: string };
   calendarAt?: string;        // last Google Calendar sync received from this inbox's Navras Connect
   calendarAsked?: string;     // when Add Google Calendar was completed (waiting for the first sync)
   confirmedLink?: string;     // Gmail verification link the user confirmed (a new link = Gmail wants it again)

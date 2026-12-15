@@ -282,7 +282,7 @@ const addrOf = (s?: string) => (s?.match(/<([^>\s]+@[^>\s]+)>/)?.[1] ?? s?.match
 
 /** Meeting invites and Google Calendar syncs: saved straight away, changes noted in Updates. */
 export function applyCalendars(d: VaultData, r: IngestResult) {
-  const mine = d.mailboxes.map(m => m.address.toLowerCase());
+  const mine = d.mailboxes.flatMap(m => [m.address.toLowerCase(), ...(m.connected?.account ? [m.connected.account.toLowerCase()] : [])]);
   for (const { cal, source } of r.calendars ?? []) {
     // Only Navras Connect running in your own Gmail may replace (and remove) synced events.
     const from = addrOf(source.sender);
@@ -290,7 +290,7 @@ export function applyCalendars(d: VaultData, r: IngestResult) {
     if (cal.sync && !trusted) continue;
     const first = trusted && !(d.events ?? []).some(e => e.origin === 'google');
     const changes = applyCalendar(d, cal, source, mine, trusted);
-    if (trusted) { const mb = d.mailboxes.find(m => m.address.toLowerCase() === from); if (mb) { mb.calendarAt = new Date().toISOString(); mb.status = 'live'; } }
+    if (trusted) { const mb = d.mailboxes.find(m => m.address.toLowerCase() === from || m.connected?.account?.toLowerCase() === from); if (mb) { mb.calendarAt = new Date().toISOString(); mb.status = 'live'; } }
     noteCalendarChanges(d, changes, first, source.sender);
   }
 }

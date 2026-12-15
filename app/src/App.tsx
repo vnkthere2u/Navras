@@ -131,7 +131,8 @@ export default function App() {
     const st = useStore.getState();
     if (g === 'connected' && to) {
       const mb = st.data.mailboxes.find(m => m.alias.toLowerCase() === to);
-      if (mb) st.update(d => { const m = d.mailboxes.find(x => x.id === mb.id)!; m.connected = { via: 'gmail-script', forwarding: 'accepted', filter: true, at: new Date().toISOString() }; m.setup = [...new Set([...(m.setup ?? []), 'connect'])]; }).then(() => { st.toast('Gmail connected. Recent bills are on their way.'); st.syncAll(true).catch(() => {}); });
+      const account = q.get('account') ?? undefined;
+      if (mb) st.update(d => { const m = d.mailboxes.find(x => x.id === mb.id)!; m.connected = account ? { via: 'google', forwarding: 'accepted', filter: true, at: new Date().toISOString(), account, calendar: q.get('calendar') === '1' } : { via: 'gmail-script', forwarding: 'accepted', filter: true, at: new Date().toISOString() }; m.setup = [...new Set([...(m.setup ?? []), 'connect'])]; }).then(() => { st.toast('Gmail connected. Recent bills are on their way.'); st.syncAll(true).catch(() => {}); });
     } else if (g === 'calendar' && to) {
       const mb = st.data.mailboxes.find(m => m.alias.toLowerCase() === to);
       if (mb) st.update(d => { const m = d.mailboxes.find(x => x.id === mb.id)!; m.calendarAsked = new Date().toISOString(); }).then(() => { st.toast('Google Calendar added. Your events arrive in a minute or two.'); st.syncAll(true).catch(() => {}); });
