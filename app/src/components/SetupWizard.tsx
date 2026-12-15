@@ -172,12 +172,12 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
   };
 
   let steps: WStep[];
-  const handKey = `navras.handsetup.${mb.id}`;
-  const [byHand, setByHandState] = useState(() => localStorage.getItem(handKey) === '1');
-  const setByHand = (v: boolean) => { setByHandState(v); if (v) localStorage.setItem(handKey, '1'); else localStorage.removeItem(handKey); };
-  const oneTap = mb.provider === 'gmail' && !!GMAIL_CONNECT_URL && !byHand && mb.connected?.via !== 'gmail-api' && !s.has('filter');
+  // Gmail has one way in: one-tap Connect. (Gmail's own forwarding can't be used: banks' anti-spoofing
+  // checks reject forwarded statements.) Inboxes set up the old way are moved over once.
+  const oneTap = mb.provider === 'gmail' && !!GMAIL_CONNECT_URL && mb.connected?.via !== 'gmail-api';
+  const wasForwarding = s.has('filter') || s.has('forward') || s.has('confirm') || !!mb.verification;
   if (oneTap) {
-    const connected = mb.connected?.via === 'gmail-script' || received || s.has('connect');
+    const connected = mb.connected?.via === 'gmail-script' || s.has('connect') || (received && !wasForwarding);
     steps = [
       {
         key: 'connect', title: 'Connect Gmail', done: connected,
@@ -189,9 +189,20 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
         actions: <>
           <Button onClick={() => openInBrowser(gmailConnectUrl(mb.alias), ios)}><GoogleG /> Connect Gmail</Button>
           <Button variant="secondary" onClick={() => s.done('connect')}><CheckCircle2 size={15} /> Done, it says Connected</Button>
-          <Button variant="ghost" onClick={() => setByHand(true)}>Set up by hand instead</Button>
         </>
       },
+      ...(wasForwarding ? [{
+        key: 'unforward', title: 'Remove the old Gmail forwarding', done: s.has('unforward'), manual: true, doneLabel: 'Done, removed',
+        body: <>
+          <p>Navras Connect now brings your mail in, so the forwarding set up earlier isn’t needed (some banks block forwarded statements).</p>
+          <ol className="mt-2 space-y-2">
+            <Li n={1}>In Gmail on a computer (or desktop view), open <b>⚙ Settings</b> → <b>See all settings</b>.</Li>
+            <Li n={2}><b>Filters and Blocked Addresses</b>: delete the filters that forward to <b>{mb.alias}</b>.</Li>
+            <Li n={3}><b>Forwarding and POP/IMAP</b>: choose <b>Disable forwarding</b>, then <b>Save Changes</b>.</Li>
+          </ol>
+        </>,
+        actions: <Button variant="secondary" onClick={() => openInBrowser('https://mail.google.com/mail/u/0/#settings/filters', ios)}><ExternalLink size={15} /> Open Gmail settings</Button>
+      } as WStep] : []),
       { ...testStep, body: <>
         <p>Bills and receipts from the last 30 days are on their way now; new ones follow every 5 minutes. This step ticks itself when the first one arrives.</p>
       </> }
@@ -294,7 +305,6 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
     ];
   }
 
-  if (mb.provider === 'gmail' && GMAIL_CONNECT_URL && byHand && !live) steps[0] = { ...steps[0], body: <>{steps[0].body}<button type="button" onClick={() => setByHand(false)} className="mt-2 text-[12.5px] font-semibold underline">Use one-tap Connect instead</button></> };
   doneFn = s.done;
   const allDone = steps.every(x => x.done);
   // Every step just finished (by a tap, or by Gmail's verification arriving later): go Home and

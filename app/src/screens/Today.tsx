@@ -20,6 +20,7 @@ import { EventSheet } from '../components/EventSheet';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
 import { setupState, inboxStatus, learningPhase } from '../lib/setup';
+import { GMAIL_CONNECT_URL } from '../lib/connect';
 import { InstallSheet } from '../components/InstallApp';
 import { DidYouKnow } from '../components/DidYouKnow';
 import { MarketStrip } from '../components/MarketStrip';
@@ -120,6 +121,9 @@ export function Today() {
     for (const n of data.notes) if (!n.done && n.expiry && soon(n.expiry, 7))
       out.push({ key: `ne${n.id}`, section: 'notes', art: 'notebook', title: `${n.title} ${n.expiry < t ? 'deadline passed' : 'expires'}`, sub: n.expiry < t ? `overdue since ${shortDate(n.expiry)}` : relDay(n.expiry).toLowerCase(), onTap: tab('notes', 'navras.notesTab', 'notes', n.id), urgent: n.expiry <= t });
     if (data.pending.length) out.push({ key: 'review', section: 'notes', art: 'inbox', always: true, title: `${data.pending.length} item${data.pending.length > 1 ? 's' : ''} to review`, sub: learningPhase(data.mailboxes) ? 'Navras is learning your senders · one tap each' : 'new senders · one tap each', onTap: () => go({ name: 'inbox' }) });
+    // Gmail inboxes still on Gmail's own forwarding: move them to one-tap Connect (banks block forwarded statements).
+    if (GMAIL_CONNECT_URL) for (const m of data.mailboxes.filter(x => !x.sample && x.provider === 'gmail' && x.status !== 'revoked' && !x.connected && inboxStatus(x) !== 'pending'))
+      out.push({ key: `ot${m.id}`, section: 'notes', always: true, urgent: true, art: 'inbox', title: `Reconnect ${m.label}`, sub: 'one tap · some bank statements can’t come in until you do', onTap: () => go({ name: 'mailbox', id: m.id }) });
     for (const m of data.mailboxes.filter(x => x.status === 'silent')) out.push({ key: `mb${m.id}`, section: 'notes', always: true, art: 'shield', title: `${m.label} went quiet`, sub: `nothing since ${shortDate(m.lastItemAt)}`, onTap: () => go({ name: 'mailbox', id: m.id }) });
     for (const n of data.notes) {
       if (n.done || !n.remindAt) continue;
