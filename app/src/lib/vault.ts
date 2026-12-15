@@ -1,6 +1,7 @@
 import { planCycle, addCycle } from './ingest/extract';
 import { senderCurrency } from './money';
 import { nextOccurrence } from './repeat';
+import { repairDuplicates } from './holdings';
 // Encrypted persistence. The vault is a single AES-GCM sealed JSON document in IndexedDB.
 // Passcode-derived key wraps a random data key; nothing is ever stored in plaintext.
 
@@ -152,6 +153,12 @@ export function normalise(data: VaultData): VaultData {
       if (forget.size) v.recollect = Math.max(v.recollect ?? 0, 31);
     }
     done.add('ticket-placeholders-2026-12');
+  }
+  if (!done.has('holding-dupes-2026-12')) {
+    // Fund confirmations read twice (re-collection, two mailboxes) were counted twice: removed and the
+    // units/cost they added taken back out.
+    for (const h of v.holdings ?? []) repairDuplicates(h);
+    done.add('holding-dupes-2026-12');
   }
   v.migrations = [...done];
   return v;

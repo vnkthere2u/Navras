@@ -21,6 +21,7 @@ import { senderDomain, isPersonalMailDomain, addCycle } from './ingest/extract';
 import { cleanSharedText } from './share';
 import { scheduleAll } from './notify';
 import { fetchNavs, fetchPrevNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
+import { addTransactions, applyStatement, uniqueTxns, txnKey, type Txn } from './holdings';
 
 type Phase = 'loading' | 'welcome' | 'locked' | 'ready';
 
@@ -189,22 +190,26 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
       const existing = d.holdings.find(key);
       const { txn, ...fields } = e;
       if (existing && txn) {
-        // Confirmation email: add units and the transaction.
-        existing.units = +(existing.units + (fields.units ?? 0)).toFixed(4);
-        if (!existing.costUnknown) existing.invested += fields.invested ?? 0;
-        existing.transactions = [...(existing.transactions ?? []), ...(fields.transactions ?? [])];
-        if (fields.price) { existing.price = fields.price; existing.pricedAt = fields.pricedAt ?? existing.pricedAt; }
+        // Confirmation email: counted once, by its fingerprint; already inside a later statement → recorded only.
+        const added = addTransactions(existing, fields.units ?? 0, fields.invested ?? 0, fields.transactions ?? [], fields.price, fields.pricedAt);
+        if (!added) return undefined;
         C('changed', 'investments', existing.id, `${existing.name}: new transaction`, fields.units ? `${fields.units > 0 ? '+' : ''}${fields.units} units` : undefined, ['navras.investTab', 'holdings']);
       } else if (existing) {
-        // Statement: absolute position as of the statement date.
+        // Statement: the position as of its date, plus confirmations dated after it.
         if (!existing.asOf || !fields.asOf || fields.asOf >= existing.asOf) {
-          Object.assign(existing, Object.fromEntries(Object.entries(fields).filter(([k, v]) => v != null && !(k === 'invested' && fields.costUnknown))), { source: p.source });
-          if (!fields.costUnknown) existing.costUnknown = false;
-          if (fields.transactions?.length) existing.transactions = fields.transactions;
-          C('changed', 'investments', existing.id, `${existing.name} updated from statement`, `${existing.units} units`, ['navras.investTab', 'holdings']);
+          const { before, after } = applyStatement(existing, { ...fields, source: p.source } as Partial<Holding>);
+          const fixed = Math.abs(after - before) > 0.001 && before > 0;
+          C('changed', 'investments', existing.id, `${existing.name} ${fixed ? 'checked against statement' : 'updated from statement'}`, fixed ? `${before} → ${after} units` : `${after} units`, ['navras.investTab', 'holdings']);
+        } else {
+          // An older statement: its transactions fill the history; units stay as the newer one says.
+          const have = new Set((existing.transactions ?? []).map(txnKey));
+          const add = (fields.transactions ?? []).filter((t: Txn) => !have.has(txnKey(t)));
+          if (!add.length) return undefined;
+          existing.transactions = uniqueTxns([...(existing.transactions ?? []), ...add]).sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
         }
       } else if ((fields.units ?? 0) > 0) {
-        const nh = { ...base, ...fields } as Holding;
+        const tx = fields.transactions?.length || !txn ? uniqueTxns(fields.transactions ?? []) : [{ date: fields.pricedAt ?? '', amount: -(fields.invested ?? 0), units: fields.units, kind: 'Purchase' }];
+        const nh = { ...base, ...fields, transactions: tx } as Holding;
         d.holdings.push(nh);
         C('new', 'investments', nh.id, `New holding: ${nh.name}`, `${nh.units} units`, ['navras.investTab', 'holdings']);
       }
