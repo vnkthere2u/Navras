@@ -445,17 +445,24 @@ async function useEngine(er: EngineResult, x: {
     if (!title || (!r.event_start && !r.booking_ref)) return undefined;
     let qr: { blobId: string; name: string; mime: string } | undefined;
     const files: { blobId: string; name: string; mime: string }[] = [];
+    // The entry code: an image named like a QR/barcode, or the inline image the email body shows as one
+    // (VOX: <img src="cid:barcode" alt="QR Code">, no file name).
+    const qrCids = new Set([...(m.html ?? '').matchAll(/<img\b[^>]*>/gi)].map(t => t[0])
+      .filter(tag => /\b(?:alt|title|class|id)\s*=\s*["'][^"']*(?:qr|barcode|ticket|entry)/i.test(tag) || /src\s*=\s*["']cid:[^"']*(?:qr|barcode)/i.test(tag))
+      .map(tag => tag.match(/src\s*=\s*["']cid:([^"']+)["']/i)?.[1]).filter(Boolean) as string[]);
     if (ctx.saveBlob) for (const a of x.files) {
       if (a.content.length > 15e6) continue;
-      const name = a.filename || '';
-      if (/^image\//i.test(a.mimeType) && /qr|barcode|ticket|pass|entry/i.test(name)) { if (!qr) qr = { blobId: await ctx.saveBlob(a.content), name: name || 'qr.png', mime: a.mimeType }; }
+      const name = a.filename && a.filename !== 'attachment' ? a.filename : '';
+      const isQr = /^image\//i.test(a.mimeType) && (/qr|barcode|ticket|pass|entry/i.test(name) || (!!a.contentId && (qrCids.has(a.contentId) || /qr|barcode/i.test(a.contentId))));
+      if (isQr) { if (!qr) qr = { blobId: await ctx.saveBlob(a.content), name: name || 'qr-code.png', mime: a.mimeType }; }
       else if (/pdf/i.test(a.mimeType) || /\.pdf$/i.test(name)) files.push({ blobId: await ctx.saveBlob(a.content), name: name || 'ticket.pdf', mime: 'application/pdf' });
     }
     const kinds = ['movie', 'concert', 'show', 'sports', 'attraction', 'other'];
     const data = nonNull({
       kind: kinds.includes(r.event_kind ?? '') ? r.event_kind : /cinema|movie|film|screen\s*\d/i.test(full) ? 'movie' : 'other',
       title, provider: r.company ?? senderName(m.from), venue: r.venue, start: r.event_start, seats: r.seats, quantity: r.quantity, ref: r.booking_ref,
-      ticketsAt: r.tickets_where ?? (qr ? 'email' : files.length ? 'attachment' : undefined), ticketsApp: r.tickets_app,
+      // An attached ticket (not just an invoice) or a QR in the mail means the ticket is right here.
+      ticketsAt: qr ? 'email' : files.some(f => !/invoice|receipt|tax|bill/i.test(f.name)) ? 'attachment' : r.tickets_where, ticketsApp: r.tickets_app,
       qr, files: files.length ? files : undefined, amount: r.amount ?? r.total_due ?? paidLine(full), currency: r.currency ?? senderCurrency(m.from)
     });
     drafts.length = 0;

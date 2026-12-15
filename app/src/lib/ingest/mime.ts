@@ -11,7 +11,7 @@ export interface ParsedMail {
   date?: string;
   text: string;
   html?: string;
-  attachments: { filename: string; mimeType: string; content: Uint8Array }[];
+  attachments: { filename: string; mimeType: string; content: Uint8Array; contentId?: string }[];
   forwardedBy?: string;   // set when we unwrapped a manual forward
 }
 
@@ -63,7 +63,7 @@ export async function parseMime(raw: Uint8Array | string): Promise<ParsedMail[]>
       inner.forEach(m => (m.forwardedBy = base.from));
       out.push(...inner);
     } else {
-      base.attachments.push({ filename: a.filename ?? 'attachment', mimeType: a.mimeType, content: toBytes(a.content) });
+      base.attachments.push({ filename: a.filename ?? 'attachment', mimeType: a.mimeType, content: toBytes(a.content), contentId: (a as { contentId?: string }).contentId?.replace(/^<|>$/g, '') || undefined });
     }
   }
   const unwrapped = unwrapInlineForward(base);

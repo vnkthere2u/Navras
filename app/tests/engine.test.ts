@@ -208,3 +208,28 @@ describe('dates printed without a year', () => {
     expect(checkResult({ kind: 'event_ticket', confidence: 1, event_start: '2027-02-14T20:00' }, t).dropped).toEqual(['event_start']);
   });
 });
+
+describe('where the entry QR / ticket is in the mail', () => {
+  const ans: EngineResult = { kind: 'event_ticket', confidence: 0.95, company: 'VOX Cinemas', event_name: 'The Forest Film', venue: 'Reem Mall - Abu Dhabi, Cinema 5', event_start: '2027-01-27T16:50', seats: 'D-7, D-6', quantity: 2, booking_ref: 'WM4TEST', event_kind: 'movie' };
+  it('VOX: the inline image the body shows as "QR Code" (cid:barcode, no file name) is the QR', async () => {
+    const gif = Buffer.from('GIF89a-fake').toString('base64');
+    const raw = ['From: VOX Cinemas <tickets@vox.example>', 'To: me@example.com', 'Subject: Your Ticket To: The Forest Film', 'Message-ID: <v1@vox.example>', 'Date: Sun, 27 Dec 2026 11:28:38 +0000', 'MIME-Version: 1.0',
+      'Content-Type: multipart/related; boundary="r"', '', '--r', 'Content-Type: text/html; charset=utf-8', '',
+      '<p>Your Ticket</p><img src="cid:barcode" alt="QR Code" width="94"><p><b>WM4TEST</b></p><p>The Forest Film</p><p>When: 4:50pm Wednesday, 27 January 2027</p><p>Your seats: D-7, D-6</p><p>Order Total: 46.00 AED</p>',
+      '--r', 'Content-Type: image/gif', 'Content-ID: <barcode>', 'Content-Disposition: inline', 'Content-Transfer-Encoding: base64', '', gif, '--r--', ''].join('\r\n');
+    const r = await ingestRawEmail(raw, ctx(ans));
+    expect(r.autoCommit[0].entity.data.qr).toMatchObject({ name: 'qr-code.png', mime: 'image/gif' });
+    expect(r.autoCommit[0].entity.data.ticketsAt).toBe('email');
+  });
+  it('Platinumlist: ticket PDFs are the tickets, tax invoices are kept separately', async () => {
+    const pdf = Buffer.from('%PDF-1.4 fake').toString('base64');
+    const part = (name: string) => [`--b`, `Content-Type: application/octet-stream; name="${name}"`, `Content-Disposition: attachment; filename="${name}"`, 'Content-Transfer-Encoding: base64', '', pdf];
+    const raw = ['From: Platinumlist <notifications@tickets.example>', 'To: me@example.com', 'Subject: Your electronic ticket and payment receipt 32670000 for Race Night, 7 Mar', 'Message-ID: <p1@pl.example>', 'Date: Thu, 05 Mar 2026 11:00:16 +0000', 'MIME-Version: 1.0',
+      'Content-Type: multipart/mixed; boundary="b"', '', '--b', 'Content-Type: text/plain; charset=utf-8', '', 'Thank you for your purchase. ORDER: 32670000. Race Night, 7 Mar 2026 19:00, Abu Dhabi Turf Club.',
+      ...part('32670000-tax-invoice1.pdf'), ...part('Your electronic ticket 1/2.pdf'), ...part('Your electronic ticket 2/2.pdf'), '--b--', ''].join('\r\n');
+    const r = await ingestRawEmail(raw, ctx({ kind: 'event_ticket', confidence: 0.95, company: 'Platinumlist', event_name: 'Race Night', venue: 'Abu Dhabi Turf Club', event_start: '2026-03-07T19:00', booking_ref: '32670000', tickets_where: 'app', event_kind: 'sports' }));
+    const d = r.autoCommit[0].entity.data;
+    expect(d.files.map((f: { name: string }) => f.name)).toEqual(['32670000-tax-invoice1.pdf', 'Your electronic ticket 1/2.pdf', 'Your electronic ticket 2/2.pdf']);
+    expect(d.ticketsAt).toBe('attachment');
+  });
+});

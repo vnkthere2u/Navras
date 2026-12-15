@@ -66,7 +66,40 @@ function QrImage({ file }: { file: NonNullable<EventTicket['qr']> }) {
   );
 }
 
+const isInvoice = (n: string) => /invoice|receipt|tax|bill/i.test(n);
+
+/** Ticket PDFs (Platinumlist "Your electronic ticket 1/2.pdf"…): their pages, QR included, shown right here. */
+function TicketPages({ files }: { files: NonNullable<EventTicket['files']> }) {
+  const [pages, setPages] = useState<string[]>([]);
+  useEffect(() => {
+    let urls: string[] = [];
+    let live = true;
+    (async () => {
+      const dek = useStore.getState().dek;
+      if (!dek) return;
+      const { renderPdfPages } = await import('../lib/ingest/pdf');
+      for (const f of files) {
+        const b = await loadBlob(dek, f.blobId);
+        if (!b) continue;
+        const imgs = await renderPdfPages(b, undefined, 2, 1.6).catch(() => [] as Blob[]);
+        urls = [...urls, ...imgs.map(x => URL.createObjectURL(x))];
+        if (live) setPages(urls);
+      }
+    })();
+    return () => { live = false; urls.forEach(u => URL.revokeObjectURL(u)); };
+  }, [files.map(f => f.blobId).join()]); // eslint-disable-line
+  return (
+    <div className="space-y-2">
+      {pages.length ? pages.map((u, i) => <img key={i} src={u} alt={`Ticket page ${i + 1}`} className="w-full rounded-2xl bg-white ring-1 ring-[#191714]/10" />)
+        : <div className="h-64 animate-pulse rounded-2xl bg-[#191714]/[.05]" />}
+      <div className="text-center text-[12px] font-semibold text-[#6E675D]">Show the QR on the ticket at the entrance</div>
+    </div>
+  );
+}
+
 export function TicketSheet({ t, onClose }: { t: EventTicket; onClose: () => void }) {
+  const ticketFiles = (t.files ?? []).filter(f => !isInvoice(f.name));
+  const invoices = (t.files ?? []).filter(f => isInvoice(f.name));
   const update = useStore(s => s.update);
   const [confirm, setConfirm] = useState(false);
   const rows: [string, React.ReactNode][] = [
@@ -81,7 +114,7 @@ export function TicketSheet({ t, onClose }: { t: EventTicket; onClose: () => voi
   return (
     <Sheet open onClose={onClose} title={t.title}>
       <div className="space-y-3 pb-4">
-        {t.qr ? <QrImage file={t.qr} /> : t.ticketsAt === 'app' ? (
+        {t.qr ? <QrImage file={t.qr} /> : ticketFiles.length ? <TicketPages files={ticketFiles} /> : t.ticketsAt === 'app' ? (
           <div className="flex gap-3 rounded-2xl bg-[#C9D9EE]/60 p-4 text-[13.5px]"><Smartphone size={18} className="mt-0.5 shrink-0" /><span>Your tickets are in the <b>{t.ticketsApp ?? `${t.provider ?? 'organiser'} app`}</b>. Open it at the entrance.</span></div>
         ) : t.ticketsAt === 'later' ? (
           <div className="flex gap-3 rounded-2xl bg-[#F3D9A4]/50 p-4 text-[13.5px]"><TicketIcon size={18} className="mt-0.5 shrink-0" /><span>The tickets will be sent later. Navras adds them here when they arrive.</span></div>
@@ -93,7 +126,8 @@ export function TicketSheet({ t, onClose }: { t: EventTicket; onClose: () => voi
             </div>
           ))}
         </div>
-        {t.files?.length ? <DocFiles files={t.files} title="Tickets & invoices" /> : null}
+        {ticketFiles.length ? <DocFiles files={ticketFiles} title="Tickets" /> : null}
+        {invoices.length ? <DocFiles files={invoices} title="Invoices" /> : null}
         <div className={clsx('flex items-center justify-between pt-1 text-[11.5px] text-[#6E675D]')}>
           <span className="flex items-center gap-1"><MapPin size={12} /> From your email</span>
           <button onClick={() => (confirm ? update(d => { d.tickets = (d.tickets ?? []).filter(x => x.id !== t.id); }).then(onClose) : setConfirm(true))} className="inline-flex items-center gap-1 font-semibold text-[#B4441C]"><Trash2 size={13} /> {confirm ? 'Tap to remove' : 'Remove'}</button>
