@@ -244,6 +244,8 @@ function CalendarCard({ mb }: { mb: Mailbox }) {
   const googleOn = useGoogleEnabled(relay);
   const waiting = !mb.calendarAt && (viaGoogle ? !!mb.connected?.calendar : mb.calendarAsked && Date.now() - Date.parse(mb.calendarAsked) < 30 * 60e3);
   const on = !!mb.calendarAt;
+  // With Google sign-in the calendar comes with the Gmail connection: nothing extra to tap before that.
+  if (googleOn && !mb.connected) return null;
   return (
     <Card className="space-y-2.5 p-4">
       <div className="flex items-center justify-between gap-3">
