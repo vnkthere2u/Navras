@@ -49,7 +49,7 @@ interface State {
   /** Fingerprint / face. true, 'cancelled', or an error message. */
   unlockBio(): Promise<true | string>;
   finishUnlock(dek: CryptoKey, data: VaultData): Promise<true>;
-  lock(): void;
+  lock(discard?: boolean): void;   // discard: the vault on disk was just replaced (restore) — don't save over it
   wipe(): Promise<void>;
   go(r: Route): void;
   back(): void;
@@ -483,6 +483,11 @@ function healthCheck(d: VaultData) {
 }
 
 let saveTimer: ReturnType<typeof setTimeout> | undefined;
+// Bumped on every lock/wipe. Work that started before (mail being read, a device sync, a save
+// waiting on its timer) belongs to the unlocked session and must never touch the locked state:
+// the locked app holds an EMPTY copy of the data, and saving that would erase the vault.
+let session = 0;
+export const currentSession = () => session;
 let devSyncTimer: ReturnType<typeof setTimeout> | undefined;
 let devSyncBusy = false;
 
@@ -594,12 +599,20 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
-  lock() {
+  lock(discard) {
+    // Save a change still waiting on its timer first, then close the session.
+    const { dek, data, phase } = get();
+    const waiting = !!saveTimer;
+    clearTimeout(saveTimer); saveTimer = undefined;
+    if (waiting && !discard && dek && phase === 'ready') saveVault(dek, data).catch(() => {});
+    session++;
     clearGrace().catch(() => {});
     set({ dek: undefined, data: emptyVault(), phase: 'locked', route: { name: 'today' }, history: [] });
   },
 
   async wipe() {
+    clearTimeout(saveTimer); saveTimer = undefined;
+    session++;
     await clearGrace();
     await wipeVault();
     await writeSosCard(null);
@@ -621,13 +634,19 @@ export const useStore = create<State>((set, get) => ({
   },
 
   async update(fn) {
+    // Locked: the data on hand is an empty placeholder. Late work from before the lock is dropped
+    // (mail stays on the relay and is read again after unlock), never applied or saved.
+    if (get().phase === 'locked') return;
     const data = clone(get().data);
     fn(data);
     set({ data });
     const dek = get().dek;
     if (!dek) return;
     clearTimeout(saveTimer);
+    const mine = session;
     saveTimer = setTimeout(() => {
+      saveTimer = undefined;
+      if (mine !== session || get().dek !== dek || get().phase !== 'ready') return;
       saveVault(dek, get().data).catch(e => get().toast(`Save failed: ${e.message}`, 'err'));
       syncSosCard(get().data).catch(() => {});
       scheduleAll(get().data).catch(() => {});
@@ -655,8 +674,10 @@ export const useStore = create<State>((set, get) => ({
     const next = { ...get().data, sync: { ...p } };
     if (fresh) await primeFreshDevice(dek, next);
     set({ data: next });
+    const mine = session;
     try {
       const res = await syncOnce(data.settings.relayUrl, dek, next);
+      if (mine !== session || get().dek !== dek) return 'Locked before linking finished — try again';
       set({ data: res.data });
       await saveVault(dek, res.data);
       scheduleAll(res.data).catch(() => {});
@@ -672,8 +693,10 @@ export const useStore = create<State>((set, get) => ({
     const { data: snap, dek } = get();
     if (!dek || !snap.sync || !snap.settings.relayUrl || devSyncBusy || !navigator.onLine) return;
     devSyncBusy = true;
+    const mine = session;
     try {
       const res = await syncOnce(snap.settings.relayUrl, dek, snap);
+      if (mine !== session || get().dek !== dek) return;
       const cur = get().data;
       const next = rebase(snap, cur, res.data);
       set({ data: next });
@@ -726,7 +749,9 @@ export const useStore = create<State>((set, get) => ({
     // Navras's engine reads through the relay with this inbox's own key (not for sample data).
     const read = !sample && !d.settings.demo && mbx?.relayToken && d.settings.relayUrl ? relayEngine(d.settings.relayUrl, mbx.alias, mbx.relayToken) : undefined;
     const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read };
+    const mine = session;
     const r = await ingestRawEmail(raw, ctx);
+    if (mine !== session) return r;
     await get().update(v => {
       applyResult(v, r, mailboxId);
       v.seenMessageIds = [...seen].slice(-5000);
@@ -993,6 +1018,7 @@ export const useStore = create<State>((set, get) => ({
       return;
     }
     set({ syncing: true, syncProgress: undefined });
+    const mine = session;
     let total = 0, failed = 0;
     const startedAt = new Date().toISOString();
     try {
@@ -1008,9 +1034,11 @@ export const useStore = create<State>((set, get) => ({
       if (all) { set({ syncProgress: { done: 0, total: all } }); if (!silent && all > 3) get().toast(`Reading ${all} emails on this phone…`); }
       for (const { mb, ids } of queues) {
         for (const id of ids) {
+          if (mine !== session) return;       // locked meanwhile: the rest is read after unlock
           try {
             const raw = await fetchItem(data.settings.relayUrl, mb.alias, mb.relayToken!, mb.privateKeyJwk!, id);
             if (raw) await get().ingestEmail(raw, mb.id);
+            if (mine !== session) return;     // not saved, so not removed from the relay either
             await ackItem(data.settings.relayUrl, mb.alias, mb.relayToken!, id);
             total++;
           } catch (e: any) {
@@ -1021,6 +1049,7 @@ export const useStore = create<State>((set, get) => ({
           set({ syncProgress: { done: total + failed, total: all } });
         }
       }
+      if (mine !== session) return;
       if (failed && !silent) get().toast(`${failed} email${failed > 1 ? 's' : ''} couldn’t be read; Navras will try again`, 'warn');
       await get().update(d => {
         healthCheck(d);

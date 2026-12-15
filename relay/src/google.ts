@@ -34,7 +34,7 @@ export const QUERIES = [
   `{"out for delivery" delivered shipped dispatched shipment "on its way" "on the way" "order placed" "arriving today" "your order" "your package"} -subject:("sign-in" OR "sign in" OR password OR "verification code" OR "login code" OR "new device")${NOT_BULK}`
 ];
 const ALWAYS = ' -in:sent -in:chats -in:spam -in:trash -from:me -to:navras.org';
-const BACKFILL_DAYS = 30, MAX_PER_RUN = 25, KEEP_IDS = 600, EVERY_MIN = 5, CAL_EVERY_MIN = 15;
+const BACKFILL_DAYS = 30, REBUILD_DAYS = 120, MAX_PER_RUN = 25, KEEP_IDS = 600, EVERY_MIN = 5, CAL_EVERY_MIN = 15;
 const CAL_PAST_DAYS = 1, CAL_AHEAD_DAYS = 120;
 
 export interface Conn {
@@ -101,7 +101,21 @@ export async function callback(env: GoogleEnv, url: URL): Promise<Response> {
   const email = emailOf(j.id_token) ?? tk.hint;
   const prev = await env.ALIASES.get<Conn>(`gconn:${tk.alias}`, 'json');
   if (prev?.token) await revoke(await openToken(env, prev.token).catch(() => '')).catch(() => {});
-  const conn: Conn = { alias: tk.alias, email, token: await sealToken(env, j.refresh_token), scopes, since: Math.floor(Date.now() / 1000) - BACKFILL_DAYS * 86400, done: prev?.email === email ? prev.done : [], createdAt: new Date().toISOString() };
+  // The same Gmail connected before from another Navras (a new phone, or this phone set up again):
+  // mail moves to the new one (the old one can't open it any more), and a longer stretch of past
+  // mail is read so the new Navras is rebuilt with what the old one had.
+  const idx = (await env.ALIASES.get<string[]>('gconn:index', 'json')) ?? [];
+  let moved = false;
+  for (const a of idx) {
+    if (a === tk.alias) continue;
+    const o = await env.ALIASES.get<Conn>(`gconn:${a}`, 'json');
+    if (!o || o.email.toLowerCase() !== email.toLowerCase()) continue;
+    await env.ALIASES.delete(`gconn:${a}`);       // its Google grant is the same one: not revoked
+    await removeFromIndex(env, a);
+    moved = true;
+  }
+  const days = moved ? REBUILD_DAYS : BACKFILL_DAYS;
+  const conn: Conn = { alias: tk.alias, email, token: await sealToken(env, j.refresh_token), scopes, since: Math.floor(Date.now() / 1000) - days * 86400, done: prev?.email === email ? prev.done : [], createdAt: new Date().toISOString() };
   await env.ALIASES.put(`gconn:${tk.alias}`, JSON.stringify(conn));
   await addToIndex(env, tk.alias);
   const back = `${APP}/?gmail=connected&to=${encodeURIComponent(tk.alias + '@navras.org')}&account=${encodeURIComponent(email)}${scopes.includes(CAL_SCOPE) ? '&calendar=1' : ''}`;
@@ -132,6 +146,10 @@ export async function disconnect(env: GoogleEnv, alias: string) {
   await env.ALIASES.put('gconn:index', JSON.stringify(idx.filter(a => a !== alias)));
 }
 
+async function removeFromIndex(env: GoogleEnv, alias: string) {
+  const idx = (await env.ALIASES.get<string[]>('gconn:index', 'json')) ?? [];
+  await env.ALIASES.put('gconn:index', JSON.stringify(idx.filter(a => a !== alias)));
+}
 async function addToIndex(env: GoogleEnv, alias: string) {
   const idx = (await env.ALIASES.get<string[]>('gconn:index', 'json')) ?? [];
   if (!idx.includes(alias)) await env.ALIASES.put('gconn:index', JSON.stringify([...idx, alias]));

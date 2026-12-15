@@ -29,7 +29,9 @@ export async function vaultExists(): Promise<boolean> {
 export async function createVault(passcode: string, data: VaultData): Promise<CryptoKey> {
   const { dek, header } = await createVaultKey(passcode);
   const sealed = await sealJson(dek, data);
-  await set(KEY, { ...header, ...sealed } satisfies VaultEnvelope);
+  const old = (await get(KEY)) as (VaultEnvelope & { items?: number }) | undefined;
+  if (old?.ct) await keepRestorePoint(old, 'drop');   // never replace a vault without keeping it
+  await set(KEY, { ...header, ...sealed, items: itemCount(data) });
   return dek;
 }
 
@@ -206,10 +208,46 @@ export function recordFail(): number {
 }
 export function clearFails() { localStorage.removeItem(FAILS); }
 
+/** How much a vault holds (items across every section): kept beside the sealed copy, never sent anywhere. */
+export function itemCount(d: Partial<VaultData>): number {
+  let n = 0;
+  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'orders', 'deposits', 'loans', 'policies', 'ids', 'tickets', 'mailboxes', 'events'] as const) n += ((d as any)[k] as unknown[] | undefined)?.length ?? 0;
+  return n;
+}
+
+// ---------- restore points ----------
+// The sealed vault as it was: one a day (last 7 days) and one just before any save that would drop
+// more than half of what it held. Same encryption and passcode as the vault; they never leave the phone.
+const RESTORE = 'navras.vault.restore';
+export interface RestorePoint { at: string; items: number; reason: 'daily' | 'drop'; env: VaultEnvelope & { items?: number } }
+export const listRestorePoints = async (): Promise<RestorePoint[]> => ((await get(RESTORE)) as RestorePoint[] | undefined) ?? [];
+export async function useRestorePoint(at: string): Promise<void> {
+  const p = (await listRestorePoints()).find(x => x.at === at);
+  if (!p) throw new Error('That copy is no longer on this phone');
+  const cur = (await get(KEY)) as (VaultEnvelope & { items?: number }) | undefined;
+  if (cur) await keepRestorePoint(cur, 'drop');      // the current state can be gone back to as well
+  await set(KEY, p.env);
+}
+async function keepRestorePoint(env: VaultEnvelope & { items?: number }, reason: RestorePoint['reason']) {
+  const all = await listRestorePoints();
+  if (all.some(p => p.env.ct === env.ct)) return;
+  all.unshift({ at: new Date().toISOString(), items: env.items ?? 0, reason, env });
+  const daily = all.filter(p => p.reason === 'daily').slice(0, 7), drops = all.filter(p => p.reason === 'drop').slice(0, 5);
+  await set(RESTORE, all.filter(p => daily.includes(p) || drops.includes(p)));
+}
+
 export async function saveVault(dek: CryptoKey, data: VaultData): Promise<void> {
-  const env = (await get(KEY)) as VaultEnvelope;
+  const env = (await get(KEY)) as VaultEnvelope & { items?: number };
+  const items = itemCount(data);
+  if (env?.ct) {
+    const before = env.items ?? 0;
+    const today = new Date().toISOString().slice(0, 10);
+    const last = (await listRestorePoints()).find(p => p.reason === 'daily');
+    if (before >= 10 && items < before * 0.5) await keepRestorePoint(env, 'drop');
+    else if (last?.at.slice(0, 10) !== today) await keepRestorePoint(env, 'daily');
+  }
   const sealed = await sealJson(dek, data);
-  await set(KEY, { ...env, ...sealed });
+  await set(KEY, { ...env, ...sealed, items });
 }
 
 /** Encrypted backup file — still requires the passcode to open. */
@@ -221,11 +259,14 @@ export async function exportVaultFile(): Promise<Blob> {
 export async function importVaultFile(text: string): Promise<void> {
   const parsed = JSON.parse(text);
   if (parsed?.app !== 'navras' || !parsed.envelope?.ct) throw new Error('Not a Navras backup');
+  const cur = (await get(KEY)) as (VaultEnvelope & { items?: number }) | undefined;
+  if (cur?.ct) await keepRestorePoint(cur, 'drop');
   await set(KEY, parsed.envelope);
 }
 
 export async function wipeVault(): Promise<void> {
   await del(KEY);
+  await del(RESTORE);   // "Erase" means everything, earlier copies included
 }
 
 // ---------- Encrypted blobs (locked statement PDFs waiting for a password) ----------

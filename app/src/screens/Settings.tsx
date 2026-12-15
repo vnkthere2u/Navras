@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import { Lock, Download, Upload, Bell, Server, KeyRound, Trash2, ShieldCheck, ShieldX, Smartphone, Cloud, Ban, FileUp, Play, CheckCircle2, BellRing, Eraser, Loader2, ChevronDown } from 'lucide-react';
 import { useStore } from '../lib/store';
-import { exportVaultFile, importVaultFile, passcodeLength, changePasscode } from '../lib/vault';
+import { exportVaultFile, importVaultFile, passcodeLength, changePasscode, listRestorePoints, useRestorePoint as restoreFrom, type RestorePoint } from '../lib/vault';
 import { planNotifications } from '../lib/notify';
 import { enablePush, disablePush, syncPushSchedule, pushSupported, subscribeOwnerAlerts, fetchUsage } from '../lib/push';
 import { sampleEmails } from '../lib/demo';
@@ -152,7 +152,8 @@ export function Settings() {
         <p className="text-[12.5px] text-slate-500">The backup file stays locked. Restoring it needs your passcode, so keep both safe.</p>
         <Button full variant="secondary" onClick={async () => { const b = await exportVaultFile(); const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `navras-backup-${new Date().toISOString().slice(0, 10)}.json`; a.click(); }}><Download size={16} /> Export encrypted backup</Button>
         <Button full variant="ghost" onClick={() => fileRef.current?.click()}><Upload size={16} /> Restore from backup</Button>
-        <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; try { await importVaultFile(await f.text()); toast('Backup restored. Unlock it with that backup’s passcode.'); lock(); } catch (err: any) { toast(err.message, 'err'); } }} />
+        <RestorePoints />
+        <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (!f) return; try { await importVaultFile(await f.text()); toast('Backup restored. Unlock it with that backup’s passcode.'); lock(true); } catch (err: any) { toast(err.message, 'err'); } }} />
       </Card>
       </Group>
 
@@ -584,3 +585,29 @@ function DevicesCard() {
 }
 
 /** Share the sender choices this phone learned, so they can be built into Navras for everyone. */
+
+/** Earlier copies of the vault kept on this phone (daily, and before any big drop): one tap back. */
+function RestorePoints() {
+  const [list, setList] = useState<RestorePoint[]>();
+  const [ask, setAsk] = useState<string>();
+  const lock = useStore(s => s.lock);
+  const toast = useStore(s => s.toast);
+  useEffect(() => { listRestorePoints().then(setList).catch(() => setList([])); }, []);
+  if (!list?.length) return null;
+  return (
+    <div className="rounded-2xl bg-slate-50 p-3">
+      <div className="mb-1.5 text-[12.5px] font-semibold text-slate-700">Earlier copies on this phone</div>
+      {list.map(p => (
+        <div key={p.at} className="flex items-center gap-2 border-t border-slate-200/70 py-2 first:border-0">
+          <div className="min-w-0 flex-1 text-[12.5px] text-slate-600">
+            <span className="font-semibold text-slate-800">{shortDate(p.at.slice(0, 10))} · {timeOf(p.at)}</span>
+            {p.items ? ` · ${p.items} items` : ''}{p.reason === 'drop' ? ' · kept before a big change' : ''}
+          </div>
+          {ask === p.at
+            ? <Button variant="secondary" onClick={async () => { try { await restoreFrom(p.at); toast('Earlier copy restored. Unlock with your passcode.'); lock(true); } catch (e: any) { toast(e.message, 'err'); } }}>Yes, go back</Button>
+            : <Button variant="ghost" onClick={() => setAsk(p.at)}>Restore</Button>}
+        </div>
+      ))}
+    </div>
+  );
+}
