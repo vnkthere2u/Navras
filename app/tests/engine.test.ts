@@ -233,3 +233,21 @@ describe('where the entry QR / ticket is in the mail', () => {
     expect(d.ticketsAt).toBe('attachment');
   });
 });
+
+import { extractGeneric } from '../src/lib/ingest/extract';
+
+describe('movies and events are never trips', () => {
+  it('without the engine, a cinema booking is read as a ticket, not a flight', () => {
+    const g = extractGeneric('Star Cinemas <ticket@cinema.example>', 'Purchase Confirmation', 'Booking Id - 71DCTEST We look forward to seeing you at the movies! Yeh Prem Mol Liya November 28, 2026 19:45 PM SCREEN 05 seats A6, A7', '2026-11-28', 'travel')!;
+    expect(g.entity.type).toBe('ticket');
+    expect(g.entity.data).toMatchObject({ kind: 'movie', ref: '71DCTEST', start: '2026-11-28' });
+  });
+  it('a cinema booking saved earlier as a trip moves to Tickets', () => {
+    const v = emptyVault();
+    v.trips.push({ id: 't', createdAt: '', source: { channel: 'email', sender: 'ticket@starcinemas.example' }, mode: 'flight', title: 'Star Cinemas', carrier: 'Star Cinemas', start: '2027-01-10' } as any,
+      { id: 'f', createdAt: '', source: { channel: 'email' }, mode: 'flight', title: 'CCU → AUH', start: '2027-01-12', pnr: 'AB12CD' } as any);
+    const w = normalise(v);
+    expect(w.trips.map(t => t.id)).toEqual(['f']);
+    expect(w.tickets?.map(t => [t.title, t.kind])).toEqual([['Star Cinemas', 'movie']]);
+  });
+});

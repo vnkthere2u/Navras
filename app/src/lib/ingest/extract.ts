@@ -411,6 +411,8 @@ export function planCycle(t: string): 'monthly' | 'quarterly' | 'yearly' | undef
   return undefined;
 }
 
+const EVENT_HINT = /cinema|movie|screen\s*\d|showtime|concert|\barena\b|stadium|theatre|theater|tickets?\s+(?:for|to)\b|your\s+seats?|platinumlist|ticketmaster|bookmyshow/i;
+
 export function detectCycle(t: string): 'weekly' | 'monthly' | 'quarterly' | 'yearly' | 'unknown' {
   const plan = planCycle(t);
   if (plan) return plan;
@@ -496,6 +498,13 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
   }
   if (section === 'travel') {
     const fl = findFlight(all);
+    // A cinema / concert / event booking is a ticket, not a trip (no flight, train or PNR in it).
+    if (!fl && !/IRCTC|train\s+no|\bPNR\b|boarding|itinerary|check-?in\s+date|hotel/i.test(all) && EVENT_HINT.test(all)) {
+      const ref = all.match(/(?:booking|order|confirmation)\s*(?:id|no\.?|number|ref(?:erence)?)?\s*[-:#]?\s*((?=[A-Z0-9]*\d)[A-Z0-9]{5,14})\b/i)?.[1];
+      const title = subject.replace(/^(?:fwd?|re):\s*/i, '').replace(/your\s+ticket\s+to:?|purchase\s+confirmation|booking\s+confirmed:?|order\s*#?\s*\d+|[-–!]+\s*$/gi, ' ').replace(/\s+/g, ' ').trim() || who;
+      const data = { kind: /cinema|movie|film|screen\s*\d/i.test(all) ? 'movie' : 'other', title, provider: who, start: parseDate(all), ref, currency: cur };
+      return { section, confidence: 0.6, entity: { type: 'ticket', data }, summary: `${title} · tickets`, missing: [] };
+    }
     const start = findLabeled(all, [/depart(?:ure|s)?/, /journey\s+date/, /date\s+of\s+(?:travel|journey)/, /check-?in/, /travel\s+date/], 'date', cur) ?? parseDate(all);
     const train = /IRCTC|train\s+no/i.test(all);
     const data = {

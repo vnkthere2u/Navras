@@ -102,7 +102,9 @@ export function Today() {
       const when = leg?.depart ?? tr.start;
       if (!soon(when, 2) || when.slice(0, 10) < t) continue;
       const what = leg && legsOf(tr).length > 1 ? `${cityOf(leg.from)} → ${cityOf(leg.to)}` : tr.title;
-      out.push({ when: when.slice(0, 10), key: `t${tr.id}${when}`, section: 'travel', art: 'plane', title: tr.sharedBy ? `${tr.sharedBy} ${tr.mode === 'train' ? 'travels' : 'flies'} ${leg ? `${cityOf(leg.from)} → ${cityOf(leg.to)}` : what.replace(`${tr.sharedBy}'s `, '')}` : `${tr.mode === 'train' ? 'Train' : 'Fly'} ${what}`, sub: `${relDay(when).toLowerCase()}${ticketTime(when) ? ' · ' + ticketTime(when) : ''}`, onTap: () => { sessionStorage.setItem('navras.focus', tr.id); go({ name: 'travel' }); } });
+      // Only flights are "Fly …"; trains "Train …"; anything else (an event saved as a trip) keeps its own name.
+      const verb = tr.mode === 'train' ? 'Train' : tr.mode === 'flight' || (!tr.mode && legsOf(tr).length) ? 'Fly' : '';
+      out.push({ when: when.slice(0, 10), key: `t${tr.id}${when}`, section: 'travel', art: 'plane', title: tr.sharedBy ? `${tr.sharedBy} ${tr.mode === 'train' ? 'travels' : 'flies'} ${leg ? `${cityOf(leg.from)} → ${cityOf(leg.to)}` : what.replace(`${tr.sharedBy}'s `, '')}` : `${verb ? `${verb} ` : ''}${what}`, sub: `${relDay(when).toLowerCase()}${ticketTime(when) ? ' · ' + ticketTime(when) : ''}`, onTap: () => { sessionStorage.setItem('navras.focus', tr.id); go({ name: 'travel' }); } });
     }
     for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions', s.id) }); }
     const tab = (s: SectionId, key: string, val: string, id?: string) => () => { sessionStorage.setItem(key, val); if (id) sessionStorage.setItem('navras.focus', id); go({ name: s } as Route); };
@@ -139,7 +141,7 @@ export function Today() {
     }
     // Tickets for today (movie, concert…): one tap to the QR.
     for (const k of data.tickets ?? []) if (k.start?.slice(0, 10) === t && k.status !== 'cancelled' && isShown(data, 'travel'))
-      out.push({ when: k.start, key: `tk${k.id}`, section: 'travel', art: 'plane', title: k.title, sub: [k.start.length > 10 ? ampm(k.start.slice(11, 16)) : 'today', k.venue?.split(',')[0], k.qr ? 'tap for QR' : k.ticketsApp ? `in ${k.ticketsApp}` : ''].filter(Boolean).join(' · '), urgent: k.start.length > 10 && Date.parse(k.start) - Date.now() < 3 * 3600e3, onTap: tab('travel', 'navras.travelTab', 'tickets', k.id) });
+      out.push({ when: k.start, key: `tk${k.id}`, section: 'travel', art: 'bell', title: k.title, sub: [k.start.length > 10 ? ampm(k.start.slice(11, 16)) : 'today', k.venue?.split(',')[0], k.qr ? 'tap for QR' : k.ticketsApp ? `in ${k.ticketsApp}` : ''].filter(Boolean).join(' · '), urgent: k.start.length > 10 && Date.parse(k.start) - Date.now() < 3 * 3600e3, onTap: tab('travel', 'navras.travelTab', 'tickets', k.id) });
     // Meetings still ahead today (Google Calendar, invites).
     for (const it of timeline) if (it.eventId && it.date === t) out.push({ when: it.date, key: it.key, section: 'today', always: true, art: 'bell', title: it.title, sub: [it.time ? ampm(it.time) : 'all day', it.detail.replace(/^(Meeting|All day)( · )?/, '')].filter(Boolean).join(' · '), urgent: it.urgent, onTap: () => setEvt({ id: it.eventId!, occ: it.occurrence }) });
     // Most pressing first: overdue/due today, then by how soon it is due, then the order above.

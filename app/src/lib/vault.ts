@@ -69,6 +69,20 @@ export function normalise(data: VaultData): VaultData {
     }
     done.add('repeat-done-2026-12');
   }
+  if (!done.has('event-trips-2026-12')) {
+    // Cinema and event bookings read as trips by older versions ("Fly Star Cinemas") become tickets.
+    const EVENTY = /cinema|movie|platinumlist|ticketmaster|bookmyshow|vox\b|coca-?cola arena|etihad arena|dubai opera|concert|stadium/i;
+    const moved = v.trips.filter(t => t.source?.channel === 'email' && !t.legs?.length && EVENTY.test(`${t.title} ${t.carrier ?? ''} ${t.provider ?? ''} ${t.source?.sender ?? ''}`));
+    if (moved.length) {
+      v.tickets ??= [];
+      for (const t of moved) {
+        if (v.tickets.some(k => k.title === t.title && k.start?.slice(0, 10) === t.start?.slice(0, 10))) continue;
+        v.tickets.push({ id: t.id, createdAt: t.createdAt, source: t.source, kind: /cinema|movie|vox/i.test(`${t.title} ${t.carrier} ${t.source?.sender}`) ? 'movie' : 'other', title: t.title, provider: t.carrier ?? t.provider, start: t.start, ref: t.bookingNo, files: t.files, amount: t.amount, currency: t.currency });
+      }
+      v.trips = v.trips.filter(t => !moved.includes(t));
+    }
+    done.add('event-trips-2026-12');
+  }
   if (!done.has('empty-trips-2026-12')) {
     // Older builds made a travel card from emails with nothing usable in them (no route, flight,
     // reference or ticket). Those cards are removed; trips you added yourself are never touched.
