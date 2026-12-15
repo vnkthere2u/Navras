@@ -19,7 +19,7 @@ export function SectionToggles({ hidden, onChange }: { hidden: SectionId[]; onCh
             className={clsx('pressable relative flex min-h-[92px] min-w-0 flex-col overflow-hidden rounded-[20px] p-2.5 text-left ring-2 transition', shown ? 'ring-[#191714]' : 'opacity-45 ring-transparent')}
             style={{ background: s.pastel }}>
             <span className={clsx('absolute top-2 right-2 grid h-5 w-5 place-items-center rounded-full border-[1.6px] border-[#191714]', shown && 'bg-[#191714] text-white')}>{shown && <Check size={12} strokeWidth={3} />}</span>
-            <span className="display truncate pr-5 text-[13px] font-bold">{s.label}</span>
+            <span className="display line-clamp-2 pr-5 text-[13px] leading-tight font-bold break-words">{s.label}</span>
             <span className="line-clamp-2 text-[10.5px] leading-tight font-semibold text-[#191714]/70">{SUBTEXT[s.id] ?? s.blurb}</span>
             <span className="mt-auto flex justify-end"><Art name={s.art} size={30} /></span>
           </button>

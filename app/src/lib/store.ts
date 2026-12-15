@@ -182,7 +182,10 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
       break;
     }
     case 'holding': {
-      const key = (h: Holding) => h.isin ? h.isin === e.isin : e.name && h.name.toLowerCase() === String(e.name).toLowerCase();
+      // The same fund, however the fund house words it ("… Fund Regular Plan - Growth" vs "… Fund - Regular Growth").
+      const fundKey = (n: string) => n.toLowerCase().replace(/\b(fund|plan|option|regular|growth|direct|scheme|the|-)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+      const plan = (n: string) => (/direct/i.test(n) ? 'direct' : 'regular') + (/idcw|dividend/i.test(n) ? '-idcw' : '-growth');
+      const key = (h: Holding) => (h.isin && e.isin ? h.isin === e.isin : !!e.name && (h.name.toLowerCase() === String(e.name).toLowerCase() || (fundKey(h.name) === fundKey(String(e.name)) && plan(h.name) === plan(String(e.name)))));
       const existing = d.holdings.find(key);
       const { txn, ...fields } = e;
       if (existing && txn) {

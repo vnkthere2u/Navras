@@ -18,7 +18,7 @@ const PROMISE: Record<string, [string, string]> = {
   bills: ['Bills', 'Power, phone, EMIs and premiums, due dates pulled out.'],
   subscriptions: ['Subscriptions', 'What renews and when, before you’re charged.'],
   orders: ['Orders', 'Every parcel from every shop. “Arriving today” up top.'],
-  travel: ['Travel', 'Flights, trains and stays: PNR, seat, timings.'],
+  travel: ['Travel & Entertainment', 'Flights, stays, movies and events: PNR, seats, QR tickets.'],
   health: ['Health', 'Medicines timed to your meals, and check-ups.'],
   people: ['People', 'Birthdays and anniversaries, with a wish ready.'],
   notes: ['Notes & papers', 'IDs, policies and documents, locked and searchable.']

@@ -181,14 +181,20 @@ export function parseInvestmentStatement(text: string): ParsedStatement {
 
 export function parseInvestmentEmail(subject: string, text: string): ParsedHolding | undefined {
   const all = `${subject}\n${text}`;
-  const units = num(all.match(/(?:units?\s+(?:allotted|allocated|purchased|credited)|allotted\s+units|no\.?\s+of\s+units)\s*:?\s*([\d,]+\.\d+)/i)?.[1]);
+  // Fund-house wording varies; also "processed at the NAV of 10.309 on 28-Sep-2026 for 4,849.888 Units" (CAMS/KFintech).
+  const plain = all.replace(/\*/g, '');
+  const units = num(plain.match(/(?:units?\s+(?:allotted|allocated|purchased|credited|redeemed)|allotted\s+units|no\.?\s+of\s+units)\s*:?\s*([\d,]+\.\d+)/i)?.[1])
+    ?? num(plain.match(/\bfor\s+([\d,]+\.\d+)\s+units\b/i)?.[1]) ?? num(plain.match(/([\d,]+\.\d{3,4})\s+units\s+(?:have\s+been|were|are)\s+(?:allotted|allocated|credited|redeemed)/i)?.[1]);
   if (!units) return undefined;
-  const nav = num(all.match(/(?:NAV|price)\s*(?:\(.*?\))?\s*(?:of|:|@)?\s*(?:Rs\.?|₹|INR)?\s*([\d,]+\.\d{2,4})/i)?.[1]);
-  const amount = num(all.match(/(?:amount|investment|purchase\s+amount|gross\s+amount)\s*(?:\(.*?\))?\s*:?\s*(?:Rs\.?|₹|INR)\s*([\d,]+(?:\.\d{2})?)/i)?.[1]) ?? (nav ? +(units * nav).toFixed(2) : undefined);
-  const scheme = all.match(/(?:scheme(?:\s+name)?|fund)\s*:\s*([^\n]{5,90})/i)?.[1] ?? all.match(/in\s+([A-Z][\w &().-]{5,80}?(?:Fund|Plan|Growth|ETF))/)?.[1];
+  const nav = num(plain.match(/(?:NAV|price)\s*(?:\(.*?\))?\s*(?:of|:|@)?\s*(?:Rs\.?|₹|INR)?\s*([\d,]+\.\d{2,4})/i)?.[1]);
+  const amount = num(plain.match(/(?:amount|investment|purchase\s+amount|gross\s+amount)\s*(?:\(.*?\))?\s*:?\s*(?:Rs\.?|₹|INR)\s*([\d,]+(?:\.\d{2})?)/i)?.[1])
+    ?? num(plain.match(/\bfor\s+(?:Rs\.?|₹|INR)\s*([\d,]+(?:\.\d{1,2})?)/i)?.[1]) ?? (nav ? +(units * nav).toFixed(2) : undefined);
+  const scheme = plain.match(/(?:scheme(?:\s+name)?|fund)\s*:\s*([^\n]{5,90})/i)?.[1]
+    ?? plain.match(/(?:purchase|redemption|switch|sip|investment)[^\n.]{0,40}?\bin\s+([A-Z][^\n]{5,140}?)\s+for\s+(?:Rs\.?|₹|INR|[\d,]+\.\d+\s+units)/i)?.[1]?.replace(/\s+/g, ' ')
+    ?? plain.match(/in\s+([A-Z][\w &().-]{5,80}?(?:Fund|Plan|Growth|ETF))/)?.[1];
   const isin = all.match(ISIN_ONE)?.[0];
   const folio = all.match(/folio\s*(?:no\.?|number)?\s*:?\s*([\w/]{4,20})/i)?.[1];
-  const date = dmy(all.match(/(?:transaction|allotment|trade)\s+date\s*:?\s*([^\n]{6,20})/i)?.[1] ?? '') ?? undefined;
+  const date = dmy(plain.match(/(?:transaction|allotment|trade)\s+date\s*:?\s*([^\n]{6,20})/i)?.[1] ?? '') ?? dmy(plain.match(/processed\s+at[^\n]{0,40}?\bon\s+(\d{1,2}[-/ ][A-Za-z]{3,9}[-/ ]\d{4}|\d{1,2}[-/]\d{1,2}[-/]\d{4})/i)?.[1] ?? '') ?? undefined;
   const redeem = /redemption|redeemed|switch[\s-]*out/i.test(all);
   if (!scheme && !isin) return undefined;
   const name = cleanName(scheme ?? isin!);

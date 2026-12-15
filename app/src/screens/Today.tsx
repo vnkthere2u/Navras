@@ -16,6 +16,7 @@ import { cityOf } from '../lib/ingest/airports';
 import { nextOccurrence } from '../lib/repeat';
 import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
+import { needsPan } from './Inbox';
 import { EventSheet } from '../components/EventSheet';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
@@ -120,6 +121,9 @@ export function Today() {
       out.push({ key: `id${x.id}`, section: 'notes', art: 'shield', title: `${x.type} ${x.validTo < t ? 'expired' : 'expires'}`, sub: `${x.validTo < t ? `on ${shortDate(x.validTo)}` : relDay(x.validTo).toLowerCase()} · renew it`, onTap: tab('notes', 'navras.notesTab', 'ids', x.id), urgent: (daysUntil(x.validTo) ?? 9) <= 7 });
     for (const n of data.notes) if (!n.done && n.expiry && soon(n.expiry, 7))
       out.push({ key: `ne${n.id}`, section: 'notes', art: 'notebook', title: `${n.title} ${n.expiry < t ? 'deadline passed' : 'expires'}`, sub: n.expiry < t ? `overdue since ${shortDate(n.expiry)}` : relDay(n.expiry).toLowerCase(), onTap: tab('notes', 'navras.notesTab', 'notes', n.id), urgent: n.expiry <= t });
+    // Fund statements waiting only for the PAN: ask directly (one field, then they open themselves).
+    const lockedFunds = data.pending.filter(p => p.locked);
+    if (needsPan(lockedFunds, data.identity.pan)) out.push({ key: 'pan', section: 'investments', always: true, urgent: true, art: 'plant', title: `Add your PAN to open ${lockedFunds.length} statement${lockedFunds.length > 1 ? 's' : ''}`, sub: 'once · your funds update by themselves', onTap: () => go({ name: 'inbox' }) });
     if (data.pending.length) out.push({ key: 'review', section: 'notes', art: 'inbox', always: true, title: `${data.pending.length} item${data.pending.length > 1 ? 's' : ''} to review`, sub: learningPhase(data.mailboxes) ? 'Navras is learning your senders · one tap each' : 'new senders · one tap each', onTap: () => go({ name: 'inbox' }) });
     // Gmail inboxes still on Gmail's own forwarding: move them to one-tap Connect (banks block forwarded statements).
     if (GMAIL_CONNECT_URL) for (const m of data.mailboxes.filter(x => !x.sample && x.provider === 'gmail' && x.status !== 'revoked' && !x.connected && inboxStatus(x) !== 'pending'))
@@ -304,7 +308,7 @@ export function Today() {
         <div className="grid grid-cols-3 gap-2">
           {shownSections(data).filter(s => s.id !== 'today').map((s, i) => (
             <button key={s.id} onClick={() => go({ name: s.id } as Route)} className={clsx('pressable rise relative flex min-h-[96px] min-w-0 flex-col overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
-              <span className="display truncate text-[13.5px] font-bold">{s.label}</span>
+              <span className="display line-clamp-2 text-[13.5px] leading-tight font-bold break-words">{s.label}</span>
               {SUBTEXT[s.id] && <span className="text-[10.5px] leading-tight font-semibold text-[#191714]/70">{SUBTEXT[s.id]}</span>}
               <span className="mt-auto flex justify-end"><Art name={s.art} size={36} /></span>
             </button>

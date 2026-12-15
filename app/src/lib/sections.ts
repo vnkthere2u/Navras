@@ -21,7 +21,7 @@ const S = (id: SectionId, label: string, blurb: string, icon: LucideIcon, art: A
 /** What's inside sections that hold more than their name says (shown under the name on tiles). */
 export const SUBTEXT: Partial<Record<SectionId, string>> = {
   investments: 'Stocks, MF, Deposits & Loan tracker',
-  travel: 'Flights, stays, movies & events',
+  travel: 'Flights, stays, movies, events',
   notes: 'Notes, IDs, Insurance'
 };
 
@@ -32,7 +32,7 @@ export const SECTIONS: SectionMeta[] = [
   S('bills', 'Bills', 'Utilities, EMIs, insurance', ReceiptText, 'bulb', '#F2DED5', '#E6C3B5', '#8A4A33'),
   S('subscriptions', 'Subscriptions', 'Renewals & validity', Repeat, 'loop', '#DCD6F7', '#C2B9F0', '#4F3F9A'),
   S('orders', 'Orders', 'Deliveries & shipments', Package, 'parcel', '#CBE4DD', '#A9D2C7', '#1F6B5C'),
-  S('travel', 'Travel', 'Flights, trains, stays', Plane, 'plane', '#C9D9EE', '#A7C1E4', '#24527F'),
+  S('travel', 'Travel & Entertainment', 'Flights, stays, movies & events', Plane, 'plane', '#C9D9EE', '#A7C1E4', '#24527F'),
   S('health', 'Health', 'Medicines & check-ups', HeartPulse, 'pill', '#FFD9C8', '#F5BBA2', '#9A3F1E'),
   S('people', 'People', 'Birthdays & occasions', Users, 'gift', '#F8D7E3', '#EDB5C9', '#8E2E57'),
   S('notes', 'Notes', 'Notes, reminders, documents', NotebookPen, 'notebook', '#D9E0C8', '#BCC8A3', '#4A5A2A')

@@ -43,7 +43,7 @@ export function More() {
       <div className="grid grid-cols-3 gap-2">
         {shownSections(data).filter(s => s.id !== 'today').map((s, i) => (
           <button key={s.id} onClick={() => go({ name: s.id } as any)} className={clsx('pressable rise relative flex min-h-[118px] min-w-0 flex-col overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
-            <div className="display truncate text-[14px] font-bold">{s.label}</div>
+            <div className="display line-clamp-2 text-[14px] leading-tight font-bold break-words">{s.label}</div>
             {SUBTEXT[s.id] && <div className="text-[10.5px] leading-tight font-semibold text-[#191714]/70">{SUBTEXT[s.id]}</div>}
             <div className="num line-clamp-2 text-[11px] font-medium text-[#191714]/65">{stat[s.id]}</div>
             <div className="mt-auto flex justify-end"><Art name={s.art} size={40} /></div>

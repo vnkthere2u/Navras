@@ -11,7 +11,7 @@ const STEPS: { route: Route['name']; title: string; text: string }[] = [
   { route: 'bills', title: 'Bills', text: 'Electricity, water, internet, rent and more, with due dates. Repeating bills remind you every month or quarter.' },
   { route: 'subscriptions', title: 'Subscriptions', text: 'What you pay for and until when. A heads-up comes 2 days before each renewal.' },
   { route: 'orders', title: 'Orders', text: 'Parcels from any store or courier, with live status. Anything arriving today also shows on Today.' },
-  { route: 'travel', title: 'Travel', text: 'Flights and trains with PNR, e-ticket, seats, baggage and all your tickets attached. Changes from later emails update the trip.' },
+  { route: 'travel', title: 'Travel & Entertainment', text: 'Flights and trains with PNR, seats, baggage and tickets attached; movie and event tickets with their QR code. Later emails update them.' },
   { route: 'health', title: 'Health', text: 'Medicine reminders around your meals, and SOS for emergencies.' },
   { route: 'people', title: 'People', text: 'Birthdays and anniversaries, with a ready-to-send wish.' },
   { route: 'notes', title: 'Notes, IDs & Insurance', text: 'Notes and reminders; IDs and insurance policies with a copy button on every detail, for filling forms in seconds.' }

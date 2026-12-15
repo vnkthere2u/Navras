@@ -40,7 +40,8 @@ Form:
 {"kind":"…","confidence":0.0-1.0,"company":"issuer, biller or merchant name","title":"short title a person would recognise, e.g. Emirates NBD credit card statement","summary":"one line with what matters",
 "currency":"","card_last4":"","total_due":0,"minimum_due":0,"due_date":"","statement_date":"","credit_limit":0,"available_limit":0,
 "amount":0,"paid":false,"category":"utility|telecom|internet|rent|education|tax|insurance|loan|other","reference":"account or consumer number",
-"plan":"","cycle":"monthly|quarterly|yearly|weekly","valid_till":"","order_id":"","items":"","order_status":"ordered|shipped|out_for_delivery|delivered|cancelled|returned|refunded",
+"plan":"","cycle":"monthly|quarterly|yearly|weekly: the period the amount pays for; a \"12-month plan\" is yearly even if the email says \"monthly plan\"","valid_till":"",
+"fund_scheme":"mutual fund scheme name","folio":"","txn_type":"purchase|redemption|sip|switch_in|switch_out|dividend","units":0,"nav":0,"txn_date":"YYYY-MM-DD","order_id":"","items":"","order_status":"ordered|shipped|out_for_delivery|delivered|cancelled|returned|refunded",
 "expected_delivery":"","event_name":"the movie or event itself","venue":"place, with hall/screen if given","event_start":"YYYY-MM-DDTHH:MM local, 24-hour","seats":"","quantity":0,"booking_ref":"booking or order number","tickets_where":"email|attachment|app|later","tickets_app":"app name if the tickets are only in an app","event_kind":"movie|concert|show|sports|attraction|other","travel_type":"booking|boarding_pass|change|cancellation|reminder","flight_number":"e.g. 3L167","from_airport":"IATA code, e.g. CCU","to_airport":"IATA code","depart":"YYYY-MM-DDTHH:MM local time at departure, or YYYY-MM-DD","pnr":"booking reference","passenger":"",
 "password_rule":"how the attached PDF's password is made, if the email says","evidence":{"field name":"the exact words in the text the value came from"}}`;
 
@@ -78,6 +79,7 @@ export function clean(o: Record<string, unknown>): Record<string, unknown> {
     amount: num(o.amount), paid: o.paid === true || undefined, category: str(o.category, 20), reference: str(o.reference, 60), plan: str(o.plan, 80),
     cycle: str(o.cycle, 12), valid_till: date(o.valid_till), order_id: str(o.order_id, 60), items: str(o.items, 200), order_status: str(o.order_status, 20),
     expected_delivery: date(o.expected_delivery),
+    fund_scheme: str(o.fund_scheme, 160), folio: str(o.folio, 30), txn_type: str(o.txn_type, 20), units: num(o.units), nav: num(o.nav), txn_date: date(o.txn_date),
     event_name: str(o.event_name, 140), venue: str(o.venue, 200), seats: str(o.seats, 80), quantity: num(o.quantity), booking_ref: str(o.booking_ref, 40),
     event_start: typeof o.event_start === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(o.event_start.trim()) ? o.event_start.trim() : undefined,
     tickets_where: ['email', 'attachment', 'app', 'later'].includes(String(o.tickets_where)) ? String(o.tickets_where) : undefined, tickets_app: str(o.tickets_app, 40),

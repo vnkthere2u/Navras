@@ -1,3 +1,4 @@
+import { planCycle, addCycle } from './ingest/extract';
 import { senderCurrency } from './money';
 import { nextOccurrence } from './repeat';
 // Encrypted persistence. The vault is a single AES-GCM sealed JSON document in IndexedDB.
@@ -100,6 +101,28 @@ export function normalise(data: VaultData): VaultData {
       v.seenMessageIds = v.seenMessageIds.filter(id => !forget.has(id));
     }
     done.add('tickets-from-orders-2026-12');
+  }
+  if (!done.has('plan-cycle-2026-12')) {
+    // "Custom 12-month plan" read as monthly (price ×12 a year): the plan's stated length wins.
+    for (const sub of v.subscriptions) {
+      const sold = planCycle(sub.plan ?? '');
+      if (!sold || sold === sub.cycle) continue;
+      sub.cycle = sold;
+      if (sub.validEstimated && sub.lastCharged) { sub.validTill = addCycle(sub.lastCharged, sold); if (sub.autoRenew !== false) sub.renewsOn = sub.validTill; }
+    }
+    done.add('plan-cycle-2026-12');
+  }
+  if (!done.has('reread-unknown-2026-12')) {
+    // "Couldn't tell what this is" items from an inbox Navras collects itself (Continue with Google)
+    // are read again by the new readers (fund transactions, tickets…) on the next collection.
+    const google = new Set(v.mailboxes.filter(m => m.connected?.via === 'google').map(m => m.id));
+    const again = v.pending.filter(p => !p.locked && p.entity.type === 'note' && /^Couldn’t tell what this is/.test(p.summary) && google.has(p.source.mailboxId ?? ''));
+    if (again.length) {
+      const forget = new Set(again.map(p => p.source.messageId).filter(Boolean) as string[]);
+      v.pending = v.pending.filter(p => !again.includes(p));
+      v.seenMessageIds = v.seenMessageIds.filter(id => !forget.has(id));
+    }
+    done.add('reread-unknown-2026-12');
   }
   v.migrations = [...done];
   return v;

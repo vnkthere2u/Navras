@@ -402,8 +402,19 @@ export const addCycle = (iso: string, cycle: string) => {
   return d.toISOString().slice(0, 10);
 };
 
+/** The length a plan is sold for ("Custom 12-month plan", "annual plan", "3-month pack"): it beats
+ *  loose wording such as "your monthly plan has been renewed". */
+export function planCycle(t: string): 'monthly' | 'quarterly' | 'yearly' | undefined {
+  if (/\b(?:12|twelve)[\s-]?months?\b(?![\s-]*(?:free|trial|warranty|emi|installment))|\b(?:annual|yearly|1[\s-]?year|one[\s-]year|365[\s-]?days?)\s+(?:plan|pack|subscription|membership|package|renewal)/i.test(t)) return 'yearly';
+  if (/\b(?:3|three)[\s-]?months?\s+(?:plan|pack|subscription|package)|\bquarterly\s+(?:plan|pack|subscription)/i.test(t)) return 'quarterly';
+  if (/\b(?:1|one)[\s-]?month\s+(?:plan|pack|subscription)|\b30[\s-]?days?\s+(?:plan|pack)/i.test(t)) return 'monthly';
+  return undefined;
+}
+
 export function detectCycle(t: string): 'weekly' | 'monthly' | 'quarterly' | 'yearly' | 'unknown' {
-  if (/annual|yearly|per\s+year|\/\s?yr|\/\s?year|12\s+months|1\s+year/i.test(t)) return 'yearly';
+  const plan = planCycle(t);
+  if (plan) return plan;
+  if (/annual|yearly|per\s+year|\/\s?yr|\/\s?year|12[\s-]+months?|1\s+year/i.test(t)) return 'yearly';
   if (/quarter|3\s+months/i.test(t)) return 'quarterly';
   if (/weekly|per\s+week|\/\s?wk/i.test(t)) return 'weekly';
   if (/month|\/\s?mo\b/i.test(t)) return 'monthly';

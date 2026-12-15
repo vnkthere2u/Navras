@@ -35,6 +35,7 @@ export function Inbox() {
       {locked.length > 0 && (
         <>
           <div className="px-1 pt-1 text-[12.5px] font-bold text-slate-700">Locked statements · need a password</div>
+          <PanCard locked={locked} />
           {locked.map(p => <LockedCard key={p.id} p={p} />)}
         </>
       )}
@@ -273,5 +274,39 @@ function GroupActions({ items }: { items: PendingItem[] }) {
       <button onClick={() => all('ignore')} className="pressable rounded-lg bg-slate-100 px-2 py-1 text-[11.5px] font-semibold text-slate-600">Ignore all</button>
       <button onClick={() => all('track')} className="pressable rounded-lg bg-[#191714] px-2 py-1 text-[11.5px] font-semibold text-white">Track all</button>
     </span>
+  );
+}
+
+/** Fund statements (CAS from CAMS, KFintech, NSDL, CDSL) open with your PAN. Asked once; then every
+ *  statement waiting here is opened, and future ones open by themselves. */
+export const FUND_SENDER = /cams|kfin|karvy|nsdl|cdsl|mfcentral|mutual\s*fund|\bamc\b/i;
+export const needsPan = (locked: PendingItem[], pan?: string) => !pan && locked.some(p => FUND_SENDER.test(`${p.locked?.sender} ${p.source.sender} ${p.locked?.rule ?? ''}`) || /\bPAN\b/.test(p.locked?.rule ?? ''));
+function PanCard({ locked }: { locked: PendingItem[] }) {
+  const pan = useStore(s => s.data.identity.pan);
+  const update = useStore(s => s.update);
+  const unlock = useStore(s => s.unlockPending);
+  const toast = useStore(s => s.toast);
+  const [v, setV] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!needsPan(locked, pan)) return null;
+  const ok = /^[A-Z]{5}\d{4}[A-Z]$/.test(v);
+  const go = async () => {
+    setBusy(true);
+    await update(d => { d.identity = { ...d.identity, pan: v }; });
+    let opened = 0;
+    for (const p of locked) if (await unlock(p.id, '', false)) opened++;
+    setBusy(false);
+    toast(opened ? `Opened ${opened} statement${opened > 1 ? 's' : ''}. Your funds are updated.` : 'Your PAN is saved, but these statements use another password. Open them below.', opened ? 'ok' : 'warn');
+  };
+  return (
+    <Card className="p-4">
+      <div className="text-[14.5px] font-bold">Your fund statements open with your PAN</div>
+      <p className="mt-1 text-[12.5px] leading-relaxed text-[#6E675D]">Add it once and Navras opens these statements and every future one on this phone. It is never sent anywhere.</p>
+      <div className="mt-3 flex items-center gap-2 rounded-2xl bg-slate-50 p-1.5 pl-3">
+        <KeyRound size={16} className="shrink-0 text-slate-400" />
+        <input className="min-w-0 flex-1 bg-transparent py-2 text-[15px] font-semibold tracking-[.12em] uppercase outline-none" placeholder="ABCDE1234F" maxLength={10} value={v} onChange={e => setV(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))} autoCapitalize="characters" autoCorrect="off" spellCheck={false} />
+        <button disabled={!ok || busy} onClick={go} className="pressable h-10 shrink-0 rounded-xl bg-indigo-600 px-4 text-[13px] font-semibold text-white disabled:opacity-40">{busy ? <Loader2 size={16} className="spin" /> : 'Open all'}</button>
+      </div>
+    </Card>
   );
 }

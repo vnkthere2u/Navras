@@ -14,6 +14,7 @@ export interface EngineResult {
   amount?: number; paid?: boolean; category?: string; reference?: string; plan?: string; cycle?: string; valid_till?: string;
   order_id?: string; items?: string; order_status?: string; expected_delivery?: string; password_rule?: string; evidence?: Record<string, string>;
   event_name?: string; venue?: string; event_start?: string; seats?: string; quantity?: number; booking_ref?: string; tickets_where?: 'email' | 'attachment' | 'app' | 'later'; tickets_app?: string; event_kind?: string;
+  fund_scheme?: string; folio?: string; txn_type?: string; units?: number; nav?: number; txn_date?: string;
   travel_type?: 'booking' | 'boarding_pass' | 'change' | 'cancellation' | 'reminder'; flight_number?: string; from_airport?: string; to_airport?: string; depart?: string; pnr?: string; passenger?: string;
 }
 export interface EngineInput { from?: string; subject?: string; date?: string; text: string; attachments?: { name: string; text?: string }[]; hint?: string }
@@ -40,8 +41,8 @@ export function relayEngine(relayUrl: string, alias: string, token: string): Eng
 
 // ---------------------------------------------------------------- checks
 
-const AMOUNT_FIELDS = ['total_due', 'minimum_due', 'credit_limit', 'available_limit', 'amount'] as const;
-const DATE_FIELDS = ['due_date', 'statement_date', 'valid_till', 'expected_delivery'] as const;
+const AMOUNT_FIELDS = ['total_due', 'minimum_due', 'credit_limit', 'available_limit', 'amount', 'units', 'nav'] as const;
+const DATE_FIELDS = ['due_date', 'statement_date', 'valid_till', 'expected_delivery', 'txn_date'] as const;
 
 /** Every number written in the text (1,234.50 / 1234.5 / 1.234,50 forms), rounded to cents. */
 function numbersIn(text: string): Set<number> {

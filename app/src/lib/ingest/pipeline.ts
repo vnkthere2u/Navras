@@ -12,7 +12,7 @@ import { otpFirewall, isForwardingVerification, extractVerification, redactCodes
 import { extractJsonLd, ldToTrip, ldToInvoice } from './jsonld';
 import { ldToOrder, STATUS_LABEL } from './orders';
 import { knownSender } from './knownSenders';
-import { extractGeneric, senderDomain, senderName, classify, normalizeGlyphs, isPersonalMailDomain, institutionOf } from './extract';
+import { extractGeneric, senderDomain, senderName, classify, normalizeGlyphs, isPersonalMailDomain, institutionOf, planCycle, addCycle } from './extract';
 import { extractPdfText, type PdfCell } from './pdf';
 import { readLayout } from './layout';
 import { readPasswordRule, ruleCandidates } from './pwrule';
@@ -222,6 +222,12 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
         if (bd.validTill && (!bd.validEstimated || !x.validTill)) { x.validTill = bd.validTill; x.renewsOn = bd.renewsOn; x.validEstimated = bd.validEstimated; }
         if (bd.cycle && bd.cycle !== 'unknown') x.cycle = bd.cycle;
         for (const k of ['plan', 'lastCharged'] as const) if (bd[k] && !x[k]) x[k] = bd[k];
+        // A plan's stated length (PDF: "Custom 12-month plan") beats the email's loose "monthly plan".
+        const sold = planCycle([x.plan, bodyText, ...pdfTexts].filter(Boolean).join('\n'));
+        if (sold && sold !== x.cycle) {
+          x.cycle = sold;
+          if (x.validEstimated && x.lastCharged) { x.validTill = addCycle(x.lastCharged, sold); x.renewsOn = x.validTill; }
+        }
         d.missing = (['amount', 'validTill'] as const).filter(k => x[k] == null);
         if (!d.missing.length) { d.note = undefined; d.confidence = Math.max(d.confidence, 0.85); }
       }
@@ -363,8 +369,10 @@ export function engineEntity(kind: EngineResult['kind'], r: EngineResult, from: 
     summary = `${company} card${r.card_last4 ? ` ••${r.card_last4}` : ''}${r.total_due != null ? ` · ${fmtMoney(r.total_due, cur ?? 'INR')} due${r.due_date ? ` by ${r.due_date}` : ''}` : ' statement'}`;
   } else if (kind === 'subscription') {
     type = 'subscription'; section = 'subscriptions';
-    const cycle = CYCLE[(r.cycle ?? '').toLowerCase()] ?? 'monthly';
-    data = nonNull({ merchant: company, plan: r.plan, amount: r.amount, currency: cur, cycle, lastCharged: m.date?.slice(0, 10), validTill: r.valid_till, renewsOn: r.valid_till, active: true });
+    const cycle = planCycle([r.plan, full].filter(Boolean).join('\n')) ?? CYCLE[(r.cycle ?? '').toLowerCase()] ?? 'monthly';
+    const paidOn = m.date?.slice(0, 10);
+    const till = r.valid_till ?? (paidOn ? addCycle(paidOn, cycle) : undefined);
+    data = nonNull({ merchant: company, plan: r.plan, amount: r.amount, currency: cur, cycle, lastCharged: paidOn, validTill: till, renewsOn: till, validEstimated: r.valid_till ? undefined : true, active: true });
     summary = `${company} subscription${r.amount != null ? ` · ${fmtMoney(r.amount, cur ?? 'INR')}` : ''}`;
   } else if (kind === 'order') {
     type = 'order'; section = 'orders';
@@ -409,6 +417,23 @@ async function useEngine(er: EngineResult, x: {
     const title = er.title || m.subject || 'Documents';
     res.autoCommit.push({ id: randomId(), source, section: 'notes', summary: title, confidence: 0.9, entity: { type: 'note', data: { title, body: [er.summary, `From ${senderName(m.from)}${files.length ? ` · ${files.length} file${files.length > 1 ? 's' : ''}` : ''}`].filter(Boolean).join('\n'), files: files.length ? files : undefined } } });
     return 'done';
+  }
+
+  // A fund transaction the built-in reader didn't recognise: scheme, units and NAV from the engine (checked).
+  if (kind === 'investment' && !drafts.some(d => d.entity.type === 'holding')) {
+    const full = [m.subject, x.body, ...x.pdfTexts].join('\n');
+    const r = checkResult(er, full).result;
+    if (r.fund_scheme && r.units) {
+      const out = /redemption|switch_out/.test(r.txn_type ?? '');
+      const units = out ? -r.units : r.units;
+      const amt = r.amount ?? (r.nav ? +(r.units * r.nav).toFixed(2) : undefined);
+      drafts.length = 0;
+      x.push('investments', `${r.fund_scheme} · ${units > 0 ? '+' : ''}${units} units`, 0.85, 'holding', {
+        assetClass: /\bETF\b/i.test(r.fund_scheme) ? 'etf' : 'mutual_fund', name: r.fund_scheme, folio: r.folio, units, invested: amt != null ? (out ? -amt : amt) : 0, costUnknown: amt == null,
+        price: r.nav, pricedAt: r.txn_date, txn: true, transactions: r.txn_date && amt != null ? [{ date: r.txn_date, amount: out ? amt : -amt, units, kind: out ? 'Redemption' : 'Purchase' }] : []
+      }, { missing: [] });
+      return 'auto';
+    }
   }
 
   // Tickets for a movie, concert, show or match: their own card under Travel → Tickets, with the entry
