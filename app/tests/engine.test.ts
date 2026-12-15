@@ -244,10 +244,15 @@ describe('movies and events are never trips', () => {
   });
   it('a cinema booking saved earlier as a trip moves to Tickets', () => {
     const v = emptyVault();
-    v.trips.push({ id: 't', createdAt: '', source: { channel: 'email', sender: 'ticket@starcinemas.example' }, mode: 'flight', title: 'Star Cinemas', carrier: 'Star Cinemas', start: '2027-01-10' } as any,
+    v.trips.push({ id: 't', createdAt: '', source: { channel: 'email', sender: 'ticket@starcinemas.example', messageId: 'mt' }, mode: 'flight', title: 'Yeh Prem Mol Liya', carrier: 'Star Cinemas', start: '2027-01-10', pnr: 'X1' } as any,
+      { id: 'p', createdAt: '', source: { channel: 'email', sender: 'ticket@starcinemas.example', messageId: 'mp' }, mode: 'flight', title: 'Starcinemas', carrier: 'Starcinemas', start: '2026-12-15' } as any,
       { id: 'f', createdAt: '', source: { channel: 'email' }, mode: 'flight', title: 'CCU → AUH', start: '2027-01-12', pnr: 'AB12CD' } as any);
+    v.seenMessageIds = ['mt', 'mp'];
     const w = normalise(v);
     expect(w.trips.map(t => t.id)).toEqual(['f']);
-    expect(w.tickets?.map(t => [t.title, t.kind])).toEqual([['Star Cinemas', 'movie']]);
+    // A named movie moves; a card named only after the cinema is dropped and its email read again.
+    expect(w.tickets?.map(t => [t.title, t.kind])).toEqual([['Yeh Prem Mol Liya', 'movie']]);
+    expect(w.seenMessageIds).toEqual(['mt']);
+    expect(w.recollect).toBe(31);
   });
 });

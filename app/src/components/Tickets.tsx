@@ -12,14 +12,15 @@ import type { EventTicket } from '../lib/types';
 const ICON = { movie: Clapperboard, concert: Music, show: TicketIcon, sports: TicketIcon, attraction: TicketIcon, other: TicketIcon };
 export const ticketDay = (t: EventTicket) => t.start?.slice(0, 10);
 export const ticketTimeOf = (t: EventTicket) => (t.start && t.start.length > 10 ? ampm(t.start.slice(11, 16)) : undefined);
-export const ticketUpcoming = (t: EventTicket, today = todayIso()) => t.status !== 'cancelled' && (!t.start || t.start.slice(0, 10) >= today);
+export const ticketUpcoming = (t: EventTicket, today = todayIso()) => t.status !== 'cancelled' && !!t.start && t.start.slice(0, 10) >= today;
 
 /** Tickets & events: what's coming up (with the entry QR), then past ones. */
 export function TicketsList({ onOpen }: { onOpen: (id: string) => void }) {
   const tickets = useStore(s => s.data.tickets ?? []);
   const t = todayIso();
   const upcoming = tickets.filter(x => ticketUpcoming(x, t)).sort((a, b) => (a.start ?? '9999').localeCompare(b.start ?? '9999'));
-  const past = tickets.filter(x => !ticketUpcoming(x, t)).sort((a, b) => (b.start ?? '').localeCompare(a.start ?? ''));
+  const undated = tickets.filter(x => !x.start && x.status !== 'cancelled');
+  const past = tickets.filter(x => x.start && !ticketUpcoming(x, t)).sort((a, b) => (b.start ?? '').localeCompare(a.start ?? ''));
   if (!tickets.length) return <Empty icon={<Clapperboard size={26} />} title="No tickets yet" body="Movie, concert and event bookings from your email show up here with the date, venue, seats and entry QR code." />;
   return (
     <>
@@ -41,6 +42,10 @@ export function TicketsList({ onOpen }: { onOpen: (id: string) => void }) {
           })}
         </div>
       )}
+      {undated.length > 0 && (<>
+        <SectionTitle>Date not in the email yet</SectionTitle>
+        <Ledger>{undated.map(x => <LedgerRow key={x.id} onClick={() => onOpen(x.id)} name={x.title} detail={[x.provider, x.ref && `Booking ${x.ref}`].filter(Boolean).join(' · ')} amount={<span className="text-[#6E675D]">—</span>} />)}</Ledger>
+      </>)}
       {past.length > 0 && (<>
         <SectionTitle>Past</SectionTitle>
         <Ledger>{past.slice(0, 10).map(x => <LedgerRow key={x.id} onClick={() => onOpen(x.id)} name={<span className="text-[#6E675D]">{x.title}</span>} detail={[x.provider, x.seats].filter(Boolean).join(' · ')} amount={<span className="text-[#6E675D]">{x.start ? shortDate(x.start) : ''}</span>} />)}</Ledger>

@@ -409,7 +409,20 @@ export function settleKnownPending(d: VaultData): number {
 const settleLater = (get: () => State) => setTimeout(() => {
   if (settleKnownPending(structuredClone(get().data))) get().update(d => { settleKnownPending(d); });
   resortPending(get).catch(() => {});
+  askRecollect(get).catch(() => {});
 }, 700);
+
+/** After a fix forgot some emails as "read", ask the Google connection to send recent mail again. */
+async function askRecollect(get: () => State) {
+  const d = get().data;
+  if (!d.recollect || !d.settings.relayUrl) return;
+  let ok = false;
+  for (const mb of d.mailboxes.filter(m => m.connected?.via === 'google' && m.relayToken)) {
+    const r = await fetch(`${d.settings.relayUrl.replace(/\/$/, '')}/v1/google/recollect/${encodeURIComponent(mb.alias.split('@')[0])}`, { method: 'POST', headers: { authorization: `Bearer ${mb.relayToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ days: d.recollect }) }).catch(() => undefined);
+    ok = ok || !!r?.ok;
+  }
+  if (ok || !d.mailboxes.some(m => m.connected?.via === 'google')) await get().update(v => { v.recollect = undefined; });
+}
 
 /** Review clean-up: items that arrived before Navras's engine (or while it was unreachable) are read
  *  again: promotions and chatter are filed away, statements and bills it can now read completely are

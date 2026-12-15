@@ -113,6 +113,17 @@ export async function status(env: GoogleEnv, alias: string) {
   return c ? { connected: !c.error, email: c.email, calendar: c.scopes.includes(CAL_SCOPE), lastRun: c.lastRun, error: c.error } : { connected: false };
 }
 
+/** The phone asks for recent mail again (after it forgot some as "read" so better readers can redo
+ *  them). Mail it has already read is skipped on the phone; nothing is read twice there. */
+export async function recollect(env: GoogleEnv, alias: string, days: number) {
+  const c = await env.ALIASES.get<Conn>(`gconn:${alias}`, 'json');
+  if (!c) return false;
+  c.since = Math.min(c.since, Math.floor(Date.now() / 1000) - Math.max(1, Math.min(45, days)) * 86400);
+  c.done = [];
+  await env.ALIASES.put(`gconn:${alias}`, JSON.stringify(c));
+  return true;
+}
+
 export async function disconnect(env: GoogleEnv, alias: string) {
   const c = await env.ALIASES.get<Conn>(`gconn:${alias}`, 'json');
   if (c) await revoke(await openToken(env, c.token).catch(() => '')).catch(() => {});

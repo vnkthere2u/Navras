@@ -113,6 +113,7 @@ export function normalise(data: VaultData): VaultData {
       }
       v.orders = (v.orders ?? []).filter(o => !moved.includes(o));
       v.seenMessageIds = v.seenMessageIds.filter(id => !forget.has(id));
+      if (forget.size) v.recollect = Math.max(v.recollect ?? 0, 31);
     }
     done.add('tickets-from-orders-2026-12');
   }
@@ -135,8 +136,22 @@ export function normalise(data: VaultData): VaultData {
       const forget = new Set(again.map(p => p.source.messageId).filter(Boolean) as string[]);
       v.pending = v.pending.filter(p => !again.includes(p));
       v.seenMessageIds = v.seenMessageIds.filter(id => !forget.has(id));
+      if (forget.size) v.recollect = Math.max(v.recollect ?? 0, 31);
     }
     done.add('reread-unknown-2026-12');
+  }
+  if (!done.has('ticket-placeholders-2026-12')) {
+    // A ticket named only after the cinema/organiser (moved from an old "trip") carries nothing: removed.
+    // Its email is forgotten as "read" so the reader can build the real ticket from it.
+    const norm = (s?: string) => (s ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const junk = (v.tickets ?? []).filter(k => !k.ref && !k.qr && !k.files?.length && (norm(k.title) === norm(k.provider) || /^(star\s*cinemas?|vox(\s*cinemas)?|reel\s*cinemas|novo\s*cinemas|platinumlist|cinema)$/i.test(k.title.trim())));
+    if (junk.length) {
+      const forget = new Set(junk.map(k => k.source?.messageId).filter(Boolean) as string[]);
+      v.tickets = (v.tickets ?? []).filter(k => !junk.includes(k));
+      v.seenMessageIds = v.seenMessageIds.filter(id => !forget.has(id));
+      if (forget.size) v.recollect = Math.max(v.recollect ?? 0, 31);
+    }
+    done.add('ticket-placeholders-2026-12');
   }
   v.migrations = [...done];
   return v;

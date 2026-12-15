@@ -370,6 +370,7 @@ export default {
       if (parts[2] === 'ticket' && req.method === 'POST') { const b = await req.json<any>().catch(() => ({})); return json({ url: await G.newTicket(env, alias, typeof b.hint === 'string' ? b.hint : undefined) }); }
       if (parts[2] === 'status' && req.method === 'GET') return json(await G.status(env, alias));
       if (parts[2] === 'disconnect' && req.method === 'POST') { await G.disconnect(env, alias); return json({ ok: true }); }
+      if (parts[2] === 'recollect' && req.method === 'POST') { const b = await req.json<any>().catch(() => ({})); return json({ ok: await G.recollect(env, alias, Number(b.days) || 31) }); }
       return json({ error: 'not_found' }, 404);
     }
 
