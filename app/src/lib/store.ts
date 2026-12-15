@@ -209,7 +209,17 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
     }
     case 'trip': {
       // A later email about the same booking (time change, seat, cancellation) revises that trip.
+      const onlyIfExisting = !!e.onlyIfExisting;
+      delete e.onlyIfExisting;
       const existing = d.trips.find(t => sameTrip(t, e));
+      if (!existing && onlyIfExisting) return undefined;   // e.g. a boarding pass for a flight long gone
+      // Tickets and boarding passes from later emails are kept with the trip.
+      if (existing && e.files?.length) {
+        const have = new Set((existing.files ?? []).map(f => f.name));
+        const add = e.files.filter((f: { name: string }) => !have.has(f.name));
+        existing.files = [...(existing.files ?? []), ...add];
+        if (add.length && !e.legs?.length && e.status !== 'cancelled') C('changed', 'travel', existing.id, `Ticket saved to ${existing.title}`, add.map((f: { name: string }) => f.name).join(', '));
+      }
       // A fully read booking supersedes an earlier half-read copy of it (no flights, same travel day).
       if (!existing && e.legs?.length) {
         const day = e.legs[0].depart.slice(0, 10);

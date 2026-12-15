@@ -282,7 +282,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   let engineAuto: boolean | undefined;
   const strong = drafts.some(d => (d.entity.type === 'trip' && d.entity.data.legs?.length) || d.entity.type === 'holding');
   if (ctx.read && !strong && !drafts.some(d => d.locked) && !laterCal) {
-    const body = m.text.length > 200 || !m.html ? m.text : htmlToText(m.html);
+    const body = (m.text.length > 200 || !m.html ? m.text : htmlToText(m.html)) + linksOf(m.html);
     const files = m.attachments.filter(a => !/\.(ics|vcs)$/i.test(a.filename) && !/calendar/i.test(a.mimeType));
     const er = await ctx.read({
       from: m.from, subject: m.subject, date: m.date, text: body,
@@ -311,6 +311,14 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     }
   }
 
+  // A travel card with no route, flight, reference or ticket is useless: filed away instead.
+  const empty = (d: PendingItem) => d.entity.type === 'trip' && !d.entity.data.legs?.length && !(d.entity.data.from && d.entity.data.to) && !d.entity.data.pnr && !d.entity.data.number && !d.entity.data.bookingNo && !d.entity.data.files?.length;
+  if (drafts.length && drafts.every(empty)) {
+    res.ignored++;
+    (res.ignoredItems ??= []).push(...drafts.map(d => ({ ...d, summary: `Travel email with nothing to track: ${m.subject || '(no subject)'}`, note: 'Filed away automatically' })));
+    return;
+  }
+
   // Never drop a mail silently: if nothing could be read from it, it still goes to Review.
   if (drafts.length === 0) {
     const body = (m.text || '').replace(/\s+/g, ' ').trim().slice(0, 600);
@@ -329,6 +337,12 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
 const CYCLE: Record<string, 'weekly' | 'monthly' | 'quarterly' | 'yearly'> = { weekly: 'weekly', monthly: 'monthly', quarterly: 'quarterly', yearly: 'yearly', annual: 'yearly', annually: 'yearly' };
 const BILL_CAT: Record<string, string> = { utility: 'utility', telecom: 'utility', internet: 'utility', rent: 'rent', education: 'education', tax: 'tax', insurance: 'insurance', loan: 'loan' };
 const ORDER_ST = ['ordered', 'shipped', 'out_for_delivery', 'delivered', 'cancelled', 'returned', 'refunded'];
+/** Link targets in an HTML mail (booking references and dates often sit only in links). */
+const linksOf = (html?: string) => {
+  if (!html) return '';
+  const hrefs = [...html.matchAll(/href\s*=\s*["']([^"']{12,600})["']/gi)].map(x => { try { return decodeURIComponent(x[1].replace(/&amp;/g, '&')); } catch { return x[1]; } }).filter(u => /[?&][a-z]/i.test(u));
+  return hrefs.length ? `\nLinks: ${[...new Set(hrefs)].join('\n').slice(0, 2500)}` : '';
+};
 const nonNull = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null && v !== ''));
 
 /** The engine's (checked) answer as a Navras item. */
@@ -390,6 +404,36 @@ async function useEngine(er: EngineResult, x: {
     const title = er.title || m.subject || 'Documents';
     res.autoCommit.push({ id: randomId(), source, section: 'notes', summary: title, confidence: 0.9, entity: { type: 'note', data: { title, body: [er.summary, `From ${senderName(m.from)}${files.length ? ` · ${files.length} file${files.length > 1 ? 's' : ''}` : ''}`].filter(Boolean).join('\n'), files: files.length ? files : undefined } } });
     return 'done';
+  }
+
+  // Travel the built-in readers couldn't read in full (boarding passes, check-in, changes): the engine's
+  // flight number, airports, date and reference, checked against the mail. Nothing useful in it → filed away.
+  if (kind === 'travel' && !drafts.some(d => d.entity.type === 'trip' && d.entity.data.legs?.length)) {
+    const full = [m.subject, x.body, ...x.pdfTexts].join('\n');
+    const r = checkResult(er, full).result;
+    const tt = r.travel_type ?? 'booking';
+    const route = !!(r.from_airport && r.to_airport);
+    if ((!route && !r.flight_number && !r.pnr) || tt === 'reminder') {
+      res.ignored++;
+      (res.ignoredItems ??= []).push({ id: randomId(), source, section: 'travel', summary: `Travel update with nothing new: ${m.subject || '(no subject)'}`, confidence: er.confidence, entity: { type: 'note', data: { title: m.subject || 'Travel email', body: er.summary ?? '' } }, note: 'Filed away automatically' });
+      return 'done';
+    }
+    const files: { blobId: string; name: string; mime: string }[] = [];
+    if (ctx.saveBlob) for (const a of x.files) if (a.content.length <= 15e6 && (/pdf/i.test(a.mimeType) || /\.pdf$/i.test(a.filename))) files.push({ blobId: await ctx.saveBlob(a.content), name: a.filename || 'ticket.pdf', mime: 'application/pdf' });
+    const day = r.depart?.slice(0, 10);
+    const carrier = r.company ?? senderName(m.from);
+    const title = route ? `${r.from_airport} → ${r.to_airport}` : `${carrier} ${r.flight_number ?? r.pnr}`;
+    const past = !!day && day < new Date(Date.now() - 864e5).toISOString().slice(0, 10);
+    const data = nonNull({
+      mode: 'flight', title, carrier, provider: carrier, number: r.flight_number, pnr: r.pnr, from: r.from_airport, to: r.to_airport, start: r.depart ?? day ?? m.date?.slice(0, 10),
+      legs: route && r.depart && r.depart.length > 10 ? [nonNull({ from: r.from_airport, to: r.to_airport, depart: r.depart, number: r.flight_number, carrier, pnr: r.pnr })] : undefined,
+      files: files.length ? files : undefined, status: tt === 'cancellation' ? 'cancelled' : undefined,
+      // A boarding pass or change for a flight already flown only completes the trip you have; on its own it is noise.
+      onlyIfExisting: tt !== 'booking' && past ? true : undefined
+    });
+    drafts.length = 0;
+    x.push('travel', `${title}${r.flight_number && route ? ` · ${r.flight_number}` : ''}${day ? ` · ${day}` : ''}${tt === 'boarding_pass' ? ' · boarding pass' : ''}`, 0.9, 'trip', data, { missing: [] });
+    return 'auto';
   }
 
   if (!['card_statement', 'bill', 'subscription', 'payment_receipt', 'order'].includes(kind)) return undefined;

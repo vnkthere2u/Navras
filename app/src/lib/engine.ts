@@ -13,6 +13,7 @@ export interface EngineResult {
   card_last4?: string; total_due?: number; minimum_due?: number; due_date?: string; statement_date?: string; credit_limit?: number; available_limit?: number;
   amount?: number; paid?: boolean; category?: string; reference?: string; plan?: string; cycle?: string; valid_till?: string;
   order_id?: string; items?: string; order_status?: string; expected_delivery?: string; password_rule?: string; evidence?: Record<string, string>;
+  travel_type?: 'booking' | 'boarding_pass' | 'change' | 'cancellation' | 'reminder'; flight_number?: string; from_airport?: string; to_airport?: string; depart?: string; pnr?: string; passenger?: string;
 }
 export interface EngineInput { from?: string; subject?: string; date?: string; text: string; attachments?: { name: string; text?: string }[]; hint?: string }
 export type EngineReader = (inp: EngineInput) => Promise<EngineResult | undefined>;
@@ -74,6 +75,13 @@ export function checkResult(r: EngineResult, text: string, today = new Date().to
     if (v && !dates.has(v)) { delete out[f]; dropped.push(f); }
   }
   if (out.card_last4 && !new RegExp(`${out.card_last4}(?!\\d)`).test(text)) { delete out.card_last4; dropped.push('card_last4'); }
+  // Travel: flight number, airports and booking reference must be printed somewhere (email, PDF or links).
+  const flat = text.toUpperCase().replace(/\s+/g, '');
+  for (const f of ['flight_number', 'from_airport', 'to_airport', 'pnr'] as const) {
+    const v = out[f];
+    if (v && !flat.includes(v.toUpperCase().replace(/\s+/g, ''))) { delete out[f]; dropped.push(f); }
+  }
+  if (out.depart && !dates.has(out.depart.slice(0, 10))) { delete out.depart; dropped.push('depart'); }
   // Common sense.
   if (out.total_due != null && out.minimum_due != null && out.minimum_due > out.total_due + 0.01) problems.push('the minimum due is more than the total due');
   if (out.due_date && out.statement_date && out.due_date < out.statement_date) problems.push('the due date is before the statement date');

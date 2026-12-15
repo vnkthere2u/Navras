@@ -67,6 +67,12 @@ export function normalise(data: VaultData): VaultData {
     }
     done.add('repeat-done-2026-12');
   }
+  if (!done.has('empty-trips-2026-12')) {
+    // Older builds made a travel card from emails with nothing usable in them (no route, flight,
+    // reference or ticket). Those cards are removed; trips you added yourself are never touched.
+    v.trips = v.trips.filter(t => !(t.source?.channel === 'email' && !t.legs?.length && !(t.from && t.to) && !t.pnr && !t.number && !t.bookingNo && !t.files?.length));
+    done.add('empty-trips-2026-12');
+  }
   v.migrations = [...done];
   return v;
 }

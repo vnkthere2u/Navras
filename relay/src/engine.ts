@@ -31,6 +31,7 @@ Pick "kind":
 - security_alert: login, OTP, password reset, new device, verification.
 - other: anything else.
 A bank sending an offer is "promotion", not a statement. A statement or bill that also contains offers is still the statement or bill.
+For travel, say which travel_type it is: booking (new reservation or e-ticket), boarding_pass (check-in done / boarding pass), change (time, seat or route changed), cancellation, reminder (check-in open, baggage info, upsell with no new facts).
 
 Copy values exactly as printed. Never guess: leave a field out if it is not in the text. Dates as YYYY-MM-DD. Amounts as plain numbers (no commas, no currency). currency as an ISO code (AED, INR, USD…), from the symbol or words in the text.
 
@@ -39,7 +40,8 @@ Form:
 "currency":"","card_last4":"","total_due":0,"minimum_due":0,"due_date":"","statement_date":"","credit_limit":0,"available_limit":0,
 "amount":0,"paid":false,"category":"utility|telecom|internet|rent|education|tax|insurance|loan|other","reference":"account or consumer number",
 "plan":"","cycle":"monthly|quarterly|yearly|weekly","valid_till":"","order_id":"","items":"","order_status":"ordered|shipped|out_for_delivery|delivered|cancelled|returned|refunded",
-"expected_delivery":"","password_rule":"how the attached PDF's password is made, if the email says","evidence":{"field name":"the exact words in the text the value came from"}}`;
+"expected_delivery":"","travel_type":"booking|boarding_pass|change|cancellation|reminder","flight_number":"e.g. 3L167","from_airport":"IATA code, e.g. CCU","to_airport":"IATA code","depart":"YYYY-MM-DDTHH:MM local time at departure, or YYYY-MM-DD","pnr":"booking reference","passenger":"",
+"password_rule":"how the attached PDF's password is made, if the email says","evidence":{"field name":"the exact words in the text the value came from"}}`;
 
 const clip = (s: string | undefined, n: number) => (s ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').slice(0, n);
 
@@ -62,6 +64,7 @@ export function parseReply(s: string): Record<string, unknown> | undefined {
 export function clean(o: Record<string, unknown>): Record<string, unknown> {
   const str = (v: unknown, n = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined);
   const num = (v: unknown) => { const x = typeof v === 'string' ? Number(v.replace(/[^0-9.-]/g, '')) : v; return typeof x === 'number' && isFinite(x) && x !== 0 ? x : undefined; };
+  const iata = (v: unknown) => (typeof v === 'string' && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : undefined);
   const date = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : undefined);
   const kind = (KINDS as readonly string[]).includes(String(o.kind)) ? String(o.kind) : 'other';
   const ev: Record<string, string> = {};
@@ -73,7 +76,11 @@ export function clean(o: Record<string, unknown>): Record<string, unknown> {
     due_date: date(o.due_date), statement_date: date(o.statement_date), credit_limit: num(o.credit_limit), available_limit: num(o.available_limit),
     amount: num(o.amount), paid: o.paid === true || undefined, category: str(o.category, 20), reference: str(o.reference, 60), plan: str(o.plan, 80),
     cycle: str(o.cycle, 12), valid_till: date(o.valid_till), order_id: str(o.order_id, 60), items: str(o.items, 200), order_status: str(o.order_status, 20),
-    expected_delivery: date(o.expected_delivery), password_rule: str(o.password_rule, 400), evidence: Object.keys(ev).length ? ev : undefined
+    expected_delivery: date(o.expected_delivery),
+    travel_type: ['booking', 'boarding_pass', 'change', 'cancellation', 'reminder'].includes(String(o.travel_type)) ? String(o.travel_type) : undefined,
+    flight_number: str(o.flight_number, 10)?.replace(/\s+/g, '').toUpperCase(), from_airport: iata(o.from_airport), to_airport: iata(o.to_airport),
+    depart: typeof o.depart === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(o.depart.trim()) ? o.depart.trim() : undefined,
+    pnr: str(o.pnr, 12)?.toUpperCase(), passenger: str(o.passenger, 80), password_rule: str(o.password_rule, 400), evidence: Object.keys(ev).length ? ev : undefined
   };
   if (o.total_due === 0 || o.total_due === '0' || o.total_due === '0.00') out.total_due = 0;
   for (const k of Object.keys(out)) if (out[k] === undefined) delete out[k];

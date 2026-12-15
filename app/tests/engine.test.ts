@@ -113,3 +113,44 @@ describe('clean-up of what is already waiting in Review', () => {
     expect(v.cards[0]).toMatchObject({ institution: 'Citibank', last4: '4417', outstanding: 6787.6, dueDate: '2026-12-25' });
   });
 });
+
+import { commit } from '../src/lib/store';
+import { normalise } from '../src/lib/vault';
+
+describe('travel emails are only kept when they are useful', () => {
+  const BP = { from: 'Air Arabia <webcheckin@airarabia.example>', subject: 'Air Arabia boarding pass confirmation',
+    body: 'We are pleased to confirm your check-in for the following flight(s): Flight no: 3L167 Route: CCU to AUH. Departure 22/11/2026 03:20. Booking reference KR4MVT.',
+    attach: { name: 'Boarding pass-CCU-AUH-KR4MVT.pdf', mime: 'application/pdf', b64: Buffer.from('%PDF-fake').toString('base64') } };
+  const answer: EngineResult = { kind: 'travel', confidence: 0.95, company: 'Air Arabia', travel_type: 'boarding_pass', flight_number: '3L167', from_airport: 'CCU', to_airport: 'AUH', depart: '2026-11-22T03:20', pnr: 'KR4MVT' };
+  it('a boarding pass for a past flight is attached to the trip you have, with the PDF; no new card', async () => {
+    const r = await ingestRawEmail(mail(BP), ctx(answer));
+    const v = emptyVault();
+    v.trips.push({ id: 't1', createdAt: '', source: { channel: 'email' }, mode: 'flight', title: 'CCU → AUH', start: '2026-11-22T03:20', pnr: 'KR4MVT', legs: [{ from: 'CCU', to: 'AUH', depart: '2026-11-22T03:20', number: '3L167' }] } as any);
+    for (const p of r.autoCommit) commit(v, p);
+    expect(v.trips).toHaveLength(1);
+    expect(v.trips[0].files?.map(f => f.name)).toEqual(['Boarding pass-CCU-AUH-KR4MVT.pdf']);
+  });
+  it('…and with no matching trip, it is not added at all', async () => {
+    const r = await ingestRawEmail(mail(BP), ctx(answer));
+    const v = emptyVault();
+    for (const p of r.autoCommit) commit(v, p);
+    expect(v.trips).toEqual([]);
+  });
+  it('an upcoming flight becomes a real trip card: route, flight, reference, boarding pass', async () => {
+    const future = { ...BP, body: BP.body.replace('22/11/2026', '22/01/2027') };
+    const r = await ingestRawEmail(mail(future), ctx({ ...answer, depart: '2027-01-22T03:20' }));
+    const v = emptyVault();
+    for (const p of r.autoCommit) commit(v, p);
+    expect(v.trips[0]).toMatchObject({ title: 'CCU → AUH', number: '3L167', pnr: 'KR4MVT', legs: [{ from: 'CCU', to: 'AUH', depart: '2027-01-22T03:20' }], files: [{ name: 'Boarding pass-CCU-AUH-KR4MVT.pdf' }] });
+  });
+  it('a travel email with nothing in it (no route, flight or reference) is filed away', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Air Arabia <news@airarabia.example>', subject: 'Get ready for your trip', body: 'Add extra baggage and pick your seat now.' }), ctx({ kind: 'travel', confidence: 0.8, company: 'Air Arabia', travel_type: 'reminder' }));
+    expect([...r.items, ...r.autoCommit]).toEqual([]);
+    expect(r.ignored).toBe(1);
+  });
+  it('empty travel cards made by older versions are cleaned up; your own trips stay', () => {
+    const v = emptyVault();
+    v.trips.push({ id: 'e', createdAt: '', source: { channel: 'email' }, mode: 'flight', title: 'Air Arabia boarding pass confirmation', start: '2026-11-22' } as any, { id: 'm', createdAt: '', source: { channel: 'manual' }, mode: 'flight', title: 'Goa', start: '2027-02-01' } as any);
+    expect(normalise(v).trips.map(t => t.id)).toEqual(['m']);
+  });
+});
