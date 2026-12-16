@@ -20,10 +20,13 @@ export function mergeMissing(d: VaultData, older: Partial<VaultData>): number {
     if (!Array.isArray(from) || !from.length) continue;
     const cur = ((d as any)[k] ??= []) as any[];
     const have = new Set(cur.map(idOf));
-    for (const x of from) if (!have.has(idOf(x))) { cur.push(x); have.add(idOf(x)); if (k !== 'history' && k !== 'updates') n++; }
+    for (const x of from) {
+      if (x?.source?.sample || x?.sample) continue;          // sample/demo data is never brought back
+      if (!have.has(idOf(x))) { cur.push(x); have.add(idOf(x)); if (k !== 'history' && k !== 'updates') n++; }
+    }
   }
   // Profile and settings: fill only what is empty now.
-  if (older.identity) for (const [k, v] of Object.entries(older.identity)) if (v != null && (d.identity as any)[k] == null) (d.identity as any)[k] = v;
+  if (older.identity && older.identity.pan !== 'ABCPK1234F' && older.identity.fullName !== 'Aarav Kapoor') for (const [k, v] of Object.entries(older.identity)) if (v != null && (d.identity as any)[k] == null) (d.identity as any)[k] = v;
   if (older.settings) for (const [k, v] of Object.entries(older.settings)) if (v != null && (d.settings as any)[k] == null) (d.settings as any)[k] = v;
   if ((older as any).sos && !(d as any).sos) (d as any).sos = (older as any).sos;
   d.seenMessageIds = [...new Set([...(d.seenMessageIds ?? []), ...(older.seenMessageIds ?? [])])].slice(-5000);

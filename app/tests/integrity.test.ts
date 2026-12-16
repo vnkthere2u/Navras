@@ -115,3 +115,44 @@ describe('one-time repairs', () => {
     expect(counts(once)).toEqual(before);
   });
 });
+
+import { merge3 } from '../src/lib/merge';
+import { mergeMissing } from '../src/lib/recover';
+
+describe('review findings', () => {
+  it('a merge keeps two look-alike purchases on the same date', () => {
+    const t1 = { date: '2026-11-05', amount: -5000, units: 10, kind: 'Purchase' };
+    const t2 = { date: '2026-11-05', amount: -5000, units: 10, kind: 'Purchase' };   // a second, identical SIP
+    const base = { tx: [t1] }, mineV = { tx: [t1, t2] }, theirs = { tx: [t1], other: 1 };
+    expect((merge3(base, mineV, theirs) as any).tx).toHaveLength(2);
+  });
+  it('a restore can never be written over with the old key', async () => {
+    await A.createVault('1234', full());
+    const a = await A.unlockVault('1234');
+    const backup = await (await A.exportVaultFile()).text();
+    await A.createVault('9999', A.emptyVault());           // a different vault/passcode is now stored…
+    await A.importVaultFile(backup);                        // …and the backup restored over it
+    await expect(A.saveVault(a.dek, A.emptyVault())).rejects.toThrow(/unlock again/);
+    expect((await A.unlockVault('1234')).data.notes).toHaveLength(20);
+  }, 30000);
+  it('restore points: the fullest copy survives any number of restores', async () => {
+    await A.createVault('1234', full());
+    const { dek } = await A.unlockVault('1234');
+    await A.saveVault(dek, A.emptyVault());                 // the loss: a drop point with 21 items
+    for (let i = 0; i < 8; i++) { const pts = await A.listRestorePoints(); await A.useRestorePoint(pts[pts.length - 1].at); }
+    expect((await A.listRestorePoints()).some(p => p.items >= 21)).toBe(true);
+  }, 60000);
+  it('a statement listing a sold-out fund at 0 units does not put it back on the list', () => {
+    const v = A.emptyVault();
+    v.closedHoldings = [{ id: 'c', createdAt: '', source: { channel: 'email' }, assetClass: 'mutual_fund', name: 'Test Fund - Direct Growth', units: 0, invested: 0, transactions: [{ date: '2026-01-01', amount: -100, units: 10 }, { date: '2026-06-01', amount: 120, units: -10 }] } as any];
+    commit(v, { id: 's', createdAt: '', source: { channel: 'file' }, section: 'investments', summary: '', confidence: 1, entity: { type: 'holding', data: { assetClass: 'mutual_fund', name: 'Test Fund - Direct Growth', units: 0, invested: 0, asOf: '2026-11-30' } } } as any);
+    expect(v.holdings).toHaveLength(0);
+    expect(v.closedHoldings).toHaveLength(1);
+  });
+  it('sample items and the sample profile are never brought back by recovery', () => {
+    const now = A.emptyVault();
+    const older: any = { ...A.emptyVault(), notes: [{ id: 's1', title: 'x', source: { sample: true } }, { id: 'r1', title: 'mine', source: {} }], identity: { pan: 'ABCPK1234F', fullName: 'Aarav Kapoor' } };
+    expect(mergeMissing(now, older)).toBe(1);
+    expect(now.identity.fullName).toBeUndefined();
+  });
+});

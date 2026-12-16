@@ -191,19 +191,27 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
       const fundKey = (n: string) => n.toLowerCase().replace(/\b(fund|plan|option|regular|growth|direct|scheme|the|-)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
       const plan = (n: string) => (/direct/i.test(n) ? 'direct' : 'regular') + (/idcw|dividend/i.test(n) ? '-idcw' : '-growth');
       const key = (h: Holding) => (h.isin && e.isin ? h.isin === e.isin : !!e.name && (h.name.toLowerCase() === String(e.name).toLowerCase() || (fundKey(h.name) === fundKey(String(e.name)) && plan(h.name) === plan(String(e.name)))));
-      let existing = d.holdings.find(key);
-      const back = !existing ? d.closedHoldings?.find(key) : undefined;
-      if (back) { d.closedHoldings = d.closedHoldings!.filter(x => x !== back); d.holdings.push(back); existing = back; }
+      // A sold-out holding is updated where it is; it comes back to the list only once it has units again.
+      const existing = d.holdings.find(key) ?? d.closedHoldings?.find(key);
+      const settle = () => {
+        if (!existing) return;
+        const closed = !!d.closedHoldings?.includes(existing);
+        if (closed && existing.units > 0) { d.closedHoldings = d.closedHoldings!.filter(x => x !== existing); d.holdings.push(existing); }
+        else if (!closed && !(existing.units > 0)) { d.holdings = d.holdings.filter(x => x !== existing); (d.closedHoldings ??= []).push(existing); }   // sold out: off the list, kept
+      };
       const { txn, ...fields } = e;
       if (existing && txn) {
         // Confirmation email: counted once, by its fingerprint; already inside a later statement → recorded only.
         const added = addTransactions(existing, fields.units ?? 0, fields.invested ?? 0, fields.transactions ?? [], fields.price, fields.pricedAt);
         if (!added) return undefined;
+        settle();
         C('changed', 'investments', existing.id, `${existing.name}: new transaction`, fields.units ? `${fields.units > 0 ? '+' : ''}${fields.units} units` : undefined, ['navras.investTab', 'holdings']);
       } else if (existing) {
         // Statement: the position as of its date, plus confirmations dated after it.
         if (!existing.asOf || !fields.asOf || fields.asOf >= existing.asOf) {
           const { before, after } = applyStatement(existing, { ...fields, source: p.source } as Partial<Holding>);
+          settle();
+          if (!(existing.units > 0) && !(before > 0)) return undefined;     // still sold out: nothing to show
           const fixed = Math.abs(after - before) > 0.001 && before > 0;
           C('changed', 'investments', existing.id, `${existing.name} ${fixed ? 'checked against statement' : 'updated from statement'}`, fixed ? `${before} → ${after} units` : `${after} units`, ['navras.investTab', 'holdings']);
         } else {
@@ -502,10 +510,18 @@ export const currentSession = () => session;
 const vaultChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('navras-vault') : undefined;
 vaultChannel?.addEventListener('message', () => {
   const st = useStore.getState();
-  if (st.phase !== 'ready' || !st.dek || saveTimer) return;      // our own pending save merges anyway
-  const dek = st.dek, mine = session;
-  openVaultWithKey(dek).then(data => { if (mine === session && !saveTimer && useStore.getState().dek === dek) useStore.setState({ data }); }).catch(() => {});
+  if (st.phase !== 'ready' || !st.dek || saveTimer || saving) return;      // our own save merges anyway
+  const dek = st.dek, mine = session, before = st.data;
+  openVaultWithKey(dek).then(data => { if (mine === session && !saveTimer && !saving && useStore.getState().dek === dek && useStore.getState().data === before) useStore.setState({ data }); })
+    .catch(() => { if (mine === session) useStore.getState().lock(true); });     // replaced by a restore in another window
 });
+let saving = 0;
+let recovering = false;
+/** Every save goes through here: counted, so another window's reload never lands on top of one. */
+async function persist(dek: CryptoKey, data: VaultData): Promise<VaultData> {
+  saving++;
+  try { return await saveVault(dek, data); } finally { saving--; }
+}
 const announceSave = () => { try { vaultChannel?.postMessage('saved'); } catch { /* closed */ } };
 let devSyncTimer: ReturnType<typeof setTimeout> | undefined;
 let devSyncBusy = false;
@@ -635,7 +651,7 @@ export const useStore = create<State>((set, get) => ({
     const { dek, data, phase } = get();
     const waiting = !!saveTimer;
     clearTimeout(saveTimer); saveTimer = undefined;
-    if (waiting && !discard && dek && phase === 'ready') saveVault(dek, data).catch(() => {});
+    if (waiting && !discard && dek && phase === 'ready') persist(dek, data).then(saved => { announceSave(); scheduleAll(saved).catch(() => {}); syncSosCard(saved).catch(() => {}); }).catch(e => console.error('Save on lock failed', e));
     session++;
     clearGrace().catch(() => {});
     set({ dek: undefined, data: emptyVault(), phase: 'locked', route: { name: 'today' }, history: [] });
@@ -646,9 +662,12 @@ export const useStore = create<State>((set, get) => ({
     if (!saveTimer || !dek || phase !== 'ready') return;
     clearTimeout(saveTimer); saveTimer = undefined;
     const mine = session;
-    const saved = await saveVault(dek, data);
-    if (saved !== data && mine === session) set({ data: get().data === data ? saved : merge3(data, get().data, saved) as VaultData });
-    announceSave();
+    try {
+      const saved = await persist(dek, data);
+      if (saved !== data && mine === session) set({ data: get().data === data ? saved : merge3(data, get().data, saved) as VaultData });
+      announceSave();
+      scheduleAll(saved).catch(() => {}); syncSosCard(saved).catch(() => {});
+    } catch (e: any) { get().toast(`Save failed: ${e?.message ?? e}`, 'err'); }
   },
 
   async wipe() {
@@ -689,7 +708,7 @@ export const useStore = create<State>((set, get) => ({
       saveTimer = undefined;
       if (mine !== session || get().dek !== dek || get().phase !== 'ready') return;
       const snap = get().data;
-      saveVault(dek, snap).then(saved => {
+      persist(dek, snap).then(saved => {
         // Merged with a save from another window: show that, keeping any edit made since.
         if (saved !== snap && mine === session) set({ data: get().data === snap ? saved : merge3(snap, get().data, saved) as VaultData });
         announceSave();
@@ -724,7 +743,9 @@ export const useStore = create<State>((set, get) => ({
     try {
       const res = await syncOnce(data.settings.relayUrl, dek, next);
       if (mine !== session || get().dek !== dek) return 'Locked before linking finished — try again';
-      set({ data: await saveVault(dek, res.data) });
+      const saved = await persist(dek, res.data);
+      if (mine !== session) return 'Locked before linking finished — try again';
+      set({ data: saved });
       scheduleAll(res.data).catch(() => {});
       clearPendingLink();
       return undefined;
@@ -743,9 +764,12 @@ export const useStore = create<State>((set, get) => ({
       const res = await syncOnce(snap.settings.relayUrl, dek, snap);
       if (mine !== session || get().dek !== dek) return;
       const cur = get().data;
-      const next = await saveVault(dek, rebase(snap, cur, res.data));
+      const base = rebase(snap, cur, res.data);
+      const next = await persist(dek, base);
       if (mine !== session) return;
-      set({ data: next });
+      // Edits made while this was saving are kept (merged on top), and saved by their own timer.
+      const now = get().data;
+      set({ data: now === cur ? next : merge3(cur, now, next) as VaultData });
       if (res.changed) { scheduleAll(next).catch(() => {}); syncSosCard(next).catch(() => {}); }
       if (cur !== snap) { clearTimeout(devSyncTimer); devSyncTimer = setTimeout(() => get().syncDevices().catch(() => {}), 1500); }
       if (!silent) get().toast(res.changed ? 'Synced — updates from your other devices are in' : 'All devices are up to date');
@@ -1136,26 +1160,34 @@ export const useStore = create<State>((set, get) => ({
   /** Trips keep their ticket PDFs (encrypted). When the ticket reader improves, read them again
    *  on this phone so older trips get every detail (per-flight PNR, baggage, e-tickets). */
   async recoverLeftovers(auto) {
+    if (recovering) return undefined;
+    // Mail being read saves its files a moment before the item that points to them: wait it out,
+    // or those files would look left over.
+    for (let i = 0; get().syncing && i < 120; i++) await new Promise(r => setTimeout(r, 1000));
     const { dek, data } = get();
-    if (!dek || get().phase !== 'ready' || data.settings.demo) return undefined;
+    if (!dek || get().phase !== 'ready' || data.settings.demo || get().syncing) return undefined;
     const mine = session;
+    recovering = true;
+    try {
     const left = await findLeftovers(dek, data);
     if (!left.copy && !left.files.length) return undefined;
-    // On its own only when the data has clearly been lost (files of a full vault, almost nothing in it),
-    // so files of items you deleted on purpose don't come back. From Settings it always runs.
-    if (auto && !left.copy && !(left.files.length >= 3 && itemCount(data) < Math.max(15, left.files.length))) return undefined;
+    // On its own only when the data has clearly been lost (almost nothing in the vault while copies or
+    // files of a full one are on the phone), so things you deleted on purpose never come back.
+    // From Settings it runs whenever asked.
+    if (auto && !(itemCount(data) < 15 && (left.copyItems >= 10 || left.files.length >= 3))) return undefined;
     let items = 0;
     if (left.copy) await get().update(d => { items += mergeMissing(d, left.copy!); });
     let files = 0;
     for (const id of left.files) {
       if (mine !== session) return undefined;
+      if (get().data.recovered?.includes(id)) continue;
       const bytes = await readFile(dek, id);
       if (!bytes) { await get().update(d => { d.recovered = [...(d.recovered ?? []), id]; }); continue; }
       const { ext, mime } = sniff(bytes);
       const name = `Recovered file ${files + 1}.${ext}`;
       let r: IngestResult | undefined;
       if (ext === 'pdf' || ext === 'xlsx') {
-        r = await ingestFile({ name, type: mime, bytes }, { channel: 'share', identity: get().data.identity, senders: get().data.senders, seen: new Set(get().data.seenMessageIds), saveBlob: blobSaver(dek) }).catch(() => undefined);
+        r = await ingestFile({ name, type: mime, bytes }, { channel: 'share', identity: get().data.identity, senders: get().data.senders, seen: new Set(get().data.seenMessageIds), saveBlob: async () => id }).catch(() => undefined);   // the file is already stored: no second copy
       }
       if (mine !== session) return undefined;
       await get().update(d => {
@@ -1176,6 +1208,7 @@ export const useStore = create<State>((set, get) => ({
     }
     if (items || files) await get().update(d => { addUpdate(d, { kind: 'new', route: 'today', title: `Recovered ${items} item${items === 1 ? '' : 's'} from what was left on this phone`, detail: files ? `${files} file${files === 1 ? '' : 's'} read again` : undefined }); });
     return { items, files };
+    } finally { recovering = false; }
   },
 
   async rereadTickets() {

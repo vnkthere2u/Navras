@@ -3,10 +3,13 @@
 type Obj = Record<string, unknown>;
 const J = (v: unknown) => JSON.stringify(v ?? null);
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
-const keyOf = (x: unknown): string => (isObj(x) ? (typeof x.id === 'string' ? `id:${x.id}` : typeof x.sender === 'string' ? `s:${x.sender}` : typeof x.date === 'string' ? `d:${x.date}` : `j:${J(x)}`) : `v:${J(x)}`);
+const keyOf = (x: unknown): string => (isObj(x) ? (typeof x.id === 'string' ? `id:${x.id}` : typeof x.sender === 'string' ? `s:${x.sender}` : typeof x.date === 'string' && Object.keys(x).length <= 3 ? `d:${x.date}` : `j:${J(x)}`) : `v:${J(x)}`);
 
 export function mergeArray(b: unknown[], l: unknown[], r: unknown[]): unknown[] {
-  const B = new Map(b.map(x => [keyOf(x), x])), L = new Map(l.map(x => [keyOf(x), x])), R = new Map(r.map(x => [keyOf(x), x]));
+  // Entries without an id that look alike (two purchases on the same date) are told apart by their
+  // position among equals ("#2"), so a merge never folds two of them into one.
+  const keyed = (a: unknown[]) => { const seen = new Map<string, number>(); return new Map(a.map(x => { const k = keyOf(x); const n = (seen.get(k) ?? 0) + 1; seen.set(k, n); return [n > 1 ? `${k}#${n}` : k, x] as [string, unknown]; })); };
+  const B = keyed(b), L = keyed(l), R = keyed(r);
   const order = [...L.keys(), ...[...R.keys()].filter(k => !L.has(k))];
   const out: unknown[] = [];
   for (const k of order) {

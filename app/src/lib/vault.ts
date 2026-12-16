@@ -30,10 +30,11 @@ export async function vaultExists(): Promise<boolean> {
 export async function createVault(passcode: string, data: VaultData): Promise<CryptoKey> {
   const { dek, header } = await createVaultKey(passcode);
   const sealed = await sealJson(dek, data);
-  const old = (await get(KEY)) as (VaultEnvelope & { items?: number }) | undefined;
-  if (old?.ct) await keepRestorePoint(old, 'drop');   // never replace a vault without keeping it
-  await set(KEY, { ...header, ...sealed, items: itemCount(data), rev: 1 });
-  mine = { rev: 1, json: JSON.stringify(data) };
+  const old = (await get(KEY)) as (VaultEnvelope & { items?: number; rev?: number }) | undefined;
+  if (old?.ct) await keepRestorePoint(old, 'replaced').catch(() => {});   // never replace a vault without keeping it
+  const rev = (old?.rev ?? 0) + 1;
+  await set(KEY, { ...header, ...sealed, items: itemCount(data), rev });
+  mine = { rev, json: JSON.stringify(data), key: header.wrappedDek };
   return dek;
 }
 
@@ -44,7 +45,7 @@ export async function unlockVault(passcode: string): Promise<{ dek: CryptoKey; d
   const data = await openJson<VaultData>(dek, env.iv, env.ct);
   const v = normalise(data);
   // A one-time repair changed something: the copy from before it is kept as a restore point.
-  if ((v.migrations ?? []).length !== (data.migrations ?? []).length && (data.migrations ?? []).length) await keepRestorePoint(env, 'drop').catch(() => {});
+  if ((v.migrations ?? []).length !== (data.migrations ?? []).length && (data.migrations ?? []).length) await keepRestorePoint(env, 'replaced').catch(() => {});
   remember(env, v);
   return { dek, data: v };
 }
@@ -197,8 +198,17 @@ export async function passcodeLength(): Promise<number> {
 /** Change the passcode; throws if the current one is wrong. */
 export async function changePasscode(current: string, next: string): Promise<void> {
   const env = (await get(KEY)) as VaultEnvelope;
-  const header = await rewrapVaultKey(current, next, env);
-  await set(KEY, { ...env, ...header });
+  const header = await rewrapVaultKey(current, next, env);   // same data key, new wrapping
+  await updateEnvelope(e => ({ ...e, ...header }));
+  if (mine && mine.key === env.wrappedDek) mine.key = header.wrappedDek;
+}
+
+/** Changes the vault's header (passcode wrap, fingerprint) under the save lock, so a save running at
+ *  the same moment can't be overwritten with an older copy of the data. */
+export async function updateEnvelope(fn: (e: VaultEnvelope) => VaultEnvelope): Promise<void> {
+  const run = async () => { const e = (await get(KEY)) as VaultEnvelope; if (e) await set(KEY, fn(e)); };
+  const locks = (globalThis.navigator as any)?.locks;
+  await (locks?.request ? locks.request('navras-vault-save', run) : run());
 }
 
 // Wrong-passcode throttle: 4 digits are few, so after 5 misses each try waits longer.
@@ -219,7 +229,9 @@ export function clearFails() { localStorage.removeItem(FAILS); }
 /** How much a vault holds (items across every section): kept beside the sealed copy, never sent anywhere. */
 export function itemCount(d: Partial<VaultData>): number {
   let n = 0;
-  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'orders', 'deposits', 'loans', 'policies', 'ids', 'tickets', 'mailboxes', 'events'] as const) n += ((d as any)[k] as unknown[] | undefined)?.length ?? 0;
+  // Your own items only: sample/demo items don't count (clearing them is not a loss).
+  for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'orders', 'deposits', 'loans', 'policies', 'ids', 'tickets', 'mailboxes', 'events'] as const)
+    for (const x of ((d as any)[k] as any[] | undefined) ?? []) if (!x?.source?.sample && !x?.sample) n++;
   return n;
 }
 
@@ -227,28 +239,41 @@ export function itemCount(d: Partial<VaultData>): number {
 // The sealed vault as it was: one a day (last 7 days) and one just before any save that would drop
 // more than half of what it held. Same encryption and passcode as the vault; they never leave the phone.
 const RESTORE = 'navras.vault.restore';
-export interface RestorePoint { at: string; items: number; reason: 'daily' | 'drop'; env: VaultEnvelope & { items?: number } }
+export interface RestorePoint { at: string; items: number; reason: 'daily' | 'drop' | 'replaced'; env: VaultEnvelope & { items?: number } }
 export const listRestorePoints = async (): Promise<RestorePoint[]> => ((await get(RESTORE)) as RestorePoint[] | undefined) ?? [];
 export async function useRestorePoint(at: string): Promise<void> {
   const p = (await listRestorePoints()).find(x => x.at === at);
   if (!p) throw new Error('That copy is no longer on this phone');
-  const cur = (await get(KEY)) as (VaultEnvelope & { items?: number }) | undefined;
-  if (cur) await keepRestorePoint(cur, 'drop');      // the current state can be gone back to as well
-  await set(KEY, p.env);
-  mine = undefined;
+  await replaceVault(p.env);
+}
+
+/** Puts another sealed vault in place (a restore point or a backup file): under the save lock, so no
+ *  save running at that moment can mix the two; the current one is kept as a restore point first. */
+async function replaceVault(next: VaultEnvelope & { items?: number; rev?: number }) {
+  const run = async () => {
+    const cur = (await get(KEY)) as (VaultEnvelope & { items?: number; rev?: number }) | undefined;
+    if (cur?.ct) await keepRestorePoint(cur, 'replaced').catch(() => {});
+    await set(KEY, { ...next, rev: Math.max(cur?.rev ?? 0, next.rev ?? 0) + 1 });   // never counts backwards
+    mine = undefined;
+  };
+  const locks = (globalThis.navigator as any)?.locks;
+  await (locks?.request ? locks.request('navras-vault-save', run) : run());
+  try { if (typeof BroadcastChannel !== 'undefined') { const c = new BroadcastChannel('navras-vault'); c.postMessage('replaced'); c.close(); } } catch { /* ignore */ }
 }
 async function keepRestorePoint(env: VaultEnvelope & { items?: number }, reason: RestorePoint['reason']) {
   const all = await listRestorePoints();
   if (all.some(p => p.env.ct === env.ct)) return;
   all.unshift({ at: new Date().toISOString(), items: env.items ?? 0, reason, env });
-  const daily = all.filter(p => p.reason === 'daily').slice(0, 7), drops = all.filter(p => p.reason === 'drop').slice(0, 5);
-  await set(RESTORE, all.filter(p => daily.includes(p) || drops.includes(p)));
+  const daily = all.filter(p => p.reason === 'daily').slice(0, 7), drops = all.filter(p => p.reason === 'drop').slice(0, 5), replaced = all.filter(p => p.reason === 'replaced').slice(0, 5);
+  // The fullest copy ever kept is never pushed out by newer ones.
+  const fullest = all.reduce<RestorePoint | undefined>((b, p) => (!b || p.items > b.items ? p : b), undefined);
+  await set(RESTORE, all.filter(p => p === fullest || daily.includes(p) || drops.includes(p) || replaced.includes(p)));
 }
 
 // What this copy of the app last read or wrote. If the stored vault has moved on since (Navras open
 // in a second tab or window saved in between), the two are merged instead of one overwriting the other.
-let mine: { rev: number; json: string } | undefined;
-function remember(env: { rev?: number }, data: VaultData) { mine = { rev: env.rev ?? 0, json: JSON.stringify(data) }; }
+let mine: { rev: number; json: string; key: string } | undefined;
+function remember(env: { rev?: number; wrappedDek: string }, data: VaultData) { mine = { rev: env.rev ?? 0, json: JSON.stringify(data), key: env.wrappedDek }; }
 export const forgetVaultState = () => { mine = undefined; };
 
 /** Seals and stores the data. Returns what was stored: the data itself, or a merge with a newer copy
@@ -260,9 +285,14 @@ export async function saveVault(dek: CryptoKey, data: VaultData): Promise<VaultD
 }
 async function saveVaultNow(dek: CryptoKey, data: VaultData): Promise<VaultData> {
   const env = (await get(KEY)) as VaultEnvelope & { items?: number; rev?: number };
-  if (env?.ct && mine && (env.rev ?? 0) !== mine.rev) {
+  if (!env?.ct) throw new Error('No vault on this phone');
+  // The stored vault was replaced (restore, backup, another passcode set-up): never write into it
+  // with this session's key, which would make it unopenable. Unlock again instead.
+  if (!mine || env.wrappedDek !== mine.key) throw new Error('The vault was replaced — unlock again');
+  if ((env.rev ?? 0) !== mine.rev) {
     const theirs = await openJson<VaultData>(dek, env.iv, env.ct).catch(() => undefined);
-    if (theirs) data = merge3(JSON.parse(mine.json), data, theirs) as VaultData;
+    if (!theirs) throw new Error('The vault changed in a way this window can’t open — unlock again');
+    data = merge3(JSON.parse(mine.json), data, theirs) as VaultData;
   }
   const items = itemCount(data);
   if (env?.ct) {
@@ -275,9 +305,9 @@ async function saveVaultNow(dek: CryptoKey, data: VaultData): Promise<VaultData>
     } catch { /* storage full: the save itself matters more than an extra copy */ }
   }
   const sealed = await sealJson(dek, data);
-  const rev = (env?.rev ?? 0) + 1;
+  const rev = (env.rev ?? 0) + 1;
   await set(KEY, { ...env, ...sealed, items, rev });
-  mine = { rev, json: JSON.stringify(data) };
+  mine = { rev, json: JSON.stringify(data), key: env.wrappedDek };
   return data;
 }
 
@@ -290,10 +320,7 @@ export async function exportVaultFile(): Promise<Blob> {
 export async function importVaultFile(text: string): Promise<void> {
   const parsed = JSON.parse(text);
   if (parsed?.app !== 'navras' || !parsed.envelope?.ct) throw new Error('Not a Navras backup');
-  const cur = (await get(KEY)) as (VaultEnvelope & { items?: number }) | undefined;
-  if (cur?.ct) await keepRestorePoint(cur, 'drop');
-  await set(KEY, parsed.envelope);
-  mine = undefined;
+  await replaceVault(parsed.envelope);
 }
 
 export async function wipeVault(): Promise<void> {

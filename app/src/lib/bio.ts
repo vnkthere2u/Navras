@@ -3,7 +3,8 @@
 // passkey can produce. That secret seals a second copy of the vault's data key. Nothing about
 // the fingerprint or face ever leaves the phone, and no server is involved.
 
-import { get, set } from 'idb-keyval';
+import { get } from 'idb-keyval';
+import { updateEnvelope } from './vault';
 import { b64, rawDekWithPasscode, type VaultEnvelope } from './crypto';
 
 const KEY = 'navras.vault.v1';
@@ -75,16 +76,16 @@ export async function enableBio(passcode: string): Promise<void> {
     const key = await prfKey(secret);
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const wrapped = await subtle().encrypt({ name: 'AES-GCM', iv }, key, raw as BufferSource);
-    await set(KEY, { ...env, bio: { credId: b64.encode(credId), salt: b64.encode(salt), wrappedDek: b64.encode(wrapped), wrapIv: b64.encode(iv) } });
+    const bio = { credId: b64.encode(credId), salt: b64.encode(salt), wrappedDek: b64.encode(wrapped), wrapIv: b64.encode(iv) };
+    // Only the header changes, on the latest stored copy: the data saved meanwhile is kept.
+    await updateEnvelope(e => ({ ...e, bio }));
   } finally {
     raw.fill(0);
   }
 }
 
 export async function disableBio(): Promise<void> {
-  const env = (await get(KEY)) as VaultEnvelope;
-  const { bio: _, ...rest } = env;
-  await set(KEY, rest);
+  await updateEnvelope(e => { const { bio: _, ...rest } = e; return rest as VaultEnvelope; });
 }
 
 /** Unlock with fingerprint / face. Returns the vault's data key. */

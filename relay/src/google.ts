@@ -34,7 +34,7 @@ export const QUERIES = [
   `{"out for delivery" delivered shipped dispatched shipment "on its way" "on the way" "order placed" "arriving today" "your order" "your package"} -subject:("sign-in" OR "sign in" OR password OR "verification code" OR "login code" OR "new device")${NOT_BULK}`
 ];
 const ALWAYS = ' -in:sent -in:chats -in:spam -in:trash -from:me -to:navras.org';
-const BACKFILL_DAYS = 30, REBUILD_DAYS = 120, MAX_PER_RUN = 25, KEEP_IDS = 600, EVERY_MIN = 5, CAL_EVERY_MIN = 15;
+const BACKFILL_DAYS = 30, REBUILD_DAYS = 120, MAX_PER_RUN = 25, KEEP_IDS = 5000, EVERY_MIN = 5, CAL_EVERY_MIN = 15;
 const CAL_PAST_DAYS = 1, CAL_AHEAD_DAYS = 120;
 
 export interface Conn {
@@ -110,6 +110,9 @@ export async function callback(env: GoogleEnv, url: URL): Promise<Response> {
     if (a === tk.alias) continue;
     const o = await env.ALIASES.get<Conn>(`gconn:${a}`, 'json');
     if (!o || o.email.toLowerCase() !== email.toLowerCase()) continue;
+    // Taken over only when nobody collects that inbox any more (its mail sits unread for hours):
+    // someone else's Navras that also reads this Gmail keeps working.
+    if (!(await inboxAbandoned(env, a, 2))) continue;
     await env.ALIASES.delete(`gconn:${a}`);       // its Google grant is the same one: not revoked
     await removeFromIndex(env, a);
     moved = true;
@@ -144,6 +147,13 @@ export async function disconnect(env: GoogleEnv, alias: string) {
   await env.ALIASES.delete(`gconn:${alias}`);
   const idx = (await env.ALIASES.get<string[]>('gconn:index', 'json')) ?? [];
   await env.ALIASES.put('gconn:index', JSON.stringify(idx.filter(a => a !== alias)));
+}
+
+/** True when the inbox's oldest waiting mail is older than `hours`: its phone no longer collects it. */
+export async function inboxAbandoned(env: GoogleEnv, alias: string, hours: number): Promise<boolean> {
+  const l = await env.BLOBS.list({ prefix: `inbox/${alias}/`, limit: 1 });
+  const o = l.objects[0];
+  return !!o && Date.now() - o.uploaded.getTime() > hours * 3600e3;
 }
 
 async function removeFromIndex(env: GoogleEnv, alias: string) {
@@ -190,6 +200,9 @@ export async function collectAll(env: GoogleEnv, now: number, deliver: (alias: s
     if ((minute + slot(alias, EVERY_MIN)) % EVERY_MIN !== 0) continue;
     const c = await env.ALIASES.get<Conn>(`gconn:${alias}`, 'json');
     if (!c || c.error === 'revoked') continue;
+    // Its phone hasn't collected anything for 3 days: pause (nothing is lost — Gmail still has it, and
+    // collection resumes from the same point once the phone collects again).
+    if (await inboxAbandoned(env, alias, 72)) continue;
     try {
       const at = await accessToken(env, c);
       c.lastCount = await collectMail(env, c, at, deliver);
