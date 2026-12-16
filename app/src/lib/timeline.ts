@@ -70,6 +70,7 @@ export function buildTimeline(v: VaultData, horizonDays = 30, from = todayIso(),
     }
     legs.forEach((l, i) => {
       if (!travelOk(l.depart)) return;
+      if (!l.depart) return;
       out.push({ ref: { id: t.id }, key: `t${t.id}-${i}`, date: l.depart.slice(0, 10), time: l.depart.length > 10 ? l.depart.slice(11, 16) : undefined, section: 'travel', title: `${ownerOf(t)}${cityOf(l.from)} → ${cityOf(l.to)}`, detail: [l.number, l.fromTerminal && `T${l.fromTerminal}`, t.pnr && `PNR ${t.pnr}`].filter(Boolean).join(' · '), source: t.source });
     });
   }

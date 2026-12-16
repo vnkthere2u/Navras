@@ -20,8 +20,8 @@ import { takeFocus } from '../lib/search';
 /** City for an airport code; for a railway station, its printed name (Sealdah, New Delhi). */
 const placeOf = (code: string, name?: string) => (cityOf(code) !== code ? cityOf(code) : name ?? code);
 const nowLocal = () => { const d = new Date(); return `${localIso(d)}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
-const dayLabel = (iso: string) => new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
-const plusDays = (a: string, b?: string) => (b ? Math.round((Date.parse(b.slice(0, 10)) - Date.parse(a.slice(0, 10))) / 864e5) : 0);
+const dayLabel = (iso?: string) => { const d = new Date(`${(iso ?? '').slice(0, 10)}T12:00:00`); return isNaN(+d) ? 'Date not known' : d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' }); };
+const plusDays = (a?: string, b?: string) => (a && b ? Math.round((Date.parse(b.slice(0, 10)) - Date.parse(a.slice(0, 10))) / 864e5) || 0 : 0);
 const STATUS: Record<string, { label: string; cls: string }> = {
   changed: { label: 'Schedule changed', cls: 'bg-[#F3D9A4] text-[#7A4B00]' },
   cancelled: { label: 'Cancelled', cls: 'bg-[#F6D3C8] text-[#B4441C]' }
@@ -82,7 +82,7 @@ function LegBlock({ l, first }: { l: FlightLeg; first?: boolean }) {
 /** Pastel boarding pass for the very next flight. */
 function NextPass({ t, l, onOpen }: { t: Trip; l: FlightLeg; onOpen: () => void }) {
   const meta = section('travel');
-  const checkIn = new Date(+new Date(l.depart) - 48 * 3600e3);
+  const checkIn = new Date(+new Date(l.depart || 0) - 48 * 3600e3);
   const open = Date.now() >= +checkIn;
   return (
     <button onClick={onOpen} className="pressable rise relative block w-full overflow-hidden rounded-[28px] p-5 text-left" style={{ background: meta.pastel }}>
@@ -135,7 +135,7 @@ function TripCard({ t, onOpen }: { t: Trip; onOpen: () => void }) {
     <button onClick={onOpen} className="pressable rise block w-full rounded-[24px] bg-white p-4 text-left shadow-[0_0_0_1px_rgba(25,23,20,.04),0_10px_28px_-20px_rgba(80,50,30,.28)]">
       <div className="text-[16px] font-bold leading-snug">{t.title}</div>
       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12.5px] font-medium text-[#6E675D]">
-        <span>{shortDate(t.start)}{t.end && t.end.slice(0, 10) !== t.start.slice(0, 10) ? ` – ${shortDate(t.end)}` : ''}{t.pnr ? ` · PNR ${t.pnr}` : ''}</span>
+        <span>{shortDate(t.start)}{t.end && t.end.slice(0, 10) !== (t.start ?? '').slice(0, 10) ? ` – ${shortDate(t.end)}` : ''}{t.pnr ? ` · PNR ${t.pnr}` : ''}</span>
         <StatusChip status={t.status} />{t.source.sample && <SampleTag />}
       </div>
       {legs.length > 0 && (
@@ -169,10 +169,10 @@ export function Travel() {
   const t = todayIso();
   const now = nowLocal();
   const upcoming = trips.filter(x => tripUpcoming(x, t)).sort((a, b) => tripNextDate(a, t).localeCompare(tripNextDate(b, t)));
-  const past = trips.filter(x => !tripUpcoming(x, t)).sort((a, b) => b.start.localeCompare(a.start));
+  const past = trips.filter(x => !tripUpcoming(x, t)).sort((a, b) => (b.start ?? '').localeCompare(a.start ?? ''));
   // The very next flight leg across all upcoming trips.
   const next = upcoming.filter(x => x.status !== 'cancelled' && (x.mode === 'flight' || x.mode === 'train'))
-    .flatMap(x => legsOf(x).filter(l => !l.cancelled && l.depart >= now.slice(0, l.depart.length > 10 ? 16 : 10)).map(l => ({ t: x, l })))
+    .flatMap(x => legsOf(x).filter(l => !l.cancelled && !!l.depart && l.depart >= now.slice(0, l.depart.length > 10 ? 16 : 10)).map(l => ({ t: x, l })))
     .sort((a, b) => a.l.depart.localeCompare(b.l.depart))[0];
 
   return (

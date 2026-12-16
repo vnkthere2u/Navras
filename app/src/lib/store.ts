@@ -548,6 +548,9 @@ function prepareOnUnlock(data: VaultData) {
     data.holdings = data.holdings.filter(h => h.units > 0);
     data.closedHoldings = [...(data.closedHoldings ?? []), ...closed.filter(h => h.transactions?.length)];
   }
+  // A trip saved without a date (an email that gave none): its first flight's departure or its end
+  // stands in; legs without a departure time are kept but never used for dates.
+  for (const t of data.trips) if (!t.start) { const d = t.legs?.find(l => l.depart)?.depart ?? t.end; if (d) t.start = d; }
   // Earlier builds stored rules for a whole personal-mail domain ("gmail.com"), which muted or
   // re-filed every Gmail user's mail, including your own forwards. Drop those rules.
   data.senders = (data.senders ?? []).filter(s => !isPersonalMailDomain(s.sender.split('@').pop() ?? ''));

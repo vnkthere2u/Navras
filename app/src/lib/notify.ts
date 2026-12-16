@@ -82,12 +82,14 @@ export function planNotifications(v: VaultData, days = 7, max = 60): PlannedNoti
     if (tr.status === 'cancelled') continue;
     const legs = legsOf(tr).filter(l => !l.cancelled);
     if (!legs.length) {
+      if (!tr.start) continue;
       const start = new Date(tr.start);
       add(`trip-${tr.id}`, `Tomorrow: ${tr.title}`, `${tr.carrier ?? ''} ${tr.number ?? ''}`.trim(), new Date(+start - 24 * 3600e3));
       continue;
     }
     // Per flight: web check-in (48 h before) and a day-before reminder with terminal and baggage.
     legs.forEach((l, i) => {
+      if (!l.depart) return;              // no departure time known: nothing to remind about
       // Departure is printed in the airport's local time: turn it into a real moment.
       const tz = tzOf(l.from);
       const dep = tz != null && l.depart.length > 10 ? new Date(Date.parse(`${l.depart}:00Z`) - tz * 3600e3) : new Date(l.depart);

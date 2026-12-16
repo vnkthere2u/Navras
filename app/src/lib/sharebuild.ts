@@ -28,7 +28,7 @@ export function tripPackage(t: Trip): Base {
   ));
   (t.passengers ?? []).forEach(p => rows.push([`Passenger`, `${p.name}${p.eticket ? ` · e-ticket ${p.eticket}` : ''}`]));
   if (t.baggage) rows.push(['Baggage', [t.baggage.cabin && `Cabin ${t.baggage.cabin}`, t.baggage.checked && `Checked ${t.baggage.checked}`].filter(Boolean).join(' · ')]);
-  return { kind: 'trip', record: rec(t), title: t.title, subtitle: `${d(t.start)}${t.end && t.end.slice(0, 10) !== t.start.slice(0, 10) ? ` – ${d(t.end)}` : ''}`, fields: f(rows) };
+  return { kind: 'trip', record: rec(t), title: t.title, subtitle: `${d(t.start)}${t.end && t.end.slice(0, 10) !== (t.start ?? '').slice(0, 10) ? ` – ${d(t.end)}` : ''}`, fields: f(rows) };
 }
 export const idPackage = (x: IdDoc): Base => ({ kind: 'id', record: rec(x), title: x.type, subtitle: x.name, fields: f([['ID number', x.number], ['Full name as per ID', x.name], ['Valid from', d(x.validFrom)], ['Valid to', d(x.validTo)], ...(x.extra ?? []).map(e => [e.label, e.value] as [string, string])]) });
 export const policyPackage = (p: Policy): Base => ({ kind: 'policy', record: rec(p), title: `${p.insurer} · ${p.kind} insurance`, subtitle: p.policyNo, fields: f([['Policy number', p.policyNo], ['Insurer', p.insurer], ['Covered', p.insured], ['Sum insured', p.sumInsured != null ? fmtMoney(p.sumInsured, p.currency) : undefined], ['Premium', p.premium != null ? `${fmtMoney(p.premium, p.currency)} ${p.frequency ?? ''}` : undefined], ['Start', d(p.start)], ['Renewal', d(p.renewal)], ['Nominee', p.nominee], ['Claims helpline', p.agent]]) });

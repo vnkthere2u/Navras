@@ -19,6 +19,7 @@ import { Backdrop } from './components/Backdrop';
 import { Tour } from './components/Tour';
 import { SetupSuccess, type SetupSuccessInfo } from './components/SetupSuccess';
 import { setupState } from './lib/setup';
+import { ScreenGuard } from './components/ScreenGuard';
 import { Money } from './screens/Money';
 import { Investments } from './screens/Investments';
 import { Bills, Subscriptions } from './screens/BillsSubs';
@@ -223,7 +224,7 @@ export default function App() {
   return (
     <div className="aurora relative mx-auto min-h-dvh max-w-lg">
       <Backdrop />
-      <div key={route.name + ('id' in route ? route.id : '')} className="fade relative z-10">{screen}</div>
+      <div key={route.name + ('id' in route ? route.id : '')} className="fade relative z-10"><ScreenGuard name={route.name}>{screen}</ScreenGuard></div>
       <TabBar onAdd={() => setAdding(true)} />
       {success && <SetupSuccess info={success} onClose={closeSuccess} />}
       {data.settings.sectionsPicked === false && <SectionPicker />}

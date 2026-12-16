@@ -539,26 +539,26 @@ export function sameTrip(t: Trip, e: Partial<Trip>): boolean {
   if (e.pnr && (refs(e.pnr).some(r => refs(t.pnr).includes(r) || t.legs?.some(l => l.pnr === r)) || t.bookingNo === e.pnr)) return true;
   if (e.bookingNo && (t.bookingNo === e.bookingNo || t.pnr === e.bookingNo)) return true;
   if (e.legs?.length && t.legs?.length) return e.legs.some(l => l.number && t.legs!.some(x => x.number === l.number && x.depart.slice(0, 10) === l.depart.slice(0, 10)));
-  return !!(e.number && t.number === e.number && e.start && t.start.slice(0, 10) === e.start.slice(0, 10));
+  return !!(e.number && t.number === e.number && e.start && t.start && t.start.slice(0, 10) === e.start.slice(0, 10));
 }
 
 /** Legs of a trip; older single-segment trips count as one leg. */
 export function legsOf(t: Trip): FlightLeg[] {
   if (t.legs?.length) return t.legs;
   if (!t.from || !t.to || t.mode === 'hotel' || t.mode === 'event') return [];
-  return [{ from: t.from, to: t.to, depart: t.start, arrive: t.end, number: t.number, carrier: t.carrier, seat: t.seat }];
+  return [{ from: t.from, to: t.to, depart: t.start ?? '', arrive: t.end, number: t.number, carrier: t.carrier, seat: t.seat }];
 }
 
 /** Last day of a trip: its end, or the last leg's arrival/departure (a return flight in the same booking counts). */
 export function tripLastDay(t: Trip): string {
   const legs = legsOf(t).filter(l => !l.cancelled);
-  return [t.end, t.start, ...legs.flatMap(l => [l.depart, l.arrive])].filter((x): x is string => !!x).map(x => x.slice(0, 10)).sort().pop() ?? t.start.slice(0, 10);
+  return [t.end, t.start, ...legs.flatMap(l => [l.depart, l.arrive])].filter((x): x is string => !!x).map(x => x.slice(0, 10)).sort().pop() ?? '';
 }
 /** Still ahead (or under way): any flight/stay left on or after today. */
 export const tripUpcoming = (t: Trip, today: string) => t.status !== 'cancelled' && tripLastDay(t) >= today;
 /** The next flight still to fly (today or later), if the trip has legs. */
 export function nextLeg(t: Trip, today: string): FlightLeg | undefined {
-  return legsOf(t).filter(l => !l.cancelled && l.depart.slice(0, 10) >= today).sort((a, b) => a.depart.localeCompare(b.depart))[0];
+  return legsOf(t).filter(l => !l.cancelled && !!l.depart && l.depart.slice(0, 10) >= today).sort((a, b) => a.depart.localeCompare(b.depart))[0];
 }
 /** When the trip next needs you: the next leg's departure, else its start. */
-export const tripNextDate = (t: Trip, today: string) => nextLeg(t, today)?.depart ?? t.start;
+export const tripNextDate = (t: Trip, today: string) => nextLeg(t, today)?.depart ?? t.start ?? '';
