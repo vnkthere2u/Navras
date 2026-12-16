@@ -22,6 +22,8 @@ import { cleanSharedText } from './share';
 import { scheduleAll } from './notify';
 import { fetchNavs, fetchPrevNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
 import { merge3 } from './merge';
+import { rebuildFromReminders, type SeenReminder } from './remindrebuild';
+import { ensurePushKey, takeKeptPushes, PUB_KEY } from './pushkeep';
 import { findLeftovers, mergeMissing, readFile, sniff } from './recover';
 import { addTransactions, applyStatement, uniqueTxns, txnKey, type Txn } from './holdings';
 
@@ -89,6 +91,7 @@ interface State {
   dailyPrices(): Promise<void>;
   rereadTickets(): Promise<void>;
   recoverLeftovers(auto?: boolean): Promise<{ items: number; files: number } | undefined>;
+  recoverReminders(auto?: boolean): Promise<number | undefined>;
   updateTripFromFile(tripId: string, file: File): Promise<boolean>;
   /** Check locked-screen reminder delivery with the relay and repair it if broken. */
   repairPush(force?: boolean): Promise<string | undefined>;
@@ -619,7 +622,7 @@ export const useStore = create<State>((set, get) => ({
     setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
     setTimeout(() => get().repairPush().catch(() => {}), 3000);
     setTimeout(() => get().syncDevices().catch(() => {}), 800);
-    setTimeout(() => get().recoverLeftovers(true).then(r => { if (r?.items) get().toast(`Recovered ${r.items} items from your phone`, 'ok'); }).catch(() => {}), 4000);
+    setTimeout(() => get().recoverLeftovers(true).then(r => { if (r?.items) get().toast(`Recovered ${r.items} items from your phone`, 'ok'); }).catch(() => {}).then(() => get().recoverReminders(true)).then(n => { if (n) get().toast(`Brought back ${n} medicines, reminders and dues`, 'ok'); }).catch(() => {}), 4000);
     settleLater(get);
     return true as const;
   },
@@ -636,7 +639,7 @@ export const useStore = create<State>((set, get) => ({
       setTimeout(() => get().syncAll(true).catch(() => {}), 400);
       setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
       setTimeout(() => get().rereadTickets().catch(() => {}), 2500);
-      setTimeout(() => get().recoverLeftovers(true).then(r => { if (r?.items) get().toast(`Recovered ${r.items} items from your phone`, 'ok'); }).catch(() => {}), 4000);
+      setTimeout(() => get().recoverLeftovers(true).then(r => { if (r?.items) get().toast(`Recovered ${r.items} items from your phone`, 'ok'); }).catch(() => {}).then(() => get().recoverReminders(true)).then(n => { if (n) get().toast(`Brought back ${n} medicines, reminders and dues`, 'ok'); }).catch(() => {}), 4000);
       settleLater(get);
       setTimeout(() => get().repairPush().catch(() => {}), 3000);
       setTimeout(() => get().syncDevices().catch(() => {}), 800);
@@ -1209,6 +1212,58 @@ export const useStore = create<State>((set, get) => ({
     if (items || files) await get().update(d => { addUpdate(d, { kind: 'new', route: 'today', title: `Recovered ${items} item${items === 1 ? '' : 's'} from what was left on this phone`, detail: files ? `${files} file${files === 1 ? '' : 's'} read again` : undefined }); });
     return { items, files };
     } finally { recovering = false; }
+  },
+
+  async recoverReminders(auto) {
+    const { dek, data } = get();
+    const relay = data.settings.relayUrl;
+    if (!dek || get().phase !== 'ready' || data.settings.demo || !relay || data.remindersRecovered) return undefined;
+    // On its own only when this vault has no reminders set up while the phone still has a push
+    // subscription from before (the sign of a vault that lost its data); the relay answers only if it kept copies.
+    if (auto && data.push?.enabled) return undefined;
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return undefined;
+    const reg = await navigator.serviceWorker.ready.catch(() => undefined);
+    const sub = await reg?.pushManager.getSubscription().catch(() => null);
+    if (!sub) return undefined;
+    const mine = session;
+    const { set: idbSet, del: idbDel } = await import('idb-keyval');
+    // A key pair just for this: the worker seals each arriving reminder to it; the private half stays in memory.
+    const priv = await ensurePushKey();
+    await idbSet('navras.replay', { until: Date.now() + 3 * 60e3 });
+    try {
+      const r = await fetch(`${relay.replace(/\/$/, '')}/v1/push/replay`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+      if (!r.ok) return undefined;
+      const { items } = await r.json() as { items: { id: string; at: number }[] };
+      if (!items?.length) return 0;
+      const when = new Map(items.map(i => [i.id, i.at]));
+      const got = new Map<string, SeenReminder>();
+      // The phone receives them over the next seconds; collect until all are in (at most 90 s).
+      for (let i = 0; i < 45 && got.size < items.length; i++) {
+        await new Promise(res => setTimeout(res, 2000));
+        if (mine !== session) return undefined;
+        for (const k of await takeKeptPushes(priv)) if (k.title) got.set(k.tag, { tag: k.tag, title: k.title, body: k.body ?? '', at: when.get(String(k.tag).replace(/[^\w-]/g, '').slice(0, 40)) ?? k.got });
+      }
+      if (!got.size) return 0;
+      const built = rebuildFromReminders([...got.values()], get().data);
+      let n = 0;
+      await get().update(d => {
+        for (const k of ['medicines', 'notes', 'bills', 'cards', 'subscriptions', 'people'] as const) { (d as any)[k] = [...((d as any)[k] ?? []), ...built[k]]; n += built[k].length; }
+        d.remindersRecovered = new Date().toISOString();
+        if (n) addUpdate(d, { kind: 'new', route: 'today', title: `Brought back ${n} item${n === 1 ? '' : 's'} from your reminders`, detail: built.medicines.length ? `${built.medicines.length} medicine${built.medicines.length === 1 ? '' : 's'}, with their times` : undefined });
+      });
+      // Old copies and the old device's schedule go; reminders continue from the rebuilt items.
+      await fetch(`${relay.replace(/\/$/, '')}/v1/push/forget`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {});
+      try {
+        const { enablePush, syncPushSchedule } = await import('./push');
+        const p = await enablePush(relay);
+        await get().update(d => { d.push = { deviceId: p.deviceId, token: p.token, endpoint: p.endpoint, enabled: true }; });
+        await syncPushSchedule(get().data, [], true);
+      } catch { /* reminders can be switched on in Settings */ }
+      return n;
+    } finally {
+      await idbDel('navras.replay').catch(() => {});
+      await idbDel(PUB_KEY).catch(() => {});
+    }
   },
 
   async rereadTickets() {

@@ -12,7 +12,7 @@ import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { senderKey, ALWAYS_PING } from './sender';
 import { readWithEngine } from './engine';
 import * as G from './google';
-import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
+import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers, replayKept, forgetEndpoint } from './push';
 import { checkUsage, currentUsage, overLimit, addAdminSub, HARD_STOP_PCT } from './usage';
 
 export interface Env {
@@ -277,6 +277,16 @@ export default {
 
     // ---- Push reminders ----
     if (parts[1] === 'push' && parts[2] === 'vapid' && req.method === 'GET') return json({ publicKey: env.VAPID_PUBLIC });
+    // POST /v1/push/replay {endpoint} — re-send kept reminders to the phone that owns this endpoint.
+    // POST /v1/push/forget {endpoint, keep?} — drop them (and the old device) once recovered.
+    if (parts[1] === 'push' && (parts[2] === 'replay' || parts[2] === 'forget') && req.method === 'POST') {
+      if (await rateLimited(env, req, `push-${parts[2]}`, 6)) return json({ error: 'rate_limited' }, 429);
+      const b = await req.json<any>().catch(() => ({}));
+      const endpoint = typeof b.endpoint === 'string' && b.endpoint.startsWith('https://') ? b.endpoint : '';
+      if (!endpoint) return json({ error: 'bad_endpoint' }, 400);
+      if (parts[2] === 'replay') return json(await replayKept(env as any, endpoint));
+      return json({ removed: await forgetEndpoint(env as any, endpoint, typeof b.keep === 'string' ? b.keep : undefined) });
+    }
     if (parts[1] === 'devices' && req.method === 'POST' && parts.length === 2) {
       if (await rateLimited(env, req, 'device', 20)) return json({ error: 'rate_limited' }, 429);
       return json(await registerDevice(env), 201);
@@ -456,6 +466,13 @@ export default {
       if (old.length) await env.BLOBS.delete(old);
       sc = list.truncated ? list.cursor : undefined;
     } while (sc);
+    // Kept reminder copies (for recovery) go after 30 days.
+    { let kc: string | undefined; do {
+      const list = await env.BLOBS.list({ prefix: 'pushkeep/', cursor: kc });
+      const old = list.objects.filter(o => o.uploaded.getTime() < Date.now() - 30 * 864e5).map(o => o.key);
+      if (old.length) await env.BLOBS.delete(old);
+      kc = list.truncated ? list.cursor : undefined;
+    } while (kc); }
     // Retention sweep: ciphertext the phone never collected is deleted after RETENTION_DAYS.
     const cutoff = Date.now() - Number(env.RETENTION_DAYS) * 864e5;
     let cursor: string | undefined;

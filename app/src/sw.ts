@@ -1,5 +1,7 @@
 /// <reference lib="webworker" />
 import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching';
+import { get as idbGet, set as idbSet } from 'idb-keyval';
+import { sealPush } from './lib/pushkeep';
 
 declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: any };
 
@@ -32,7 +34,14 @@ self.addEventListener('fetch', (event: FetchEvent) => {
 self.addEventListener('push', (event: PushEvent) => {
   let msg: { title?: string; body?: string; tag?: string; urgent?: boolean; kind?: string } = {};
   try { msg = event.data?.json() ?? {}; } catch { msg = { title: 'Navras', body: event.data?.text() }; }
-  event.waitUntil(self.registration.showNotification(msg.title ?? 'Navras reminder', {
+  // A copy of every reminder is kept on this phone, sealed to the vault's own key (only an unlocked
+  // Navras can open it), so medicines and reminders can be rebuilt if the vault's data is ever lost.
+  const keep = msg.kind === 'mail' || !msg.tag ? Promise.resolve() : sealPush({ tag: msg.tag, title: msg.title, body: msg.body, got: Date.now() })
+    .then(sealed => (sealed ? idbSet(`navras.push.${msg.tag}.${Date.now()}`, sealed) : undefined)).catch(() => {});
+  event.waitUntil(keep.then(() => idbGet('navras.replay')).then((r: any) => r && r.until > Date.now() && msg.kind !== 'mail'
+    // Recovery in progress: one quiet "restoring" notice instead of dozens of old reminders.
+    ? self.registration.showNotification('Restoring your reminders…', { body: 'Navras is bringing back your medicines and reminders.', icon: '/icon-192.png', badge: '/badge-96.png', tag: 'navras-restore', silent: true } as NotificationOptions)
+    : self.registration.showNotification(msg.title ?? 'Navras reminder', {
     body: msg.body ?? '',
     icon: '/icon-192.png',
     badge: '/badge-96.png',
@@ -42,7 +51,7 @@ self.addEventListener('push', (event: PushEvent) => {
     vibrate: msg.urgent ? [400, 200, 400, 200, 800] : [200, 100, 200],
     timestamp: Date.now(),
     data: { url: msg.kind === 'mail' ? '/?open=updates' : '/' }
-  } as NotificationOptions));
+  } as NotificationOptions)));
 });
 
 self.addEventListener('notificationclick', (event: NotificationEvent) => {
