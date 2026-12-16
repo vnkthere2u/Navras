@@ -174,7 +174,7 @@ export function normalise(data: VaultData): VaultData {
   if (!done.has('streamline-2026-12')) {
     // 1. Items put back by the recovery tools (old reminders, leftover files) are removed: only your own
     //    backups restore data. 2. Review had filled up with mail the basic reader sorted while the engine
-    //    was at capacity: that mail is forgotten as "read" and the last 14 days are collected again for
+    //    was at capacity: that mail is forgotten as "read" and the last 7 days are collected again for
     //    the engine (documents waiting for a password stay).
     const RECOVERED = /^Recovered from (your reminders|this phone)$/;
     for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'orders', 'tickets', 'ids', 'policies', 'deposits', 'loans'] as const)
@@ -184,7 +184,7 @@ export function normalise(data: VaultData): VaultData {
       const forget = new Set(redo.map(p => p.source.messageId).filter(Boolean) as string[]);
       v.pending = v.pending.filter(p => !redo.includes(p));
       v.seenMessageIds = v.seenMessageIds.filter(id => !forget.has(id));
-      v.recollect = 14;
+      v.recollect = 7;
     }
     done.add('streamline-2026-12');
   }

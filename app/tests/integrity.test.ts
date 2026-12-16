@@ -165,7 +165,7 @@ describe('one-time clean-up', () => {
     expect(n.notes).toHaveLength(0);
     expect(n.pending.map((p: any) => p.id)).toEqual(['p2']);
     expect(n.seenMessageIds).toEqual(['mid2', 'mid3']);
-    expect(n.recollect).toBe(14);
+    expect(n.recollect).toBe(7);
     expect(n.trips[0].start).toBeUndefined();
     expect(n.trips[0].legs).toHaveLength(1);
     expect(n.trips[0].legs![0].depart).toBeUndefined();

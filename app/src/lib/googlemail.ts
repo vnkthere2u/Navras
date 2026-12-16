@@ -3,7 +3,7 @@
 import { gmailQuery, gmailPdfQuery, gmailOrdersQuery } from './filters';
 
 const ALWAYS = ' -in:sent -in:chats -in:spam -in:trash -from:me -to:navras.org';
-export const BACKFILL_DAYS = 14;
+export const BACKFILL_DAYS = 7;          // a new connection reads the last week; after that only new mail
 const MAX_MAIL = 20_000_000;
 export const QUERIES = () => [gmailQuery(), gmailPdfQuery(), gmailOrdersQuery()];
 

@@ -216,6 +216,42 @@ export default {
       return json({ alias: `${local}@${env.MAIL_DOMAIN}`, token }, 201);
     }
 
+    // Erase-only keys: a phone can register, for each of its addresses and its reminder registration, a
+    // key whose only power is deleting it (kept outside the phone's locked data, so "Erase" works even
+    // when the passcode is forgotten). Stored as a hash in R2.
+    //   POST /v1/erase-key {type: 'alias'|'device', id, hash}   (authorised by that item's own token)
+    //   POST /v1/erase {items: [{type, id, key}]}               (the key itself is the authority)
+    if (parts[1] === 'erase-key' && req.method === 'POST') {
+      const b = await req.json<any>().catch(() => ({}));
+      const id = String(b.id ?? '').split('@')[0].toLowerCase(), hash = String(b.hash ?? '');
+      if (!/^[a-z0-9]{6,40}$/.test(id) || !/^[0-9a-f]{64}$/.test(hash) || (b.type !== 'alias' && b.type !== 'device')) return json({ error: 'bad_request' }, 400);
+      const ok = b.type === 'alias' ? await authorise(env, id, req) : await authDevice(env as any, id, req);
+      if (!ok) return json({ error: 'unauthorised' }, 401);
+      await env.BLOBS.put(`erase/${b.type}/${id}`, hash);
+      return json({ ok: true });
+    }
+    if (parts[1] === 'erase' && req.method === 'POST') {
+      const b = await req.json<any>().catch(() => ({}));
+      let done = 0;
+      for (const it of (Array.isArray(b.items) ? b.items : []).slice(0, 12)) {
+        const id = String(it?.id ?? '').split('@')[0].toLowerCase(), type = it?.type;
+        if (!/^[a-z0-9]{6,40}$/.test(id) || (type !== 'alias' && type !== 'device') || typeof it?.key !== 'string') continue;
+        const want = await (await env.BLOBS.get(`erase/${type}/${id}`))?.text();
+        if (!want || want !== (await sha256Hex(it.key))) continue;
+        if (type === 'alias') {
+          await deleteAllForAlias(env, id);
+          await G.disconnect(env as any, id).catch(() => {});      // revoked at Google too
+          await env.ALIASES.delete(`alias:${id}`);
+          await env.BLOBS.delete(`aliasstat/${id}`);
+        } else {
+          await deleteDevice(env as any, id);
+        }
+        await env.BLOBS.delete(`erase/${type}/${id}`);
+        done++;
+      }
+      return json({ erased: done });
+    }
+
     // DELETE /v1/aliases/:alias
     if (req.method === 'DELETE' && parts[1] === 'aliases' && parts[2]) {
       const alias = decodeURIComponent(parts[2]).split('@')[0].toLowerCase();
@@ -223,7 +259,7 @@ export default {
       await deleteAllForAlias(env, alias);
       await G.disconnect(env as any, alias).catch(() => {});     // an inbox removed stops its Gmail collection too
       await env.ALIASES.delete(`alias:${alias}`);
-      await env.BLOBS.delete(`aliasstat/${alias}`);
+      await env.BLOBS.delete([`aliasstat/${alias}`, `erase/alias/${alias}`]);
       return json({ ok: true });
     }
 
@@ -455,7 +491,7 @@ export default {
       await G.checkNewMail(env, controller.scheduledTime, alias => notifyWatchers(env, alias, { ping: true }), Math.max(0, 46 - used)).catch(() => {});
       return;
     }
-    if (controller.cron === '17 * * * *') { await checkUsage(env); return; }
+    if (controller.cron === '17 * * * *') { await checkUsage(env); await G.sweepUnused(env, controller.scheduledTime).catch(() => {}); return; }
     // 8:00 pm IST on weekdays: the day's closing prices are out — refresh once for everyone.
     if (controller.cron === '30 14 * * 1-5') { await refreshEquity(env).catch(() => {}); await refreshFx(env).catch(() => {}); return; }
     await refreshAmfi(env).catch(() => { /* retry next night; last good copy keeps serving */ });

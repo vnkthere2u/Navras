@@ -20,6 +20,7 @@ import { Tour } from './components/Tour';
 import { SetupSuccess, type SetupSuccessInfo } from './components/SetupSuccess';
 import { setupState } from './lib/setup';
 import { ScreenGuard } from './components/ScreenGuard';
+import { retryErase } from './lib/erase';
 import { Money } from './screens/Money';
 import { Investments } from './screens/Investments';
 import { Bills, Subscriptions } from './screens/BillsSubs';
@@ -191,6 +192,9 @@ export default function App() {
       }
     });
   }, [phase]);
+
+  // An erase that couldn't reach the server (offline) is finished as soon as Navras opens again.
+  useEffect(() => { retryErase().catch(() => {}); }, []);
 
   if (phase === 'loading') return <div className="aurora min-h-dvh" />;
   if (phase === 'welcome') return <><Welcome /><Toasts /></>;

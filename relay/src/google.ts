@@ -236,3 +236,16 @@ export async function checkNewMail(env: GoogleEnv, now: number, ping: (alias: st
     } catch { /* this one next round */ }
   }
 }
+
+/** Hourly, a few at a time: a Gmail connection whose Navras has not asked for a pass in 30 days (the app
+ *  was deleted without "Erase") is disconnected and revoked at Google: nothing is kept for nobody. */
+export async function sweepUnused(env: GoogleEnv, now: number) {
+  if (!enabled(env)) return;
+  const idx = (await env.ALIASES.get<string[]>('gconn:index', 'json')) ?? [];
+  const hour = Math.floor(now / 3600e3);
+  for (let i = 0; i < Math.min(4, idx.length); i++) {
+    const alias = idx[(hour * 4 + i) % idx.length];
+    const c = await env.ALIASES.get<Conn>(`gconn:${alias}`, 'json');
+    if (c && Date.now() - Date.parse(c.createdAt) > 30 * 864e5 && (await unused(env, alias, 30 * 24))) await disconnect(env, alias).catch(() => {});
+  }
+}

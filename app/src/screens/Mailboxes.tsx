@@ -134,11 +134,12 @@ export function MailboxDetail({ id }: { id: string }) {
   const update = useStore(s => s.update);
   const back = useStore(s => s.back);
   const [confirm, setConfirm] = useState(false);
-  // While waiting for the provider's confirmation mail, check for it every 15 s.
+  // While waiting for the provider's confirmation mail, check for it every 30 s, for 10 minutes.
   const waiting = !!mb && !inboxReady(mb) && !!relayUrl;
   useEffect(() => {
     if (!waiting) return;
-    const t = setInterval(() => { if (!document.hidden) useStore.getState().syncAll(true).catch(() => {}); }, 15000);
+    const until = Date.now() + 10 * 60e3;
+    const t = setInterval(() => { if (Date.now() > until) return clearInterval(t); if (!document.hidden) useStore.getState().syncAll(true).catch(() => {}); }, 30000);
     return () => clearInterval(t);
   }, [waiting]);
   if (!mb) return <Screen title="Inbox"><Card className="p-5">This inbox was removed.</Card></Screen>;

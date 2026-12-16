@@ -14,6 +14,7 @@ import type { SectionId, EntityType } from './types';
 import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
 import { applyCalendar, localParts, type CalendarChange } from './calendar';
+import { ensureEraseKeys, eraseOnServer, stopPhoneAlerts } from './erase';
 import { readWithKnowledge, merged, absorb, type Learned } from './knowledge';
 import { sharedKnowledge, shareLearned } from './knowclient';
 import { googlePass, listNew, fetchRaw, calendarRaw, BACKFILL_DAYS } from './googlemail';
@@ -518,6 +519,7 @@ vaultChannel?.addEventListener('message', () => {
     .catch(() => { if (mine === session) useStore.getState().lock(true); });     // replaced by a restore in another window
 });
 let saving = 0;
+const relayLook = new Map<string, number>();   // when each Google-connected inbox's relay copy was last looked at
 /** Every save goes through here: counted, so another window's reload never lands on top of one. */
 async function persist(dek: CryptoKey, data: VaultData): Promise<VaultData> {
   saving++;
@@ -619,6 +621,7 @@ export const useStore = create<State>((set, get) => ({
     { const r = resumeRoute(); set(r ? { dek, data, phase: 'ready', route: r, history: [] } : { dek, data, phase: 'ready' }); }
     scheduleAll(data).catch(() => {});
     get().refreshFx().catch(() => {});
+    setTimeout(() => ensureEraseKeys(get().data).catch(() => {}), 5000);
     setTimeout(() => get().syncAll(true).catch(() => {}), 400);
     setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
     setTimeout(() => get().repairPush().catch(() => {}), 3000);
@@ -636,6 +639,7 @@ export const useStore = create<State>((set, get) => ({
       { const r = resumeRoute(); set(r ? { dek, data, phase: 'ready', route: r, history: [] } : { dek, data, phase: 'ready' }); }
       scheduleAll(data).catch(() => {});
       get().refreshFx().catch(() => {});
+      setTimeout(() => ensureEraseKeys(get().data).catch(() => {}), 5000);
       setTimeout(() => get().syncAll(true).catch(() => {}), 400);
       setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
       setTimeout(() => get().rereadTickets().catch(() => {}), 2500);
@@ -675,6 +679,9 @@ export const useStore = create<State>((set, get) => ({
   async wipe() {
     clearTimeout(saveTimer); saveTimer = undefined;
     session++;
+    // Everything set up on the server goes too: addresses, Gmail connection, scheduled reminders.
+    await eraseOnServer().catch(() => {});
+    await stopPhoneAlerts();
     await clearGrace();
     await wipeVault();
     await writeSosCard(null);
@@ -1110,6 +1117,10 @@ export const useStore = create<State>((set, get) => ({
       const queues: { mb: Mailbox; ids: string[] }[] = [];
       for (const mb of data.mailboxes) {
         if (!mb.relayToken || !mb.privateKeyJwk || mb.status === 'revoked') continue;
+        // Gmail connected with Google is read straight from Gmail; its relay inbox only gets mail someone
+        // forwards there, so it is looked at hourly rather than every minute.
+        if (mb.connected?.via === 'google' && Date.now() - (relayLook.get(mb.id) ?? 0) < 3600e3) continue;
+        relayLook.set(mb.id, Date.now());
         queues.push({ mb, ids: await listInbox(data.settings.relayUrl, mb.alias, mb.relayToken) });
       }
       // Gmail read straight from Google on this phone (Continue with Google).
@@ -1189,6 +1200,7 @@ export const useStore = create<State>((set, get) => ({
         healthCheck(d);
         for (const m of d.mailboxes) { const st = lastStats[m.alias]; if (st) m.relay = { received: st.received ?? 0, last: st.last, rejected: st.rejected, reason: st.reason, checkedAt: new Date().toISOString() }; }
       });
+      ensureEraseKeys(get().data).catch(() => {});      // a newly added inbox or reminder registration
       const fresh = (get().data.updates ?? []).filter(u => !u.seen && u.at >= startedAt);
       if (fresh.length) get().toast(fresh.length === 1 ? `Update: ${fresh[0].title}` : `${fresh.length} updates: ${fresh[0].title} and more`, 'ok');
       if (get().data.settings.newMailAlerts !== false) notifyUpdates(fresh).catch(() => {});

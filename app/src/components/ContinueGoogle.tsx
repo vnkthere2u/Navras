@@ -25,7 +25,7 @@ export function ContinueWithGoogle({ mb, label = 'Continue with Google' }: { mb:
   const go = async () => {
     if (!on) { if (GMAIL_CONNECT_URL) openOutside(gmailConnectUrl(mb.alias)); return; }
     setBusy(true);
-    try { openOutside(await googleConnectLink(relay!, mb)); } catch (e: any) { toast(e?.message ?? 'Couldn’t start. Please try again.', 'err'); } finally { setBusy(false); }
+    try { sessionStorage.setItem('navras.gconnecting', String(Date.now())); openOutside(await googleConnectLink(relay!, mb)); } catch (e: any) { toast(e?.message ?? 'Couldn’t start. Please try again.', 'err'); } finally { setBusy(false); }
   };
   return <Button onClick={go} disabled={busy || on === undefined}>{busy ? <Loader2 size={16} className="spin" /> : <GoogleMark />} {label}</Button>;
 }
@@ -57,7 +57,10 @@ export function useGoogleConnection(mb: Mailbox, poll: boolean) {
       }
     };
     check();
-    const t = poll ? setInterval(check, 4000) : undefined;
+    // Only while someone is in the middle of connecting (5 minutes after tapping Continue with Google),
+    // every 10 s: an open setup screen must not keep asking the server all day.
+    const connecting = () => Date.now() - Number(sessionStorage.getItem('navras.gconnecting') ?? 0) < 5 * 60e3;
+    const t = poll ? setInterval(() => { if (connecting()) check(); }, 10000) : undefined;
     const vis = () => { if (!document.hidden) check(); };
     document.addEventListener('visibilitychange', vis);
     return () => { stop = true; if (t) clearInterval(t); document.removeEventListener('visibilitychange', vis); };

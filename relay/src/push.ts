@@ -95,6 +95,7 @@ export async function deleteDevice(env: PushEnv, deviceId: string) {
   await setWatch(env, deviceId, '', undefined).catch(() => {});
   await env.BLOBS.delete(`pushstat/${deviceId}`);
   await env.ALIASES.delete(`dev:${deviceId}`);
+  await env.BLOBS.delete(`erase/device/${deviceId}`).catch(() => {});
 }
 
 const te = new TextEncoder();
