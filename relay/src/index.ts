@@ -404,7 +404,7 @@ export default {
       let result;
       // Which model reads: ENGINE_DEFAULT ('deep' until the side-by-side test says 'fast' reads as well);
       // a request may ask for one by name (used by that test).
-      const pick = body.model === 'fast' || body.model === 'deep' ? body.model : (env.ENGINE_DEFAULT === 'fast' ? 'fast' : 'deep');
+      const pick: keyof typeof MODELS = body.model === 'fast' || body.model === 'deep' ? body.model : (env.ENGINE_DEFAULT === 'fast' ? 'fast' : 'deep');
       try { result = await readWithEngine(env.AI, { from: body.from, subject: body.subject, date: body.date, text: body.text, attachments, hint: typeof body.hint === 'string' ? body.hint : undefined }, MODELS[pick]); }
       catch (e: any) {
         const msg = String(e?.message ?? e);
