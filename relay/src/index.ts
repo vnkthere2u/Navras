@@ -12,7 +12,7 @@ import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { senderKey, ALWAYS_PING } from './sender';
 import { readWithEngine } from './engine';
 import * as G from './google';
-import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers, replayKept, forgetEndpoint } from './push';
+import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
 import { checkUsage, currentUsage, overLimit, addAdminSub, HARD_STOP_PCT } from './usage';
 
 export interface Env {
@@ -277,16 +277,6 @@ export default {
 
     // ---- Push reminders ----
     if (parts[1] === 'push' && parts[2] === 'vapid' && req.method === 'GET') return json({ publicKey: env.VAPID_PUBLIC });
-    // POST /v1/push/replay {endpoint} — re-send kept reminders to the phone that owns this endpoint.
-    // POST /v1/push/forget {endpoint, keep?} — drop them (and the old device) once recovered.
-    if (parts[1] === 'push' && (parts[2] === 'replay' || parts[2] === 'forget') && req.method === 'POST') {
-      if (await rateLimited(env, req, `push-${parts[2]}`, 6)) return json({ error: 'rate_limited' }, 429);
-      const b = await req.json<any>().catch(() => ({}));
-      const endpoint = typeof b.endpoint === 'string' && b.endpoint.startsWith('https://') ? b.endpoint : '';
-      if (!endpoint) return json({ error: 'bad_endpoint' }, 400);
-      if (parts[2] === 'replay') return json(await replayKept(env as any, endpoint));
-      return json({ removed: await forgetEndpoint(env as any, endpoint, typeof b.keep === 'string' ? b.keep : undefined) });
-    }
     if (parts[1] === 'devices' && req.method === 'POST' && parts.length === 2) {
       if (await rateLimited(env, req, 'device', 20)) return json({ error: 'rate_limited' }, 429);
       return json(await registerDevice(env), 201);
@@ -394,13 +384,18 @@ export default {
       const day = new Date().toISOString().slice(0, 10);
       const perKey = `engine:${day}:${alias}`, allKey = `engine:${day}:all`;
       const [mine, all] = await Promise.all([env.ALIASES.get(perKey), env.ALIASES.get(allKey)]);
-      if (Number(mine ?? 0) >= Number(env.ENGINE_DAILY_PER_ADDRESS ?? 600) || Number(all ?? 0) >= Number(env.ENGINE_DAILY_TOTAL ?? 50000)) return json({ error: 'daily_limit' }, 429);
+      if (Number(mine ?? 0) >= Number(env.ENGINE_DAILY_PER_ADDRESS ?? 600) || Number(all ?? 0) >= Number(env.ENGINE_DAILY_TOTAL ?? 50000)) return json({ error: 'engine_busy' }, 503);
       const body = await req.json<any>().catch(() => null);
       if (!body || typeof body.text !== 'string') return json({ error: 'bad_request' }, 400);
       const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 6).map((a: any) => ({ name: String(a?.name ?? ''), text: typeof a?.text === 'string' ? a.text : '' })) : [];
       let result;
       try { result = await readWithEngine(env.AI, { from: body.from, subject: body.subject, date: body.date, text: body.text, attachments, hint: typeof body.hint === 'string' ? body.hint : undefined }); }
-      catch { return json({ error: 'engine_failed' }, 502); }
+      catch (e: any) {
+        const msg = String(e?.message ?? e);
+        // Out of today's capacity (or overloaded): the phone keeps the mail waiting and asks again later.
+        if (/4006|daily free allocation|capacity|rate limit|429|overloaded/i.test(msg)) return json({ error: 'engine_busy' }, 503);
+        return json({ error: 'engine_failed', detail: msg.slice(0, 200) }, 502);
+      }
       await Promise.all([env.ALIASES.put(perKey, String(Number(mine ?? 0) + 1), { expirationTtl: 172800 }), env.ALIASES.put(allKey, String(Number(all ?? 0) + 1), { expirationTtl: 172800 })]);
       return result ? json({ result }) : json({ error: 'unreadable' }, 422);
     }
@@ -466,13 +461,6 @@ export default {
       if (old.length) await env.BLOBS.delete(old);
       sc = list.truncated ? list.cursor : undefined;
     } while (sc);
-    // Kept reminder copies (for recovery) go after 30 days.
-    { let kc: string | undefined; do {
-      const list = await env.BLOBS.list({ prefix: 'pushkeep/', cursor: kc });
-      const old = list.objects.filter(o => o.uploaded.getTime() < Date.now() - 30 * 864e5).map(o => o.key);
-      if (old.length) await env.BLOBS.delete(old);
-      kc = list.truncated ? list.cursor : undefined;
-    } while (kc); }
     // Retention sweep: ciphertext the phone never collected is deleted after RETENTION_DAYS.
     const cutoff = Date.now() - Number(env.RETENTION_DAYS) * 864e5;
     let cursor: string | undefined;

@@ -171,6 +171,30 @@ export function normalise(data: VaultData): VaultData {
     for (const h of v.holdings ?? []) repairDuplicates(h);
     done.add('holding-dupes-2026-12');
   }
+  if (!done.has('streamline-2026-12')) {
+    // 1. Items put back by the recovery tools (old reminders, leftover files) are removed: only your own
+    //    backups restore data. 2. Review had filled up with mail the basic reader sorted while the engine
+    //    was at capacity: that mail is forgotten as "read" and the last 14 days are collected again for
+    //    the engine (documents waiting for a password stay).
+    const RECOVERED = /^Recovered from (your reminders|this phone)$/;
+    for (const k of ['cards', 'bills', 'subscriptions', 'holdings', 'trips', 'medicines', 'people', 'notes', 'orders', 'tickets', 'ids', 'policies', 'deposits', 'loans'] as const)
+      (v as any)[k] = (((v as any)[k] ?? []) as any[]).filter(x => !RECOVERED.test(x?.source?.sender ?? ''));
+    const redo = v.pending.filter(p => !p.locked && p.source.channel === 'email');
+    if (redo.length) {
+      const forget = new Set(redo.map(p => p.source.messageId).filter(Boolean) as string[]);
+      v.pending = v.pending.filter(p => !redo.includes(p));
+      v.seenMessageIds = v.seenMessageIds.filter(id => !forget.has(id));
+      v.recollect = 14;
+    }
+    done.add('streamline-2026-12');
+  }
+  // Dates must be text (an item with a number or object for a date broke whole screens).
+  for (const t of v.trips) {
+    if (t.start != null && typeof t.start !== 'string') delete (t as any).start;
+    if (t.end != null && typeof t.end !== 'string') delete (t as any).end;
+    if (t.legs) t.legs = t.legs.filter(l => l && typeof l === 'object').map(l => (l.depart != null && typeof l.depart !== 'string' ? { ...l, depart: undefined as any } : l));
+  }
+  for (const k of v.tickets ?? []) if (k.start != null && typeof k.start !== 'string') delete (k as any).start;
   v.migrations = [...done];
   return v;
 }

@@ -27,18 +27,20 @@ describe('a card statement from a bank never seen before', () => {
     expect(r.autoCommit[0].entity).toMatchObject({ type: 'card', data: { institution: 'Citibank', last4: '4417', outstanding: 6787.6, minDue: 339.38, dueDate: '2026-12-25', statementDate: '2026-11-30', currency: 'AED', limit: 45000 } });
     expect(r.autoCommit[0].summary).toContain('••4417');
   });
-  it('an invented figure is thrown out and the statement waits in Review with the reason', async () => {
+  it('an invented figure is thrown out; the statement is filed without it (never sent to Review)', async () => {
     const r = await ingestRawEmail(mail({ from: 'Citibank <estatements@citibank.ae>', subject: 'Your Citi Credit Card e-Statement', body: STATEMENT }), ctx({ ...CITI, total_due: 9999.99, due_date: '2026-12-28' }));
-    expect(r.autoCommit).toEqual([]);
-    expect(r.items).toHaveLength(1);
-    const d = r.items[0];
+    expect(r.items).toEqual([]);
+    expect(r.autoCommit).toHaveLength(1);
+    const d = r.autoCommit[0];
     expect(d.entity.data.outstanding).toBeUndefined();
     expect(d.missing).toEqual(['outstanding', 'dueDate']);
     expect(d.note).toMatch(/Couldn’t find the amount due or the due date/);
   });
-  it('figures that don’t make sense together go to Review', async () => {
+  it('figures that don’t make sense together: the doubtful one is left out', async () => {
     const r = await ingestRawEmail(mail({ from: 'Citibank <estatements@citibank.ae>', subject: 'Statement', body: STATEMENT }), ctx({ ...CITI, total_due: 339.38, minimum_due: 6787.6 }));
-    expect(r.items[0].note).toMatch(/minimum due is more than the total due/);
+    expect(r.items).toEqual([]);
+    expect(r.autoCommit[0].entity.data.outstanding).toBe(339.38);
+    expect(r.autoCommit[0].entity.data.minDue).toBeUndefined();
   });
 });
 
@@ -50,9 +52,10 @@ describe('noise never reaches Review', () => {
     expect(r.ignored).toBe(1);
     expect(r.ignoredItems?.[0].summary).toBe('Promotion: 0% instalments this weekend only!');
   });
-  it('…unless the person chose to track that sender', async () => {
+  it('…even from a sender you track (their bills still come through)', async () => {
     const r = await ingestRawEmail(mail({ from: 'Shop <news@shop.example>', subject: 'Your weekly picks', body: 'New arrivals this week.' }), ctx({ kind: 'promotion', confidence: 0.9 }, { senders: [{ sender: 'shop.example', decision: 'track' }] }));
-    expect(r.ignored).toBe(0);
+    expect(r.ignored).toBe(1);
+    expect(r.items).toEqual([]);
   });
 });
 
@@ -254,5 +257,26 @@ describe('movies and events are never trips', () => {
     expect(w.tickets?.map(t => [t.title, t.kind])).toEqual([['Yeh Prem Mol Liya', 'movie']]);
     expect(w.seenMessageIds).toEqual(['mt']);
     expect(w.recollect).toBe(31);
+  });
+});
+
+import { EngineBusy } from '../src/lib/engine';
+describe('streamlined: nothing to sort by hand', () => {
+  it('engine at capacity: the mail is not read the basic way — it waits (throws, so it is not removed from the relay)', async () => {
+    const busy = { ...ctx(undefined), read: async () => { throw new EngineBusy(); } };
+    await expect(ingestRawEmail(mail({ from: 'Test Telecom <billing@telecom.example>', subject: 'Your bill', body: 'Amount due AED 230.00 by 25 Dec 2026' }), busy)).rejects.toBeInstanceOf(EngineBusy);
+  });
+  it('mail the engine sees as not worth tracking is filed away, never left in Review', async () => {
+    for (const kind of ['other', 'personal', 'newsletter', 'security_alert'] as const) {
+      const r = await ingestRawEmail(mail({ from: 'Someone <a@b.example>', subject: 'Hello', body: 'Just checking in about the weekend.' }), ctx({ kind, confidence: 0.4 } as any));
+      expect(r.items, kind).toEqual([]);
+      expect(r.ignored, kind).toBe(1);
+    }
+  });
+  it('an engine-read mail the basic reader could not place is filed away, not "Couldn’t tell what this is"', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Club <hello@club.example>', subject: 'Membership update', body: 'Our clubhouse opening hours change next week.' }), ctx({ kind: 'insurance', confidence: 0.5 } as any));
+    expect(r.items).toEqual([]);
+    expect(r.autoCommit).toEqual([]);          // the basic reader's guess ("Club subscription") is not trusted over the engine
+    expect(r.ignored).toBe(1);
   });
 });

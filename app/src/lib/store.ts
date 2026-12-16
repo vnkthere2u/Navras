@@ -5,7 +5,7 @@ import { parseTrainTicket, TRAIN_V } from './ingest/trains';
 import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem, UpdateEntry, EventTicket } from './types';
 import { STATUS_RANK } from './ingest/orders';
 import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice, clearBase, clearPendingLink, type SyncConfig } from './sync';
-import { itemCount, createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
+import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
 import { demoVault } from './demo';
 import { ingestRawEmail, ingestFile, unlockPdf, ingestDocumentText, confirmedBooking, bookedVia, engineEntity, type IngestResult, type IngestContext } from './ingest/pipeline';
 import { convertEntity, rereadAs } from './convert';
@@ -14,7 +14,7 @@ import type { SectionId, EntityType } from './types';
 import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
 import { applyCalendar, localParts, type CalendarChange } from './calendar';
-import { relayEngine, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
+import { relayEngine, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
 import { lastStats, registerAlias, listInbox, fetchItem, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain, isPersonalMailDomain, addCycle } from './ingest/extract';
@@ -22,9 +22,6 @@ import { cleanSharedText } from './share';
 import { scheduleAll } from './notify';
 import { fetchNavs, fetchPrevNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
 import { merge3 } from './merge';
-import { rebuildFromReminders, type SeenReminder } from './remindrebuild';
-import { ensurePushKey, takeKeptPushes, PUB_KEY } from './pushkeep';
-import { findLeftovers, mergeMissing, readFile, sniff } from './recover';
 import { addTransactions, applyStatement, uniqueTxns, txnKey, type Txn } from './holdings';
 
 type Phase = 'loading' | 'welcome' | 'locked' | 'ready';
@@ -45,6 +42,7 @@ interface State {
   history: Route[];
   toasts: Toast[];
   syncing: boolean;
+  mailWaiting?: number;        // emails on the relay waiting for the engine (at capacity)
   /** Mail being read right now: how many of how many (shown on the inbox page and Today). */
   syncProgress?: { done: number; total: number };
   boot(): Promise<void>;
@@ -90,8 +88,6 @@ interface State {
   /** Once a day after market close (8 pm IST), when the app is opened. */
   dailyPrices(): Promise<void>;
   rereadTickets(): Promise<void>;
-  recoverLeftovers(auto?: boolean): Promise<{ items: number; files: number } | undefined>;
-  recoverReminders(auto?: boolean): Promise<number | undefined>;
   updateTripFromFile(tripId: string, file: File): Promise<boolean>;
   /** Check locked-screen reminder delivery with the relay and repair it if broken. */
   repairPush(force?: boolean): Promise<string | undefined>;
@@ -519,7 +515,6 @@ vaultChannel?.addEventListener('message', () => {
     .catch(() => { if (mine === session) useStore.getState().lock(true); });     // replaced by a restore in another window
 });
 let saving = 0;
-let recovering = false;
 /** Every save goes through here: counted, so another window's reload never lands on top of one. */
 async function persist(dek: CryptoKey, data: VaultData): Promise<VaultData> {
   saving++;
@@ -625,7 +620,6 @@ export const useStore = create<State>((set, get) => ({
     setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
     setTimeout(() => get().repairPush().catch(() => {}), 3000);
     setTimeout(() => get().syncDevices().catch(() => {}), 800);
-    setTimeout(() => get().recoverLeftovers(true).then(r => { if (r?.items) get().toast(`Recovered ${r.items} items from your phone`, 'ok'); }).catch(() => {}).then(() => get().recoverReminders(true)).then(n => { if (n) get().toast(`Brought back ${n} medicines, reminders and dues`, 'ok'); }).catch(() => {}), 4000);
     settleLater(get);
     return true as const;
   },
@@ -642,7 +636,6 @@ export const useStore = create<State>((set, get) => ({
       setTimeout(() => get().syncAll(true).catch(() => {}), 400);
       setTimeout(() => get().dailyPrices().catch(() => {}), 1500);
       setTimeout(() => get().rereadTickets().catch(() => {}), 2500);
-      setTimeout(() => get().recoverLeftovers(true).then(r => { if (r?.items) get().toast(`Recovered ${r.items} items from your phone`, 'ok'); }).catch(() => {}).then(() => get().recoverReminders(true)).then(n => { if (n) get().toast(`Brought back ${n} medicines, reminders and dues`, 'ok'); }).catch(() => {}), 4000);
       settleLater(get);
       setTimeout(() => get().repairPush().catch(() => {}), 3000);
       setTimeout(() => get().syncDevices().catch(() => {}), 800);
@@ -1107,7 +1100,8 @@ export const useStore = create<State>((set, get) => ({
       }
       const all = queues.reduce((n, q) => n + q.ids.length, 0);
       if (all) { set({ syncProgress: { done: 0, total: all } }); if (!silent && all > 3) get().toast(`Reading ${all} emails on this phone…`); }
-      for (const { mb, ids } of queues) {
+      let waiting = 0;
+      outer: for (const { mb, ids } of queues) {
         for (const id of ids) {
           if (mine !== session) return;       // locked meanwhile: the rest is read after unlock
           try {
@@ -1117,6 +1111,9 @@ export const useStore = create<State>((set, get) => ({
             await ackItem(data.settings.relayUrl, mb.alias, mb.relayToken!, id);
             total++;
           } catch (e: any) {
+            // The engine is at capacity or the phone went offline: everything waits on the relay (nothing is
+            // read the basic way, nothing goes to Review) and is read on a later check.
+            if (e instanceof EngineBusy) { waiting = all - total - failed; break outer; }
             // One unreadable mail must not hold up the rest; it stays on the relay for the next check.
             failed++;
             await get().update(d => { d.log.unshift({ at: new Date().toISOString(), text: `A forwarded email couldn’t be read (${e?.message ?? e}); it will be tried again`, kind: 'error' }); d.log = d.log.slice(0, 200); });
@@ -1125,6 +1122,8 @@ export const useStore = create<State>((set, get) => ({
         }
       }
       if (mine !== session) return;
+      set({ mailWaiting: waiting || undefined });
+      if (waiting && !silent) get().toast(`${waiting} email${waiting > 1 ? 's are' : ' is'} waiting to be read — Navras will read ${waiting > 1 ? 'them' : 'it'} shortly`, 'warn');
       if (failed && !silent) get().toast(`${failed} email${failed > 1 ? 's' : ''} couldn’t be read; Navras will try again`, 'warn');
       await get().update(d => {
         healthCheck(d);
@@ -1165,110 +1164,6 @@ export const useStore = create<State>((set, get) => ({
 
   /** Trips keep their ticket PDFs (encrypted). When the ticket reader improves, read them again
    *  on this phone so older trips get every detail (per-flight PNR, baggage, e-tickets). */
-  async recoverLeftovers(auto) {
-    if (recovering) return undefined;
-    // Mail being read saves its files a moment before the item that points to them: wait it out,
-    // or those files would look left over.
-    for (let i = 0; get().syncing && i < 120; i++) await new Promise(r => setTimeout(r, 1000));
-    const { dek, data } = get();
-    if (!dek || get().phase !== 'ready' || data.settings.demo || get().syncing) return undefined;
-    const mine = session;
-    recovering = true;
-    try {
-    const left = await findLeftovers(dek, data);
-    if (!left.copy && !left.files.length) return undefined;
-    // On its own only when the data has clearly been lost (almost nothing in the vault while copies or
-    // files of a full one are on the phone), so things you deleted on purpose never come back.
-    // From Settings it runs whenever asked.
-    if (auto && !(itemCount(data) < 15 && (left.copyItems >= 10 || left.files.length >= 3))) return undefined;
-    let items = 0;
-    if (left.copy) await get().update(d => { items += mergeMissing(d, left.copy!); });
-    let files = 0;
-    for (const id of left.files) {
-      if (mine !== session) return undefined;
-      if (get().data.recovered?.includes(id)) continue;
-      const bytes = await readFile(dek, id);
-      if (!bytes) { await get().update(d => { d.recovered = [...(d.recovered ?? []), id]; }); continue; }
-      const { ext, mime } = sniff(bytes);
-      const name = `Recovered file ${files + 1}.${ext}`;
-      let r: IngestResult | undefined;
-      if (ext === 'pdf' || ext === 'xlsx') {
-        r = await ingestFile({ name, type: mime, bytes }, { channel: 'share', identity: get().data.identity, senders: get().data.senders, seen: new Set(get().data.seenMessageIds), saveBlob: async () => id }).catch(() => undefined);   // the file is already stored: no second copy
-      }
-      if (mine !== session) return undefined;
-      await get().update(d => {
-        const found = r ? r.items.filter(p => !p.locked).length + r.autoCommit.length : 0;
-        if (r) {
-          // These were yours already: what is recognised is filed straight back, not sent to Review.
-          for (const p of [...r.autoCommit, ...r.items.filter(p => !p.locked)]) { p.source = { ...p.source, sender: 'Recovered from this phone' }; const c = commit(d, p); if (c) items++; }
-          for (const p of r.items.filter(p => p.locked)) d.pending.unshift(p);
-        }
-        // Not recognised (a photo of an ID, a ticket QR, a document): kept as a note with the file.
-        if (!found) {
-          d.notes.unshift({ id: randomId(), createdAt: new Date().toISOString(), title: ext === 'pdf' ? 'Recovered document' : ext === 'bin' ? 'Recovered file' : 'Recovered photo', body: '', files: [{ blobId: id, name, mime }], source: { channel: 'share', sender: 'Recovered from this phone' } } as any);
-          items++;
-        }
-        d.recovered = [...(d.recovered ?? []), id];
-      });
-      files++;
-    }
-    if (items || files) await get().update(d => { addUpdate(d, { kind: 'new', route: 'today', title: `Recovered ${items} item${items === 1 ? '' : 's'} from what was left on this phone`, detail: files ? `${files} file${files === 1 ? '' : 's'} read again` : undefined }); });
-    return { items, files };
-    } finally { recovering = false; }
-  },
-
-  async recoverReminders(auto) {
-    const { dek, data } = get();
-    const relay = data.settings.relayUrl;
-    if (!dek || get().phase !== 'ready' || data.settings.demo || !relay || data.remindersRecovered) return undefined;
-    // On its own only when this vault has no reminders set up while the phone still has a push
-    // subscription from before (the sign of a vault that lost its data); the relay answers only if it kept copies.
-    if (auto && data.push?.enabled) return undefined;
-    if (typeof Notification === 'undefined' || Notification.permission !== 'granted' || !('serviceWorker' in navigator)) return undefined;
-    const reg = await navigator.serviceWorker.ready.catch(() => undefined);
-    const sub = await reg?.pushManager.getSubscription().catch(() => null);
-    if (!sub) return undefined;
-    const mine = session;
-    const { set: idbSet, del: idbDel } = await import('idb-keyval');
-    // A key pair just for this: the worker seals each arriving reminder to it; the private half stays in memory.
-    const priv = await ensurePushKey();
-    await idbSet('navras.replay', { until: Date.now() + 3 * 60e3 });
-    try {
-      const r = await fetch(`${relay.replace(/\/$/, '')}/v1/push/replay`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) });
-      if (!r.ok) return undefined;
-      const { items } = await r.json() as { items: { id: string; at: number }[] };
-      if (!items?.length) return 0;
-      const when = new Map(items.map(i => [i.id, i.at]));
-      const got = new Map<string, SeenReminder>();
-      // The phone receives them over the next seconds; collect until all are in (at most 90 s).
-      for (let i = 0; i < 45 && got.size < items.length; i++) {
-        await new Promise(res => setTimeout(res, 2000));
-        if (mine !== session) return undefined;
-        for (const k of await takeKeptPushes(priv)) if (k.title) got.set(k.tag, { tag: k.tag, title: k.title, body: k.body ?? '', at: when.get(String(k.tag).replace(/[^\w-]/g, '').slice(0, 40)) ?? k.got });
-      }
-      if (!got.size) return 0;
-      const built = rebuildFromReminders([...got.values()], get().data);
-      let n = 0;
-      await get().update(d => {
-        for (const k of ['medicines', 'notes', 'bills', 'cards', 'subscriptions', 'people'] as const) { (d as any)[k] = [...((d as any)[k] ?? []), ...built[k]]; n += built[k].length; }
-        d.remindersRecovered = new Date().toISOString();
-        if (n) addUpdate(d, { kind: 'new', route: 'today', title: `Brought back ${n} item${n === 1 ? '' : 's'} from your reminders`, detail: built.medicines.length ? `${built.medicines.length} medicine${built.medicines.length === 1 ? '' : 's'}, with their times` : undefined });
-      });
-      // Old copies and the old device's schedule go; reminders continue from the rebuilt items.
-      await fetch(`${relay.replace(/\/$/, '')}/v1/push/forget`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) }).catch(() => {});
-      try {
-        const { enablePush, syncPushSchedule } = await import('./push');
-        const p = await enablePush(relay);
-        await get().update(d => { d.push = { deviceId: p.deviceId, token: p.token, endpoint: p.endpoint, enabled: true }; });
-        await syncPushSchedule(get().data, [], true);
-      } catch { /* reminders can be switched on in Settings */ }
-      return n;
-    } finally {
-      await idbDel('navras.replay').catch(() => {});
-      await idbDel(PUB_KEY).catch(() => {});
-    }
-  },
-
   async rereadTickets() {
     const dek = get().dek;
     if (!dek) return;

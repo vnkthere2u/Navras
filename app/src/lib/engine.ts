@@ -25,6 +25,10 @@ export const NOISE: EngineKind[] = ['promotion', 'newsletter', 'security_alert',
 export const NOISE_LABEL: Partial<Record<EngineKind, string>> = { promotion: 'Promotion', newsletter: 'Newsletter', security_alert: 'Security message', other: 'Not something to track', personal: 'Personal message' };
 
 /** The engine, through the relay, for one Navras address. Fails soft (undefined) when offline or over the daily limit. */
+/** The engine can't read right now (at capacity, or the phone is offline): the mail must wait, not be
+ *  read by the basic readers. */
+export class EngineBusy extends Error { constructor() { super('engine_busy'); } }
+
 export function relayEngine(relayUrl: string, alias: string, token: string): EngineReader {
   const local = alias.split('@')[0].toLowerCase();
   return async inp => {
@@ -32,10 +36,11 @@ export function relayEngine(relayUrl: string, alias: string, token: string): Eng
     const t = setTimeout(() => ctl.abort(), 45000);
     try {
       const r = await fetch(`${relayUrl.replace(/\/$/, '')}/v1/read/${encodeURIComponent(local)}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(inp), signal: ctl.signal });
-      if (!r.ok) return undefined;
+      if (r.status === 503 || r.status === 429 || r.status >= 500) throw new EngineBusy();
+      if (!r.ok) return undefined;                   // 422: the engine couldn't make sense of it
       const j = (await r.json()) as { result?: EngineResult };
       return j.result;
-    } catch { return undefined; } finally { clearTimeout(t); }
+    } catch (e) { throw e instanceof EngineBusy ? e : new EngineBusy(); } finally { clearTimeout(t); }
   };
 }
 

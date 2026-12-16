@@ -117,7 +117,6 @@ describe('one-time repairs', () => {
 });
 
 import { merge3 } from '../src/lib/merge';
-import { mergeMissing } from '../src/lib/recover';
 
 describe('review findings', () => {
   it('a merge keeps two look-alike purchases on the same date', () => {
@@ -149,10 +148,26 @@ describe('review findings', () => {
     expect(v.holdings).toHaveLength(0);
     expect(v.closedHoldings).toHaveLength(1);
   });
-  it('sample items and the sample profile are never brought back by recovery', () => {
-    const now = A.emptyVault();
-    const older: any = { ...A.emptyVault(), notes: [{ id: 's1', title: 'x', source: { sample: true } }, { id: 'r1', title: 'mine', source: {} }], identity: { pan: 'ABCPK1234F', fullName: 'Aarav Kapoor' } };
-    expect(mergeMissing(now, older)).toBe(1);
-    expect(now.identity.fullName).toBeUndefined();
+});
+
+describe('one-time clean-up', () => {
+  it('drops recovered fragments and basic-reader Review items (to be read again), keeps password-locked documents and your own items', () => {
+    const v: any = A.emptyVault();
+    v.migrations = ['bill-paid-2026-12', 'repeat-done-2026-12', 'event-trips-2026-12', 'empty-trips-2026-12', 'sender-currency-2026-12', 'tickets-from-orders-2026-12', 'plan-cycle-2026-12', 'reread-unknown-2026-12', 'ticket-placeholders-2026-12', 'holding-dupes-2026-12'];
+    v.medicines.push({ id: 'm1', name: 'Recovered med', source: { channel: 'manual', sender: 'Recovered from your reminders' } }, { id: 'm2', name: 'Mine', source: { channel: 'manual' } });
+    v.notes.push({ id: 'n1', title: 'Recovered document', source: { channel: 'share', sender: 'Recovered from this phone' } });
+    v.pending.push({ id: 'p1', summary: 'Couldn’t tell what this is: x', source: { channel: 'email', messageId: 'mid1' }, entity: { type: 'note', data: {} } },
+                   { id: 'p2', summary: 'Locked statement', locked: { blobId: 'b' }, source: { channel: 'email', messageId: 'mid2' }, entity: { type: 'locked', data: {} } });
+    v.seenMessageIds = ['mid1', 'mid2', 'mid3'];
+    v.trips.push({ id: 't', title: 'X', start: 20261220, legs: [null, { from: 'A', to: 'B', depart: 5 }], source: { channel: 'email' } });
+    const n = A.normalise(v);
+    expect(n.medicines.map((m: any) => m.id)).toEqual(['m2']);
+    expect(n.notes).toHaveLength(0);
+    expect(n.pending.map((p: any) => p.id)).toEqual(['p2']);
+    expect(n.seenMessageIds).toEqual(['mid2', 'mid3']);
+    expect(n.recollect).toBe(14);
+    expect(n.trips[0].start).toBeUndefined();
+    expect(n.trips[0].legs).toHaveLength(1);
+    expect(n.trips[0].legs![0].depart).toBeUndefined();
   });
 });

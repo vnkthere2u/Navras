@@ -40,6 +40,7 @@ export function Today() {
   const syncAll = useStore(s => s.syncAll);
   const syncing = useStore(s => s.syncing);
   const prog = useStore(s => s.syncProgress);
+  const waiting = useStore(s => s.mailWaiting);
   const update = useStore(s => s.update);
   const [wishId, setWishId] = useState<string | null>(null);
   const [evt, setEvt] = useState<{ id: string; occ?: string } | null>(null);
@@ -204,6 +205,9 @@ export function Today() {
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#191714]/[.07]"><div className="h-full rounded-full bg-[#2F6B2A] transition-all" style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
           </div>
         )}
+        {!prog && waiting ? (
+          <div className="rise rounded-[22px] bg-white px-4 py-3 text-[13px] font-semibold shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">{waiting} email{waiting > 1 ? 's' : ''} waiting to be read · Navras reads {waiting > 1 ? 'them' : 'it'} shortly</div>
+        ) : null}
 
         <TellBar onOpen={voice => setTell(voice ? 'voice' : 'text')} />
 

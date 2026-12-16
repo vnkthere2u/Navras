@@ -82,8 +82,6 @@ async function loadBase(dek: CryptoKey): Promise<Obj | undefined> {
 }
 const saveBase = async (dek: CryptoKey, v: Obj) => set(BASE_KEY, await sealJson(dek, v));
 export const clearBase = () => del(BASE_KEY);
-/** The last copy agreed with linked devices (a full copy of the data at that time), if this phone has one. */
-export const loadBaseCopy = (dek: CryptoKey) => loadBase(dek) as Promise<Partial<VaultData> | undefined>;
 
 const blobIdsIn = (v: unknown) => new Set([...J(v).matchAll(/"blobId":"([\w-]{6,64})"/g)].map(m => m[1]));
 

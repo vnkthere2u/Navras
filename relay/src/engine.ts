@@ -48,9 +48,10 @@ Form:
 const clip = (s: string | undefined, n: number) => (s ?? '').replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').slice(0, n);
 
 export function buildPrompt(inp: ReadInput): string {
-  const atts = (inp.attachments ?? []).map(a => `--- attachment: ${clip(a.name, 120)}\n${clip(a.text, 9000)}`).join('\n');
+  // Kept short: the first pages of a statement and the top of the mail carry what the form needs.
+  const atts = (inp.attachments ?? []).slice(0, 3).map((a, i) => `--- attachment: ${clip(a.name, 120)}\n${clip(a.text, i === 0 ? 4000 : 1500)}`).join('\n');
   const head = `From: ${clip(inp.from, 200)}\nSubject: ${clip(inp.subject, 300)}\nDate: ${clip(inp.date, 40)}\n${inp.hint ? `Known about this sender: ${clip(inp.hint, 300)}\n` : ''}`;
-  const body = clip(inp.text, 7000);
+  const body = clip(inp.text, 4000);
   return `${head}\n${body}\n${atts}`.slice(0, MAX_INPUT);
 }
 

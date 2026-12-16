@@ -19,7 +19,7 @@ import { readPasswordRule, ruleCandidates } from './pwrule';
 import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } from './invest';
 import { parseIcs, birthdayName } from './ics';
 import { parseCalendar, type ParsedCalendar } from '../calendar';
-import { type EngineReader, type EngineResult, NOISE, NOISE_LABEL, checkResult, requiredFor, reasonText } from '../engine';
+import { type EngineReader, type EngineResult, EngineBusy, NOISE, NOISE_LABEL, checkResult, requiredFor, reasonText } from '../engine';
 import { fmtMoney, senderCurrency } from '../money';
 import { parseVcf } from './vcf';
 import { readXlsx, readCsv, holdingsFromSheets, asOfFromSheets } from './sheet';
@@ -286,6 +286,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   //     checked against the text (engine.ts) before it is used. Readers that are exact for their
   //     formats (flight/train tickets, fund statements, calendar) keep the final word.
   let engineAuto: boolean | undefined;
+  let engineKind: string | undefined;
   const strong = drafts.some(d => (d.entity.type === 'trip' && d.entity.data.legs?.length) || d.entity.type === 'holding');
   if (ctx.read && !strong && !drafts.some(d => d.locked) && !laterCal) {
     const body = (m.text.length > 200 || !m.html ? m.text : htmlToText(m.html)) + linksOf(m.html);
@@ -294,8 +295,9 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
       from: m.from, subject: m.subject, date: m.date, text: body,
       attachments: files.map(a => ({ name: a.filename || a.mimeType, text: pdfNamed.find(p => p.name === a.filename)?.text ?? '' })),
       hint: profile?.section ? `the person files mail from this sender under ${profile.section}` : undefined
-    }).catch(() => undefined);
+    }).catch(e => { if (e instanceof EngineBusy) throw e; return undefined; });
     if (er) {
+      engineKind = er.kind;
       const decided = await useEngine(er, { m, body, files, drafts, push, source, ctx, res, profile, muted, pdfTexts });
       if (decided === 'done') return;
       if (decided === 'auto' || decided === 'review') engineAuto = decided === 'auto';
@@ -334,7 +336,24 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   // (ignoring a travel site's offers must not hide your actual ticket).
   const booking = drafts.some(d => d.entity.type === 'trip' && d.entity.data.legs?.length);
   if (muted && !booking) { res.ignored++; (res.ignoredItems ??= []).push(...drafts.filter(d => !d.locked)); return; }
-  if (engineAuto !== undefined) { (engineAuto ? res.autoCommit : res.items).push(...drafts); return; }
+  // Mail read by Navras's engine is never left for you to sort: what matters is filed straight into
+  // its section (an item missing a detail shows as such there), the rest is filed away (Review →
+  // Ignored, 90 days). Review holds only documents that need their password.
+  if (ctx.read) {
+    res.items.push(...drafts.filter(d => d.locked));
+    const open = drafts.filter(d => !d.locked);
+    const unknown = (d: PendingItem) => d.entity.type === 'note' && /^Couldn’t tell what this is/.test(d.summary);
+    // The engine's own reading is filed. Where it left the mail to the exact readers, only what those
+    // are sure of is kept (a booked flight or train, a fund holding, a premium/EMI due, a ticket or trip the engine also saw).
+    const sure = (d: PendingItem) => confirmedBooking(d) || d.entity.type === 'holding' || (d.entity.type === 'trip' && !!d.entity.data.legs?.length)
+      || ((engineKind === 'insurance' || engineKind === 'loan') && d.entity.type === 'bill' && d.confidence >= 0.6)   // premium / EMI due
+      || (engineKind === 'event_ticket' && d.entity.type === 'ticket') || (engineKind === 'travel' && d.entity.type === 'trip' && !!(d.entity.data.from && d.entity.data.to));
+    const keep = open.filter(d => !unknown(d) && (engineAuto !== undefined || sure(d) || (!engineKind && d.confidence >= 0.6)));
+    res.autoCommit.push(...keep);
+    const away = open.filter(d => !keep.includes(d));
+    if (away.length) { res.ignored++; (res.ignoredItems ??= []).push(...away.map(d => ({ ...d, summary: unknown(d) ? `Nothing to track: ${m.subject || '(no subject)'}` : d.summary, note: 'Filed away automatically' }))); }
+    return;
+  }
   if (drafts.length && drafts.every(confirmedBooking)) res.autoCommit.push(...drafts);
   else if (profile?.decision === 'track' && drafts.every(d => !d.locked && !(d.missing?.length))) res.autoCommit.push(...drafts);
   else res.items.push(...drafts);
@@ -396,13 +415,12 @@ async function useEngine(er: EngineResult, x: {
   m: ParsedMail; body: string; files: ParsedMail['attachments']; drafts: PendingItem[]; push: Push; source: SourceRef; ctx: IngestContext; res: IngestResult;
   profile?: SenderProfile; muted: boolean; pdfTexts: string[];
 }): Promise<'done' | 'auto' | 'review' | undefined> {
-  const { m, drafts, source, ctx, res, profile } = x;
-  const tracked = profile?.decision === 'track';
+  const { m, drafts, source, ctx, res } = x;
   const hasDocs = x.files.some(a => /pdf|image\//i.test(a.mimeType) || /\.(pdf|jpe?g|png|heic)$/i.test(a.filename));
   const kind = er.kind === 'personal' && hasDocs ? 'personal_document' : er.kind;
 
   // Promotions, newsletters, chat, security mail: kept out of sight (Review → Ignored, 90 days).
-  if (NOISE.includes(kind) && er.confidence >= 0.6 && !tracked && !drafts.some(d => d.entity.type === 'order')) {
+  if (NOISE.includes(kind) && !drafts.some(d => d.entity.type === 'order' || (d.entity.type === 'trip' && d.entity.data.legs?.length) || d.entity.type === 'holding')) {
     res.ignored++;
     (res.ignoredItems ??= []).push({ id: randomId(), source, section: 'notes', summary: `${NOISE_LABEL[kind] ?? 'Filed away'}: ${m.subject || '(no subject)'}`, confidence: er.confidence, entity: { type: 'note', data: { title: m.subject || 'Email', body: er.summary ?? '' } }, note: 'Filed away automatically' });
     res.log.push(`${NOISE_LABEL[kind] ?? 'Filed away'} filed away`);
@@ -516,6 +534,8 @@ async function useEngine(er: EngineResult, x: {
   const missing = type === 'card' ? (['outstanding', 'dueDate'] as const).filter(k => merged[k] == null && !(k === 'dueDate' && merged.outstanding === 0))
     : type === 'bill' ? (['amount', 'dueDate'] as const).filter(k => merged[k] == null && !(k === 'dueDate' && merged.paid))
     : type === 'subscription' ? (['amount'] as const).filter(k => merged[k] == null) : [];
+  // Figures that contradict each other: the doubtful one is left out rather than shown.
+  if (typeof merged.minDue === 'number' && typeof merged.outstanding === 'number' && merged.minDue > merged.outstanding) delete merged.minDue;
   const ok = !missing.length && !c.problems.length && er.confidence >= 0.7;
   const docText = full.slice(0, 8000);
   drafts.length = 0;
