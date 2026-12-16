@@ -78,7 +78,10 @@ export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: 
     const s = slot(it.at);
     const key = `push/${s.hour}/${s.minute}/${deviceId}/${String(it.id).replace(/[^\w-]/g, '').slice(0, 40)}`;
     // ttl: how long the push service keeps it if the phone is offline (default 1 h, max 24 h).
-    await env.BLOBS.put(key, JSON.stringify({ endpoint: body.endpoint, body: it.body, at: it.at, urgent: !!it.urgent, ttl: Math.max(60, Math.min(86400, Math.round(it.ttl ?? 3600))) }));
+    const ttl = Math.max(60, Math.min(86400, Math.round(it.ttl ?? 3600)));
+    // The job also rides in the metadata (when small enough), so sending needs no read.
+    const meta = body.endpoint.length + it.body.length < 1900 ? { e: body.endpoint, b: it.body, u: it.urgent ? '1' : '', t: String(ttl) } : undefined;
+    await env.BLOBS.put(key, JSON.stringify({ endpoint: body.endpoint, body: it.body, at: it.at, urgent: !!it.urgent, ttl }), meta ? { customMetadata: meta } : undefined);
     keys.push(key);
   }
   await env.BLOBS.put(`pushidx/${deviceId}`, JSON.stringify(keys));
@@ -139,46 +142,56 @@ async function vapidJwt(env: PushEnv, aud: string): Promise<string> {
 }
 
 /** Called every minute by cron: deliver everything due (with a 10-minute catch-up window). */
-export async function sendDue(env: PushEnv): Promise<{ sent: number; failed: number }> {
+/** Sends reminders that are due. Built for the free plan's 50 outside requests per run: the job rides
+ *  in the object's metadata (no read per reminder), deletions go in one batch, and stats are written
+ *  once per phone. Returns how many outside requests it used; what is left is sent next minute. */
+export async function sendDue(env: PushEnv, budget = 40): Promise<number> {
   const now = Date.now();
-  const hours = new Set([slot(now).hour, slot(now - 10 * 60e3).hour]);
-  let sent = 0, failed = 0;
-  for (const hour of hours) {
-    const list = await env.BLOBS.list({ prefix: `push/${hour}/`, limit: 1000 });
+  const hours = [...new Set([slot(now - 10 * 60e3).hour, slot(now).hour])];
+  let used = 0;
+  const done: string[] = [];
+  const perDevice = new Map<string, { ok: number; bad: number; gone?: number; status?: number }>();
+  const jwt = new Map<string, string>();
+  outer: for (const hour of hours) {
+    const list = await env.BLOBS.list({ prefix: `push/${hour}/`, limit: 1000, include: ['customMetadata'] } as any);
+    used++;
     for (const o of list.objects) {
       const minute = o.key.split('/')[2];
       const due = Date.UTC(+hour.slice(0, 4), +hour.slice(4, 6) - 1, +hour.slice(6, 8), +hour.slice(8, 10), +minute);
       if (due > now) continue;
-      const obj = await env.BLOBS.get(o.key);
-      await env.BLOBS.delete(o.key);
-      if (!obj) continue;
-      const job = await obj.json<{ endpoint: string; body: string; urgent: boolean; ttl?: number }>();
-      if (now - due > 60 * 60e3) continue; // stale
+      if (used >= budget - 3) break outer;                // keep room for the batch delete and stats
+      done.push(o.key);
+      if (now - due > 60 * 60e3) continue;                 // stale
+      const meta = (o as any).customMetadata ?? {};
+      let job: { endpoint: string; body: string; urgent?: boolean; ttl?: number };
+      if (meta.e && meta.b) job = { endpoint: meta.e, body: meta.b, urgent: meta.u === '1', ttl: Number(meta.t) || 3600 };
+      else { const obj = await env.BLOBS.get(o.key); used++; if (!obj) continue; job = await obj.json<any>(); }
+      const deviceId = o.key.split('/')[3];
+      const d = perDevice.get(deviceId) ?? { ok: 0, bad: 0 };
       try {
         const aud = new URL(job.endpoint).origin;
+        if (!jwt.has(aud)) jwt.set(aud, await vapidJwt(env, aud));
         const r = await fetch(job.endpoint, {
           method: 'POST',
-          headers: {
-            authorization: `vapid t=${await vapidJwt(env, aud)}, k=${env.VAPID_PUBLIC}`,
-            'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream',
-            ttl: String(job.ttl ?? 3600), urgency: 'high'
-          },
+          headers: { authorization: `vapid t=${jwt.get(aud)}, k=${env.VAPID_PUBLIC}`, 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: String(job.ttl ?? 3600), urgency: 'high' },
           body: fromB64(job.body)
         });
-        const deviceId = o.key.split('/')[3];
-        if (r.status === 404 || r.status === 410) {
-          // The phone's push subscription expired: drop the schedule and tell the phone to re-subscribe.
-          await clearSchedule(env, deviceId);
-          await setStat(env as any, deviceId, { gone: now, lastStatus: r.status });
-        } else {
-          const st = await stat(env as any, deviceId);
-          await setStat(env as any, deviceId, r.ok ? { lastSent: now, lastStatus: r.status, sent: (st.sent ?? 0) + 1 } : { lastStatus: r.status, failed: (st.failed ?? 0) + 1 });
-        }
-        r.ok ? sent++ : failed++;
-      } catch { failed++; }
+        used++;
+        d.status = r.status;
+        if (r.status === 404 || r.status === 410) d.gone = now; else if (r.ok) d.ok++; else d.bad++;
+      } catch { d.bad++; }
+      perDevice.set(deviceId, d);
     }
   }
-  return { sent, failed };
+  if (done.length) { await env.BLOBS.delete(done); used++; }
+  for (const [deviceId, d] of perDevice) {
+    if (used >= budget) break;
+    if (d.gone) { await clearSchedule(env, deviceId); used += 3; }   // the phone re-subscribes on its next check
+    const st = await stat(env as any, deviceId);
+    await setStat(env as any, deviceId, { lastStatus: d.status, ...(d.gone ? { gone: d.gone } : {}), ...(d.ok ? { lastSent: now, sent: (st.sent ?? 0) + d.ok } : {}), ...(d.bad ? { failed: (st.failed ?? 0) + d.bad } : {}) });
+    used += 3;
+  }
+  return used;
 }
 
 
@@ -215,7 +228,9 @@ export async function notifyWatchers(env: PushEnv, alias: string, sender?: { key
   const h = sender?.key && !sender.ping ? await muteHash(alias, sender.key) : undefined;
   let n = 0;
   for (const dev of devs) {
-    if (await env.ALIASES.get(`pwt:${dev}`)) continue;
+    // At most one "new email" alert a minute per phone (noted in R2: KV allows few writes a day).
+    const recent = await env.BLOBS.head(`pwt/${dev}`);
+    if (recent && Date.now() - recent.uploaded.getTime() < 60e3) continue;
     const o = await env.BLOBS.get(`pushwatch/${dev}`);
     if (!o) continue;
     const w = await o.json<Watch>();
@@ -228,7 +243,7 @@ export async function notifyWatchers(env: PushEnv, alias: string, sender?: { key
       });
       if (r.status === 404 || r.status === 410) await setStat(env as any, dev, { gone: Date.now(), lastStatus: r.status });
       await setStat(env as any, dev, { lastMailPush: Date.now(), lastMailStatus: r.status } as any);
-      if (r.ok) { n++; await env.ALIASES.put(`pwt:${dev}`, '1', { expirationTtl: 60 }); }
+      if (r.ok) { n++; await env.BLOBS.put(`pwt/${dev}`, '1'); }
     } catch { /* best effort */ }
   }
   return n;

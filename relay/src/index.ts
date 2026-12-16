@@ -371,7 +371,7 @@ export default {
       if (parts[2] === 'ticket' && req.method === 'POST') { const b = await req.json<any>().catch(() => ({})); return json({ url: await G.newTicket(env, alias, typeof b.hint === 'string' ? b.hint : undefined) }); }
       if (parts[2] === 'status' && req.method === 'GET') return json(await G.status(env, alias));
       if (parts[2] === 'disconnect' && req.method === 'POST') { await G.disconnect(env, alias); return json({ ok: true }); }
-      if (parts[2] === 'recollect' && req.method === 'POST') { const b = await req.json<any>().catch(() => ({})); return json({ ok: await G.recollect(env, alias, Number(b.days) || 31) }); }
+      if (parts[2] === 'token' && req.method === 'POST') return G.pass(env, alias);
       return json({ error: 'not_found' }, 404);
     }
 
@@ -382,9 +382,10 @@ export default {
       if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
       if (!env.AI) return json({ error: 'engine_unavailable' }, 503);
       const day = new Date().toISOString().slice(0, 10);
-      const perKey = `engine:${day}:${alias}`, allKey = `engine:${day}:all`;
-      const [mine, all] = await Promise.all([env.ALIASES.get(perKey), env.ALIASES.get(allKey)]);
-      if (Number(mine ?? 0) >= Number(env.ENGINE_DAILY_PER_ADDRESS ?? 600) || Number(all ?? 0) >= Number(env.ENGINE_DAILY_TOTAL ?? 50000)) return json({ error: 'engine_busy' }, 503);
+      // Counted in R2 (KV allows few writes a day). Each address gets a fair share of the day's capacity.
+      const perKey = `engine/${day}/${alias}`;
+      const mine = Number((await (await env.BLOBS.get(perKey))?.text().catch(() => '0')) ?? 0) || 0;
+      if (mine >= Number(env.ENGINE_DAILY_PER_ADDRESS ?? 150)) return json({ error: 'engine_busy' }, 503);
       const body = await req.json<any>().catch(() => null);
       if (!body || typeof body.text !== 'string') return json({ error: 'bad_request' }, 400);
       const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 6).map((a: any) => ({ name: String(a?.name ?? ''), text: typeof a?.text === 'string' ? a.text : '' })) : [];
@@ -396,7 +397,7 @@ export default {
         if (/4006|daily free allocation|capacity|rate limit|429|overloaded/i.test(msg)) return json({ error: 'engine_busy' }, 503);
         return json({ error: 'engine_failed', detail: msg.slice(0, 200) }, 502);
       }
-      await Promise.all([env.ALIASES.put(perKey, String(Number(mine ?? 0) + 1), { expirationTtl: 172800 }), env.ALIASES.put(allKey, String(Number(all ?? 0) + 1), { expirationTtl: 172800 })]);
+      await env.BLOBS.put(perKey, String(mine + 1));
       return result ? json({ result }) : json({ error: 'unreadable' }, 422);
     }
 
@@ -433,18 +434,10 @@ export default {
     if (controller.cron === '* * * * *') {
       // Every 30 minutes: one ticker refresh for everyone.
       if (new Date(controller.scheduledTime).getUTCMinutes() % 30 === 3) await refreshTicker(env).catch(() => {});
-      await sendDue(env);
-      // Continue with Google: new mail and calendar changes, sealed to the phone like forwarded mail.
-      await G.collectAll(env, controller.scheduledTime, async (alias, raw, quiet) => {
-        const rec = await env.ALIASES.get<AliasRecord>(`alias:${alias}`, 'json');
-        if (!rec || (await overLimit(env))) return false;       // not delivered: stays in Gmail's queue for next time
-        const from = G.fromOf(raw);
-        const sealed = await sealToPublicKey(rec.pub, raw);
-        await env.BLOBS.put(`inbox/${alias}/${Date.now()}-${randomAlias(6)}`, JSON.stringify(sealed), { httpMetadata: { contentType: 'application/json' } });
-        await aliasStat(env, alias, {});
-        if (!quiet) await notifyWatchers(env, alias, { key: from }).catch(() => 0);
-        return true;
-      }).catch(() => {});
+      // Reminders first; "new email" checks for Gmail connections get what is left of this run's
+      // 50 outside requests (free plan). The phone reads the mail itself.
+      const used = await sendDue(env, 40).catch(() => 40);
+      await G.checkNewMail(env, controller.scheduledTime, alias => notifyWatchers(env, alias, { ping: true }), Math.max(0, 46 - used)).catch(() => {});
       return;
     }
     if (controller.cron === '17 * * * *') { await checkUsage(env); return; }
@@ -453,6 +446,13 @@ export default {
     await refreshAmfi(env).catch(() => { /* retry next night; last good copy keeps serving */ });
     await refreshEquity(env).catch(() => {});
     await refreshFx(env).catch(() => {});
+    // Engine counters of earlier days go.
+    { const keep = new Date(Date.now() - 2 * 864e5).toISOString().slice(0, 10); let ec: string | undefined; do {
+      const list = await env.BLOBS.list({ prefix: 'engine/', cursor: ec });
+      const old = list.objects.filter(o => o.key.split('/')[1] < keep).map(o => o.key);
+      if (old.length) await env.BLOBS.delete(old);
+      ec = list.truncated ? list.cursor : undefined;
+    } while (ec); }
     // Shared links expire after 30 days.
     let sc: string | undefined;
     do {

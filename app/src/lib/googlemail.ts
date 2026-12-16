@@ -1,0 +1,121 @@
+// This phone reads Gmail and Google Calendar itself (read-only), with a short-lived pass from the relay.
+// Mail never passes through or waits on a server; the relay only holds the encrypted Google refresh key.
+import { gmailQuery, gmailPdfQuery, gmailOrdersQuery } from './filters';
+
+const ALWAYS = ' -in:sent -in:chats -in:spam -in:trash -from:me -to:navras.org';
+export const BACKFILL_DAYS = 14;
+const MAX_MAIL = 20_000_000;
+export const QUERIES = () => [gmailQuery(), gmailPdfQuery(), gmailOrdersQuery()];
+
+export interface GooglePass { access_token: string; expires_at: number; email: string; calendar: boolean }
+const passes = new Map<string, GooglePass>();
+
+/** A read-only Google pass for this inbox (about an hour), from the relay. Kept in memory only. */
+export async function googlePass(relay: string, alias: string, token: string): Promise<GooglePass> {
+  const local = alias.split('@')[0].toLowerCase();
+  const have = passes.get(local);
+  if (have && have.expires_at - Date.now() > 120e3) return have;
+  const r = await fetch(`${relay.replace(/\/$/, '')}/v1/google/token/${encodeURIComponent(local)}`, { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+  const j = await r.json().catch(() => ({})) as any;
+  if (!r.ok || !j.access_token) throw Object.assign(new Error(j.error ?? `Google pass ${r.status}`), { revoked: j.error === 'revoked' || j.error === 'not_connected' });
+  passes.set(local, j);
+  return j;
+}
+
+const api = (at: string, path: string) => fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers: { authorization: `Bearer ${at}` } });
+
+/** Message ids to read since `since` (seconds), oldest first, minus those already read. */
+export async function listNew(at: string, since: number, done: Set<string>): Promise<{ ids: string[]; complete: boolean }> {
+  const ids: string[] = [];
+  let complete = true;
+  for (const q of QUERIES()) {
+    let page: string | undefined;
+    do {
+      const u = new URLSearchParams({ q: `${q}${ALWAYS} after:${since - 3600}`, maxResults: '100' });
+      if (page) u.set('pageToken', page);
+      const r = await api(at, `messages?${u}`);
+      if (!r.ok) throw new Error(`Gmail list ${r.status}`);
+      const j = await r.json() as any;
+      for (const m of j.messages ?? []) if (!done.has(m.id) && !ids.includes(m.id)) ids.push(m.id);
+      page = j.nextPageToken;
+    } while (page && ids.length < 500);
+    if (page) complete = false;
+  }
+  return { ids: ids.reverse(), complete };
+}
+
+const b64url = (s: string) => { const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/')); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
+
+/** One mail as it was sent (null: gone, or too big to read). */
+export async function fetchRaw(at: string, id: string): Promise<Uint8Array | null> {
+  const meta = await api(at, `messages/${id}?format=minimal&fields=sizeEstimate`);
+  if (meta.status === 404) return null;
+  if (!meta.ok) throw new Error(`Gmail ${meta.status}`);
+  if (Number((await meta.json() as any).sizeEstimate ?? 0) > MAX_MAIL) return null;
+  const r = await api(at, `messages/${id}?format=raw`);
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`Gmail ${r.status}`);
+  return b64url((await r.json() as any).raw ?? '');
+}
+
+const CAL_PAST_DAYS = 1, CAL_AHEAD_DAYS = 120;
+/** The main Google Calendar for the coming months, as the calendar mail the app already reads. */
+export async function calendarRaw(at: string, email: string, alias: string): Promise<{ raw: Uint8Array; hash: string }> {
+  const now = Date.now();
+  const from = new Date(now - CAL_PAST_DAYS * 864e5), until = new Date(now + CAL_AHEAD_DAYS * 864e5);
+  let items: any[] = [], page: string | undefined, j: any;
+  do {
+    const u = new URLSearchParams({ timeMin: from.toISOString(), timeMax: until.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
+    if (page) u.set('pageToken', page);
+    const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${u}`, { headers: { authorization: `Bearer ${at}` } });
+    if (!r.ok) throw new Error(`Calendar ${r.status}`);
+    j = await r.json();
+    items = items.concat(j.items ?? []);
+    page = j.nextPageToken;
+  } while (page && items.length < 400);
+  const defaults = (j?.defaultReminders ?? []).filter((r: any) => r.method === 'popup');
+  const ics = calendarIcs(items, from.toISOString().slice(0, 10), until.toISOString().slice(0, 10), defaults.length ? defaults[0].minutes : null);
+  const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ics)))].map(b => b.toString(16).padStart(2, '0')).join('');
+  return { raw: new TextEncoder().encode(calendarMail(email, alias.includes('@') ? alias : `${alias}@navras.org`, ics, hash)), hash };
+}
+
+const icsText = (s: unknown) => String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
+const icsUtc = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+
+/** Calendar API events → one .ics with the window it covers (same format as the Gmail script). */
+export function calendarIcs(items: any[], fromDay: string, toDay: string, defaultMins: number | null): string {
+  const out = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Navras//Google//EN', 'METHOD:PUBLISH', `X-NAVRAS-SYNC:${fromDay}/${toDay}`, 'X-NAVRAS-ORIGIN:google'];
+  for (const e of items) {
+    if (!e || e.status === 'cancelled' || e.eventType === 'workingLocation') continue;
+    const self = (e.attendees ?? []).find((a: any) => a.self);
+    if (self?.responseStatus === 'declined') continue;
+    out.push('BEGIN:VEVENT', `UID:${e.iCalUID ?? e.id}`, `X-NAVRAS-KEY:${e.id}`, `SUMMARY:${icsText(e.summary ?? '(No title)')}`);
+    if (e.start?.date) { out.push(`DTSTART;VALUE=DATE:${e.start.date.replace(/-/g, '')}`); if (e.end?.date) out.push(`DTEND;VALUE=DATE:${e.end.date.replace(/-/g, '')}`); }
+    else if (e.start?.dateTime) { out.push(`DTSTART:${icsUtc(e.start.dateTime)}`); if (e.end?.dateTime) out.push(`DTEND:${icsUtc(e.end.dateTime)}`); }
+    if (e.location) out.push(`LOCATION:${icsText(e.location)}`);
+    if (e.description) out.push(`DESCRIPTION:${icsText(String(e.description).replace(/<[^>]+>/g, ' ').slice(0, 1500))}`);
+    const video = e.hangoutLink ?? (e.conferenceData?.entryPoints ?? []).find((p: any) => p.entryPointType === 'video')?.uri;
+    if (video) out.push(`URL:${video}`);
+    if (e.organizer && !e.organizer.self) out.push(`ORGANIZER;CN=${icsText(e.organizer.displayName ?? e.organizer.email)}:mailto:${e.organizer.email}`);
+    out.push(`X-NAVRAS-RESPONSE:${self ? self.responseStatus : 'accepted'}`);
+    if (e.eventType && e.eventType !== 'default') out.push(`X-NAVRAS-TYPE:${e.eventType}`);
+    out.push(`STATUS:${e.status === 'tentative' ? 'TENTATIVE' : 'CONFIRMED'}`);
+    const rem = e.reminders ?? {};
+    const popup = rem.useDefault ? defaultMins : (rem.overrides ?? []).find((r: any) => r.method === 'popup')?.minutes;
+    if (popup != null) out.push('BEGIN:VALARM', 'ACTION:DISPLAY', `TRIGGER:-PT${popup}M`, 'END:VALARM');
+    out.push('END:VEVENT');
+  }
+  out.push('END:VCALENDAR');
+  return out.join('\r\n') + '\r\n';
+}
+
+/** The calendar file as a mail from the person's own address (the phone only accepts a calendar
+ *  sync that comes from an address it has linked). */
+export function calendarMail(from: string, to: string, ics: string, hash: string): string {
+  const b = `navras-cal-${hash.slice(0, 12)}`;
+  const body = btoa(unescape(encodeURIComponent(ics))).match(/.{1,76}/g) ?? [];
+  return [`From: ${from}`, `To: ${to}`, 'Subject: Navras calendar sync', `Message-ID: <cal-${hash.slice(0, 24)}@navras.org>`, `Date: ${new Date().toUTCString()}`, 'MIME-Version: 1.0', 'X-Navras-Connect: calendar',
+    `Content-Type: multipart/mixed; boundary="${b}"`, '', `--${b}`, 'Content-Type: text/plain; charset=UTF-8', '', 'Your Google Calendar for Navras (read-only).', `--${b}`,
+    'Content-Type: text/calendar; charset=UTF-8; method=PUBLISH; name="navras-calendar.ics"', 'Content-Disposition: attachment; filename="navras-calendar.ics"', 'Content-Transfer-Encoding: base64', '', body.join('\r\n'), `--${b}--`, ''].join('\r\n');
+}
+

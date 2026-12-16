@@ -14,6 +14,7 @@ import type { SectionId, EntityType } from './types';
 import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
 import { applyCalendar, localParts, type CalendarChange } from './calendar';
+import { googlePass, listNew, fetchRaw, calendarRaw, BACKFILL_DAYS } from './googlemail';
 import { relayEngine, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
 import { lastStats, registerAlias, listInbox, fetchItem, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
@@ -437,13 +438,13 @@ const settleLater = (get: () => State) => setTimeout(() => {
 /** After a fix forgot some emails as "read", ask the Google connection to send recent mail again. */
 async function askRecollect(get: () => State) {
   const d = get().data;
-  if (!d.recollect || !d.settings.relayUrl) return;
-  let ok = false;
-  for (const mb of d.mailboxes.filter(m => m.connected?.via === 'google' && m.relayToken)) {
-    const r = await fetch(`${d.settings.relayUrl.replace(/\/$/, '')}/v1/google/recollect/${encodeURIComponent(mb.alias.split('@')[0])}`, { method: 'POST', headers: { authorization: `Bearer ${mb.relayToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ days: d.recollect }) }).catch(() => undefined);
-    ok = ok || !!r?.ok;
-  }
-  if (ok || !d.mailboxes.some(m => m.connected?.via === 'google')) await get().update(v => { v.recollect = undefined; });
+  if (!d.recollect) return;
+  // Gmail is read on this phone: going back means moving its start date back and forgetting what was read.
+  const back = Math.floor(Date.now() / 1000) - Math.min(BACKFILL_DAYS, d.recollect) * 86400;
+  await get().update(v => {
+    for (const m of v.mailboxes) if (m.connected?.via === 'google') m.gmail = { ...(m.gmail ?? { since: back, done: [] }), since: Math.min(m.gmail?.since ?? back, back), done: [] };
+    v.recollect = undefined;
+  });
 }
 
 /** Review clean-up: items that arrived before Navras's engine (or while it was unreachable) are read
@@ -1098,10 +1099,56 @@ export const useStore = create<State>((set, get) => ({
         if (!mb.relayToken || !mb.privateKeyJwk || mb.status === 'revoked') continue;
         queues.push({ mb, ids: await listInbox(data.settings.relayUrl, mb.alias, mb.relayToken) });
       }
-      const all = queues.reduce((n, q) => n + q.ids.length, 0);
+      // Gmail read straight from Google on this phone (Continue with Google).
+      const gq: { mb: Mailbox; ids: string[]; complete: boolean; startedAt: number; at: string; email: string; calendar: boolean }[] = [];
+      for (const mb of data.mailboxes) {
+        if (mb.connected?.via !== 'google' || !mb.relayToken || mb.status === 'revoked') continue;
+        try {
+          const pass = await googlePass(data.settings.relayUrl, mb.alias, mb.relayToken);
+          const st = mb.gmail ?? { since: Math.floor(Date.now() / 1000) - BACKFILL_DAYS * 86400, done: [] };
+          const startedAt = Math.floor(Date.now() / 1000);
+          const { ids, complete } = await listNew(pass.access_token, st.since, new Set(st.done));
+          gq.push({ mb, ids, complete, startedAt, at: pass.access_token, email: pass.email, calendar: pass.calendar });
+          if (mb.connected.error) await get().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m?.connected) m.connected.error = undefined; });
+        } catch (e: any) {
+          if (e?.revoked) await get().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m?.connected) m.connected.error = 'Gmail access was removed — connect again'; });
+        }
+      }
+      const all = queues.reduce((n, q) => n + q.ids.length, 0) + gq.reduce((n, q) => n + q.ids.length, 0);
       if (all) { set({ syncProgress: { done: 0, total: all } }); if (!silent && all > 3) get().toast(`Reading ${all} emails on this phone…`); }
       let waiting = 0;
+      gmail: for (const q of gq) {
+        const mbId = q.mb.id;
+        const mark = (id: string) => get().update(d => { const m = d.mailboxes.find(x => x.id === mbId); if (m) { const g = m.gmail ?? { since: q.startedAt - BACKFILL_DAYS * 86400, done: [] }; m.gmail = { ...g, done: [...g.done, id].slice(-5000) }; } });
+        let all_ok = true;
+        for (const id of q.ids) {
+          if (mine !== session) return;
+          try {
+            const raw = await fetchRaw(q.at, id);
+            if (raw) await get().ingestEmail(raw, mbId);
+            if (mine !== session) return;
+            await mark(id);
+            total++;
+          } catch (e: any) {
+            if (e instanceof EngineBusy) { waiting = all - total - failed; all_ok = false; break gmail; }
+            failed++; all_ok = false;
+          }
+          set({ syncProgress: { done: total + failed, total: all } });
+        }
+        // Everything up to now is read: the next look starts from here.
+        if (all_ok && q.complete) await get().update(d => { const m = d.mailboxes.find(x => x.id === mbId); if (m) m.gmail = { ...(m.gmail ?? { done: [] }), since: q.startedAt - 600, done: m.gmail?.done ?? [] } as any; });
+        // Calendar: the next months, every 15 minutes (only a change is read again).
+        const g = get().data.mailboxes.find(x => x.id === mbId)?.gmail;
+        if (q.calendar && (!g?.calAt || Date.now() - g.calAt > 15 * 60e3)) {
+          try {
+            const cal = await calendarRaw(q.at, q.email, q.mb.alias);
+            if (cal.hash !== g?.calHash) await get().ingestEmail(cal.raw, mbId);
+            await get().update(d => { const m = d.mailboxes.find(x => x.id === mbId); if (m) m.gmail = { ...(m.gmail ?? { since: q.startedAt, done: [] }), calHash: cal.hash, calAt: Date.now() }; });
+          } catch { /* next time */ }
+        }
+      }
       outer: for (const { mb, ids } of queues) {
+        if (waiting) break;
         for (const id of ids) {
           if (mine !== session) return;       // locked meanwhile: the rest is read after unlock
           try {

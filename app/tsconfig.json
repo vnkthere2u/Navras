@@ -14,6 +14,5 @@
     "noUnusedParameters": true,
     "types": ["vite/client", "vite-plugin-pwa/client", "node"]
   },
-  "include": ["src", "tests"],
-  "exclude": ["tests/google.test.ts"]   // imports relay code, which relay/tsconfig.json type-checks
+  "include": ["src", "tests"]
 }
