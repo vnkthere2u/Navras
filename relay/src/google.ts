@@ -39,7 +39,7 @@ const CAL_PAST_DAYS = 1, CAL_AHEAD_DAYS = 120;
 
 export interface Conn {
   alias: string; email: string; token: string /* encrypted refresh token */; scopes: string[];
-  since: number; done: string[]; lastRun?: number; lastCount?: number; error?: string; createdAt: string;
+  since: number; done: string[]; skipped?: number; lastRun?: number; lastCount?: number; error?: string; createdAt: string;
   calHash?: string; calSoon?: string; calAt?: number;
 }
 
@@ -205,7 +205,7 @@ export async function collectAll(env: GoogleEnv, now: number, deliver: (alias: s
     if (await inboxAbandoned(env, alias, 72)) continue;
     try {
       const at = await accessToken(env, c);
-      c.lastCount = await collectMail(env, c, at, deliver);
+      c.lastCount = await collectMail(env, c, at, deliver, () => env.ALIASES.put(`gconn:${alias}`, JSON.stringify(c)));
       if (c.scopes.includes(CAL_SCOPE) && (!c.calAt || now - c.calAt >= CAL_EVERY_MIN * 60000)) await collectCalendar(c, at, now, deliver).catch(() => {});
       c.error = undefined;
     } catch (e: any) {
@@ -216,7 +216,11 @@ export async function collectAll(env: GoogleEnv, now: number, deliver: (alias: s
   }
 }
 
-async function collectMail(env: GoogleEnv, c: Conn, at: string, deliver: (alias: string, raw: Uint8Array, quiet: boolean) => Promise<boolean>): Promise<number> {
+// Per run: at most this much mail by size, and no single mail above the cap (a run that ran out of
+// memory or time on a huge mail used to die before saving, then re-sent the same mail forever).
+const MAIL_CAP = 10_000_000, RUN_BUDGET = 16_000_000;
+
+async function collectMail(env: GoogleEnv, c: Conn, at: string, deliver: (alias: string, raw: Uint8Array, quiet: boolean) => Promise<boolean>, save: () => Promise<unknown>): Promise<number> {
   const h = { authorization: `Bearer ${at}` };
   const seen = new Set(c.done);
   const ids: string[] = [];
@@ -238,9 +242,17 @@ async function collectMail(env: GoogleEnv, c: Conn, at: string, deliver: (alias:
     if (page) truncated = true;          // more older mail than listed: don't move the start date past it
   }
   ids.reverse();       // oldest first, so a long catch-up arrives in order across runs
-  let sent = 0, finished = true;
+  let sent = 0, finished = true, bytes = 0;
   for (const id of ids) {
     if (sent >= MAX_PER_RUN) { finished = false; break; }
+    // Size first (cheap): too big is skipped for good; too big for what's left of this run waits for the next.
+    const meta = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=minimal&fields=sizeEstimate`, { headers: h });
+    if (meta.status === 404) { c.done.push(id); continue; }
+    if (!meta.ok) { finished = false; break; }
+    const size = Number((await meta.json<any>()).sizeEstimate ?? 0);
+    if (size > Math.min(MAIL_CAP, Number(env.MAX_MAIL_BYTES))) { c.done.push(id); c.skipped = (c.skipped ?? 0) + 1; await save(); continue; }
+    if (sent > 0 && bytes + size > RUN_BUDGET) { finished = false; break; }
+    bytes += size;
     const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=raw`, { headers: h });
     // Marked done only once it is safely in the phone's inbox (or Gmail says it no longer exists).
     // Anything else (Gmail busy, storage full) stops this run and is tried again next time.
@@ -252,6 +264,8 @@ async function collectMail(env: GoogleEnv, c: Conn, at: string, deliver: (alias:
       sent++;
     }
     c.done.push(id);
+    c.done = c.done.slice(-KEEP_IDS);
+    await save();          // progress kept mail by mail: a run cut short never re-sends what it delivered
   }
   c.done = c.done.slice(-KEEP_IDS);
   if (finished && !truncated) c.since = startedAt - 600;
