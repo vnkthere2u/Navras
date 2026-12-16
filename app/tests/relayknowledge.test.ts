@@ -1,0 +1,42 @@
+// Relay side of Navras Knowledge: nothing is published until two different people's phones learned it,
+// and only label words for company senders are accepted.
+import { describe, it, expect } from 'vitest';
+import { share, bucket } from '../../relay/src/knowledge';
+
+function fakeR2() {
+  const m = new Map<string, string>();
+  return { m, BLOBS: {
+    get: async (k: string) => (m.has(k) ? { json: async () => JSON.parse(m.get(k)!), text: async () => m.get(k)! } : null),
+    put: async (k: string, v: string) => { m.set(k, v); }
+  } as any };
+}
+const item = { v: 1, domain: 'testbank.example', sender: 'estatements@testbank.example', kind: 'card_statement', company: 'Testbank UAE', anchors: { total_due: 'total amount due', due_date: 'payment due date' } };
+
+describe('shared formats', () => {
+  it('one person: kept, not published; a second person: published', async () => {
+    const env = fakeR2();
+    await share(env, 'alias1', { items: [item, item] });
+    const b = [...env.m.keys()].find(k => k.startsWith('know/b/'));
+    expect(b).toBeUndefined();
+    await share(env, 'alias2', { items: [item] });
+    const key = [...env.m.keys()].find(k => k.startsWith('know/b/'))!;
+    const pub = JSON.parse(env.m.get(key)!);
+    expect(pub.domains['testbank.example'].tpl.card_statement).toEqual({ company: 'Testbank UAE', anchors: { total_due: 'total amount due', due_date: 'payment due date' } });
+    expect(pub.domains['testbank.example'].senders['estatements@testbank.example'].card_statement).toBe(2);
+    const r = await bucket(env, key.slice(7, 9));
+    expect((await r.json() as any).domains['testbank.example']).toBeTruthy();
+  });
+  it('rejects personal senders, values and odd fields', async () => {
+    const env = fakeR2();
+    for (const a of ['a1', 'a2']) await share(env, a, { items: [
+      { ...item, domain: 'gmail.com', sender: 'asha@gmail.com' },
+      { ...item, anchors: { total_due: 'total amount due 6787', due_date: 'Payment Due', password: 'x y z' } },
+      { ...item, sender: 'x@other.example' },
+      { ...item, kind: 'personal' }
+    ] });
+    expect([...env.m.keys()].some(k => k.includes('gmail'))).toBe(false);
+    const d = JSON.parse(env.m.get('know/d/testbank.example.json')!);
+    expect(d.tpl.card_statement).toBeUndefined();           // a label with a figure, odd fields: nothing kept
+    expect(Object.keys(d.senders)).toEqual(['estatements@testbank.example']);
+  });
+});

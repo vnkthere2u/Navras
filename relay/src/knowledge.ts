@@ -1,0 +1,91 @@
+// Navras Knowledge (relay side): company email formats learned on phones (labels only, never values;
+// see app/src/lib/knowledge.ts), counted per distinct contributor and published once two or more
+// people's phones learned the same thing. Published knowledge is served in 256 buckets of many
+// companies each, so a phone's request does not reveal which company it is about.
+import { sha256Hex } from './crypto';
+
+export const KNOW_V = 1;
+const KINDS = new Set(['card_statement', 'bill', 'subscription', 'payment_receipt', 'order', 'event_ticket', 'travel', 'investment', 'insurance', 'loan', 'bank_statement', 'promotion', 'newsletter', 'security_alert']);
+const FIELDS = new Set(['total_due', 'minimum_due', 'credit_limit', 'available_limit', 'due_date', 'statement_date', 'amount', 'valid_till']);
+const PERSONAL = /(^|\.)(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|mac|aol|proton|protonmail|pm|zoho|gmx|mail|yandex|rediffmail|qq|163)\.[a-z.]+$/;
+const MIN_PEOPLE = 2;
+const MAX_IDS = 12;
+
+interface Rec {   // what contributed, by (salted, shortened) contributor id
+  senders: Record<string, Record<string, string[]>>;
+  tpl: Record<string, { company: Record<string, string[]>; anchors: Record<string, Record<string, string[]>> }>;
+}
+export interface Published { senders?: Record<string, Record<string, number>>; tpl?: Record<string, { company?: string; anchors: Record<string, string> }> }
+
+const add = (list: string[] | undefined, id: string) => { const l = list ?? []; if (!l.includes(id)) l.push(id); return l.slice(-MAX_IDS); };
+const clean = (s: unknown, re: RegExp, max: number) => (typeof s === 'string' && s.length <= max && re.test(s) ? s : undefined);
+
+/** One learned format, checked: only label words, known kinds/fields, company domains. */
+function valid(x: any) {
+  const domain = clean(x?.domain, /^[a-z0-9.-]+\.[a-z]{2,}$/, 100);
+  const sender = clean(x?.sender, /^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/, 120);
+  if (!domain || !sender || PERSONAL.test(domain) || sender.split('@')[1] !== domain || !KINDS.has(x?.kind)) return undefined;
+  const anchors: Record<string, string> = {};
+  for (const [f, a] of Object.entries(x?.anchors ?? {})) { const ok = clean(a, /^[a-z -]{3,60}$/, 60); if (FIELDS.has(f) && ok) anchors[f] = ok; }
+  const company = clean(x?.company, /^[^\d<>{}]{2,60}$/, 60);
+  return { domain, sender, kind: x.kind as string, company, anchors };
+}
+
+export function publish(r: Rec): Published {
+  const out: Published = {};
+  for (const [addr, kinds] of Object.entries(r.senders)) for (const [k, ids] of Object.entries(kinds)) if (ids.length >= MIN_PEOPLE) ((out.senders ??= {})[addr] ??= {})[k] = ids.length;
+  for (const [k, t] of Object.entries(r.tpl)) {
+    const anchors: Record<string, string> = {};
+    for (const [f, opts] of Object.entries(t.anchors)) {
+      const best = Object.entries(opts).filter(([, ids]) => ids.length >= MIN_PEOPLE).sort((a, b) => b[1].length - a[1].length)[0];
+      if (best) anchors[f] = best[0];
+    }
+    if (!Object.keys(anchors).length) continue;
+    const company = Object.entries(t.company).filter(([, ids]) => ids.length >= MIN_PEOPLE).sort((a, b) => b[1].length - a[1].length)[0]?.[0];
+    (out.tpl ??= {})[k] = { company, anchors };
+  }
+  return out;
+}
+
+const bucketOf = async (domain: string) => (await sha256Hex(domain.toLowerCase())).slice(0, 2);
+
+/** POST /v1/knowledge/share/:alias {items} — formats a phone learned (authorised by its address token). */
+export async function share(env: { BLOBS: R2Bucket }, alias: string, body: any): Promise<number> {
+  const who = (await sha256Hex(`navras-know|${alias}`)).slice(0, 10);
+  const items = (Array.isArray(body?.items) ? body.items : []).slice(0, 50).map(valid).filter(Boolean) as NonNullable<ReturnType<typeof valid>>[];
+  const byDomain = new Map<string, typeof items>();
+  for (const i of items) byDomain.set(i.domain, [...(byDomain.get(i.domain) ?? []), i]);
+  let n = 0;
+  for (const [domain, list] of [...byDomain].slice(0, 10)) {           // ≤ 4 storage calls per domain
+    const o = await env.BLOBS.get(`know/d/${domain}.json`);
+    const r: Rec = o ? await o.json<Rec>() : { senders: {}, tpl: {} };
+    const before = JSON.stringify(publish(r));
+    for (const i of list) {
+      const s = (r.senders[i.sender] ??= {}); s[i.kind] = add(s[i.kind], who);
+      if (Object.keys(i.anchors).length) {
+        const t = (r.tpl[i.kind] ??= { company: {}, anchors: {} });
+        if (i.company) t.company[i.company] = add(t.company[i.company], who);
+        for (const [f, a] of Object.entries(i.anchors)) { const opts = (t.anchors[f] ??= {}); opts[a] = add(opts[a], who); }
+      }
+      n++;
+    }
+    await env.BLOBS.put(`know/d/${domain}.json`, JSON.stringify(r));
+    const now = publish(r);
+    if (JSON.stringify(now) !== before) {
+      const key = `know/b/${await bucketOf(domain)}.json`;
+      const bo = await env.BLOBS.get(key);
+      const b = bo ? await bo.json<{ v: number; domains: Record<string, Published> }>() : { v: KNOW_V, domains: {} };
+      b.domains[domain] = now;
+      await env.BLOBS.put(key, JSON.stringify({ v: KNOW_V, domains: b.domains }));
+    }
+  }
+  return n;
+}
+
+/** GET /v1/knowledge/:bucket — published formats for every company in that bucket. */
+export async function bucket(env: { BLOBS: R2Bucket }, b: string): Promise<Response> {
+  if (!/^[0-9a-f]{2}$/.test(b)) return Response.json({ error: 'bad_bucket' }, { status: 400 });
+  const o = await env.BLOBS.get(`know/b/${b}.json`);
+  const body = o ? await o.text() : JSON.stringify({ v: KNOW_V, domains: {} });
+  return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' } });
+}

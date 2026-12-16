@@ -14,6 +14,8 @@ import type { SectionId, EntityType } from './types';
 import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
 import { applyCalendar, localParts, type CalendarChange } from './calendar';
+import { readWithKnowledge, merged, absorb, type Learned } from './knowledge';
+import { sharedKnowledge, shareLearned } from './knowclient';
 import { googlePass, listNew, fetchRaw, calendarRaw, BACKFILL_DAYS } from './googlemail';
 import { relayEngine, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
 import { lastStats, registerAlias, listInbox, fetchItem, ackItem, revokeAlias } from './relay';
@@ -817,7 +819,18 @@ export const useStore = create<State>((set, get) => ({
     const mbx = mailboxId ? d.mailboxes.find(x => x.id === mailboxId) : undefined;
     // Navras's engine reads through the relay with this inbox's own key (not for sample data).
     const read = !sample && !d.settings.demo && mbx?.relayToken && d.settings.relayUrl ? relayEngine(d.settings.relayUrl, mbx.alias, mbx.relayToken) : undefined;
-    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read };
+    const relay = d.settings.relayUrl;
+    // Known company formats read mail with no AI; formats the engine finds are learned (and shared, labels only).
+    const knowledge = read && relay ? async (mail: { from?: string; subject?: string; text: string }) => {
+      const domain = (mail.from?.match(/<([^>]+)>/)?.[1] ?? mail.from ?? '').split('@')[1]?.toLowerCase().trim();
+      if (!domain) return undefined;
+      return readWithKnowledge(merged(await sharedKnowledge(relay, domain), get().data.learned?.[domain]), mail);
+    } : undefined;
+    const learn = read && relay && mbx?.relayToken ? (l: Learned) => {
+      get().update(v => { absorb((v.learned ??= {}), l); }).catch(() => {});
+      shareLearned(relay, mbx.alias, mbx.relayToken!, l);
+    } : undefined;
+    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read, knowledge, learn };
     const mine = session;
     const r = await ingestRawEmail(raw, ctx);
     if (mine !== session) return r;

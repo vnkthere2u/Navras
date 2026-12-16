@@ -12,6 +12,7 @@ import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { senderKey, ALWAYS_PING } from './sender';
 import { readWithEngine } from './engine';
 import * as G from './google';
+import * as K from './knowledge';
 import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
 import { checkUsage, currentUsage, overLimit, addAdminSub, HARD_STOP_PCT } from './usage';
 
@@ -360,6 +361,16 @@ export default {
       if (!body) return json({ error: 'unavailable' }, 503);
       return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300', ...cors } });
     }
+    // Navras Knowledge (see knowledge.ts): company formats shared by phones (labels only), published at 2+ people.
+    if (parts[1] === 'knowledge') {
+      if (parts[2] === 'share' && parts[3] && req.method === 'POST') {
+        const alias = decodeURIComponent(parts[3]).toLowerCase();
+        if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
+        return json({ ok: await K.share(env, alias, await req.json<any>().catch(() => ({}))) });
+      }
+      if (parts[2] && req.method === 'GET') { const r = await K.bucket(env, parts[2]); Object.entries(cors).forEach(([k, v]) => r.headers.set(k, String(v))); return r; }
+    }
+
     // Continue with Google (see google.ts).
     if (parts[1] === 'google') {
       if (parts[2] === 'config') return json({ enabled: G.enabled(env) });

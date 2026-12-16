@@ -19,6 +19,7 @@ import { readPasswordRule, ruleCandidates } from './pwrule';
 import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } from './invest';
 import { parseIcs, birthdayName } from './ics';
 import { parseCalendar, type ParsedCalendar } from '../calendar';
+import { learnFrom, type Learned } from '../knowledge';
 import { type EngineReader, type EngineResult, EngineBusy, NOISE, NOISE_LABEL, checkResult, requiredFor, reasonText } from '../engine';
 import { fmtMoney, senderCurrency } from '../money';
 import { parseVcf } from './vcf';
@@ -36,6 +37,10 @@ export interface IngestContext {
   saveBlob?: (bytes: Uint8Array) => Promise<string>;
   /** Navras's reading engine (through the relay). Without it, the built-in readers work alone. */
   read?: EngineReader;
+  /** Reads a mail with what is known about its sender (no AI), when Navras is sure. */
+  knowledge?: (mail: { from?: string; subject?: string; text: string }) => Promise<EngineResult | undefined>;
+  /** A company's format, learned from what the engine just read (labels only). */
+  learn?: (l: Learned) => void;
 }
 
 export interface IngestResult {
@@ -291,11 +296,16 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   if (ctx.read && !strong && !drafts.some(d => d.locked) && !laterCal) {
     const body = (m.text.length > 200 || !m.html ? m.text : htmlToText(m.html)) + linksOf(m.html);
     const files = m.attachments.filter(a => !/\.(ics|vcs)$/i.test(a.filename) && !/calendar/i.test(a.mimeType));
-    const er = await ctx.read({
+    // What Navras already knows about this company reads it with no AI; otherwise the engine does, and
+    // the format it found is learned for next time.
+    const allText = [m.subject, body, ...pdfTexts].join('\n');
+    const known = ctx.knowledge ? await ctx.knowledge({ from: m.from, subject: m.subject, text: allText }).catch(() => undefined) : undefined;
+    const er = known ?? await ctx.read({
       from: m.from, subject: m.subject, date: m.date, text: body,
       attachments: files.map(a => ({ name: a.filename || a.mimeType, text: pdfNamed.find(p => p.name === a.filename)?.text ?? '' })),
       hint: profile?.section ? `the person files mail from this sender under ${profile.section}` : undefined
     }).catch(e => { if (e instanceof EngineBusy) throw e; return undefined; });
+    if (er && !known && ctx.learn) { const l = learnFrom({ ...er, ...checkResult(er, allText).result }, allText, m.from); if (l) ctx.learn(l); }
     if (er) {
       engineKind = er.kind;
       const decided = await useEngine(er, { m, body, files, drafts, push, source, ctx, res, profile, muted, pdfTexts });

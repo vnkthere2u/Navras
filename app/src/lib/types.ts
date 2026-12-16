@@ -454,6 +454,7 @@ export interface VaultData {
   fx?: { inrPer: Record<string, number>; at: string; source: 'live' | 'fallback' };
   ticker?: { at: string; items: TickerItem[] };
   migrations?: string[];
+  learned?: Record<string, import('./knowledge').DomainKnowledge>;   // company formats this phone learned (labels only)
   closedHoldings?: Holding[];  // sold out / not yet bought (units ≤ 0) but with transactions: kept, not shown
   recollect?: number;         // days of mail to collect again from Google (set when items were forgotten for a re-read)      // one-time data repairs already applied
   sync?: { id: string; token: string; key: string; rev?: string; lastSync?: string; error?: string };   // linked devices (this device's copy of the link)
