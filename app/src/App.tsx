@@ -102,10 +102,12 @@ export default function App() {
   useEffect(() => {
     if (phase !== 'ready') return;
     const t = setInterval(() => { if (!document.hidden) useStore.getState().syncDevices().catch(() => {}); }, 3 * 60e3);
+    // While Navras is on screen, new mail is picked up every minute (Gmail collection sends it in batches).
+    const mail = setInterval(() => { const st = useStore.getState(); if (!document.hidden && st.phase === 'ready' && !st.syncing && st.data.mailboxes.some(m => m.relayToken && m.status !== 'revoked')) st.syncAll(true).catch(() => {}); }, 60e3);
     // A device link opened while this device already has Navras: take them to Settings → Your devices.
     if (pendingLink()) sessionStorage.setItem('navras.settingsOpen', 'Your devices');
     if (pendingLink()) useStore.setState({ route: { name: 'settings' }, history: [{ name: 'today' }] });
-    return () => clearInterval(t);
+    return () => { clearInterval(t); clearInterval(mail); };
   }, [phase]);
 
   // Open a shared item once the app is ready (after setup or unlock).
