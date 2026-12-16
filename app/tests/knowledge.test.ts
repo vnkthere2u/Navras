@@ -39,7 +39,7 @@ describe('learning a format', () => {
   });
   it('a sender that only ever sends promotions is filed away without AI — unless the subject is a bill', () => {
     const k: Record<string, DomainKnowledge> = {};
-    for (let i = 0; i < 3; i++) absorb(k, { v: 1, domain: 'testbank.example', sender: 'offers@testbank.example', kind: 'promotion' });
+    for (let i = 0; i < 3; i++) absorb(k, { v: 2, domain: 'testbank.example', sender: 'offers@testbank.example', kind: 'promotion' });
     const d = k['testbank.example'];
     expect(readWithKnowledge(d, { from: 'Offers <offers@testbank.example>', subject: '0% instalments this weekend', text: 'Enjoy offers' })?.kind).toBe('promotion');
     expect(readWithKnowledge(d, { from: 'Offers <offers@testbank.example>', subject: 'Your statement is ready', text: 'x' })).toBeUndefined();
@@ -77,9 +77,50 @@ describe('end to end', () => {
       learn: (l: any) => absorb(own, l) };
     const r1 = await ingestRawEmail(raw(NOV, 'nov'), { ...base, read: async () => READ });
     expect(r1.autoCommit[0].entity.data.outstanding).toBe(6787.6);
-    expect(own['testbank.example'].tpl?.card_statement.anchors.total_due).toBe('total amount due');
+    expect(own['testbank.example'].tpl?.card_statement.anchors.total_due).toEqual(['total amount due']);
     const r2 = await ingestRawEmail(raw(DEC, 'dec'), { ...base, read: async () => { throw new EngineBusy(); } });
     expect(r2.items).toEqual([]);
     expect(r2.autoCommit[0].entity).toMatchObject({ type: 'card', data: { outstanding: 1204.15, minDue: 60.21, dueDate: '2027-01-25', last4: '4417', currency: 'AED' } });
+  });
+});
+
+describe('learning v2: tickets, fund transactions, the cross-check', () => {
+  const VOX1 = `Booking Confirmed
+Movie: Avatar Fire and Ash
+Cinema: VOX Cinemas Mall of the Emirates
+Show time: 21 Dec 2026, 7:30 PM
+Screen 7   Seats: F11, F12
+Booking reference: WM4MCMW
+Total paid AED 105.00`;
+  const VOX2 = VOX1.replace('Avatar Fire and Ash', 'The Testing Game').replace('21 Dec 2026, 7:30 PM', '04 Jan 2027, 9:45 PM').replace('F11, F12', 'H3').replace('WM4MCMW', 'QX7PL2A').replace('105.00', '52.50');
+  const AI: EngineResult = { kind: 'event_ticket', confidence: 0.95, company: 'VOX Cinemas', event_name: 'Avatar Fire and Ash', venue: 'VOX Cinemas Mall of the Emirates', event_start: '2026-12-21T19:30', seats: 'F11, F12', booking_ref: 'WM4MCMW', amount: 105 };
+  it('a cinema booking learned once is read with no AI next time (name, venue, time, seats, reference, amount)', () => {
+    const l = learnFrom(AI, VOX1, 'VOX Cinemas <noreply@voxcinemas.example>', 'Your booking is confirmed')!;
+    expect(l.anchors).toMatchObject({ event_name: 'movie', venue: 'cinema', event_start: 'show time', seats: 'seats', booking_ref: 'booking reference', amount: 'total paid' });
+    for (const secret of ['Avatar', 'WM4MCMW', 'F11', '105', '2026']) expect(JSON.stringify(l)).not.toContain(secret);
+    const k: Record<string, DomainKnowledge> = {}; absorb(k, l);
+    expect(readWithKnowledge(k['voxcinemas.example'], { from: 'noreply@voxcinemas.example', subject: 'Your booking is confirmed', text: VOX2 })).toMatchObject({
+      kind: 'event_ticket', event_name: 'The Testing Game', venue: 'VOX Cinemas Mall of the Emirates', event_start: '2027-01-04T21:45', seats: 'H3', booking_ref: 'QX7PL2A', amount: 52.5, event_kind: 'movie' });
+  });
+  it('the cross-check: a value the AI got wrong is not learned (only labels that re-read the mail to the same value)', () => {
+    const wrong = { ...AI, booking_ref: 'ZZZ999', amount: 999 };
+    const l = learnFrom(wrong, VOX1, 'VOX <noreply@voxcinemas.example>')!;
+    expect(l.anchors?.booking_ref).toBeUndefined();
+    expect(l.anchors?.amount).toBeUndefined();
+    expect(l.anchors?.event_name).toBe('movie');
+  });
+  it('a fund transaction learned once is read with no AI next time', () => {
+    const T1 = `Transaction Confirmation
+Scheme Name: Test Bluechip Fund - Direct Growth
+Folio No: 1234567/89
+Amount: Rs. 5,000.00
+NAV: 45.6789
+Units allotted: 109.461
+Transaction date: 10-Dec-2026`;
+    const T2 = T1.replace('5,000.00', '10,000.00').replace('45.6789', '46.0100').replace('109.461', '217.344').replace('10-Dec-2026', '10-Jan-2027');
+    const l = learnFrom({ kind: 'investment', confidence: 0.9, fund_scheme: 'Test Bluechip Fund - Direct Growth', folio: '1234567/89', amount: 5000, nav: 45.6789, units: 109.461, txn_date: '2026-12-10' }, T1, 'Test AMC <service@testamc.example>')!;
+    expect(l.anchors).toMatchObject({ fund_scheme: 'scheme name', units: 'units allotted', nav: 'nav', txn_date: 'transaction date' });
+    const k: Record<string, DomainKnowledge> = {}; absorb(k, l);
+    expect(readWithKnowledge(k['testamc.example'], { from: 'service@testamc.example', subject: 'Transaction', text: T2 })).toMatchObject({ kind: 'investment', fund_scheme: 'Test Bluechip Fund - Direct Growth', units: 217.344, nav: 46.01, amount: 10000, txn_date: '2027-01-10' });
   });
 });

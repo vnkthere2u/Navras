@@ -22,11 +22,21 @@ export function ContinueWithGoogle({ mb, label = 'Continue with Google' }: { mb:
   const toast = useStore(s => s.toast);
   const on = useGoogleEnabled(relay);
   const [busy, setBusy] = useState(false);
+  // Waiting for Google (opened in another window): said plainly, so nobody starts a second time.
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick(x => x + 1), 5000); return () => clearInterval(t); }, []);
+  const waiting = Date.now() - Number(sessionStorage.getItem('navras.gconnecting') ?? 0) < 3 * 60e3 && mb.connected?.via !== 'google';
   const go = async () => {
     if (!on) { if (GMAIL_CONNECT_URL) openOutside(gmailConnectUrl(mb.alias)); return; }
     setBusy(true);
     try { sessionStorage.setItem('navras.gconnecting', String(Date.now())); openOutside(await googleConnectLink(relay!, mb)); } catch (e: any) { toast(e?.message ?? 'Couldn’t start. Please try again.', 'err'); } finally { setBusy(false); }
   };
+  if (waiting && !busy) return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center gap-2 rounded-xl bg-[#F1EEE8] px-3.5 py-3 text-[13px] font-semibold"><Loader2 size={15} className="spin" /> Waiting for Google… finish there, then come back here</div>
+      <button className="text-left text-[12px] font-semibold text-[#6E675D] underline" onClick={() => { sessionStorage.removeItem('navras.gconnecting'); go(); }}>Start again</button>
+    </div>
+  );
   return <Button onClick={go} disabled={busy || on === undefined}>{busy ? <Loader2 size={16} className="spin" /> : <GoogleMark />} {label}</Button>;
 }
 
@@ -50,7 +60,7 @@ export function useGoogleConnection(mb: Mailbox, poll: boolean) {
         if (!cur || cur.via !== 'google' || cur.account !== next.account || cur.calendar !== next.calendar || cur.error !== next.error) {
           const first = cur?.via !== 'google';
           await update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m) { m.connected = next; m.setup = [...new Set([...(m.setup ?? []), 'connect'])]; } });
-          if (first) { useStore.getState().toast('Gmail connected. Recent bills are on their way.'); useStore.getState().syncAll(true).catch(() => {}); }
+          if (first) { sessionStorage.removeItem('navras.gconnecting'); useStore.getState().toast('Gmail connected. Reading the last 7 days now.'); useStore.getState().syncAll(true).catch(() => {}); }
         }
       } else if (cur?.via === 'google') {
         await update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m) m.connected = undefined; });
@@ -63,7 +73,8 @@ export function useGoogleConnection(mb: Mailbox, poll: boolean) {
     const t = poll ? setInterval(() => { if (connecting()) check(); }, 10000) : undefined;
     const vis = () => { if (!document.hidden) check(); };
     document.addEventListener('visibilitychange', vis);
-    return () => { stop = true; if (t) clearInterval(t); document.removeEventListener('visibilitychange', vis); };
+    window.addEventListener('focus', vis);
+    return () => { stop = true; if (t) clearInterval(t); document.removeEventListener('visibilitychange', vis); window.removeEventListener('focus', vis); };
   }, [on, relay, mb.id, poll]); // eslint-disable-line
 }
 

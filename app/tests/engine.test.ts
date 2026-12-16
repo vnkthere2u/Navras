@@ -27,20 +27,21 @@ describe('a card statement from a bank never seen before', () => {
     expect(r.autoCommit[0].entity).toMatchObject({ type: 'card', data: { institution: 'Citibank', last4: '4417', outstanding: 6787.6, minDue: 339.38, dueDate: '2026-12-25', statementDate: '2026-11-30', currency: 'AED', limit: 45000 } });
     expect(r.autoCommit[0].summary).toContain('••4417');
   });
-  it('an invented figure is thrown out; the statement is filed without it (never sent to Review)', async () => {
+  it('an invented figure is thrown out; the statement waits in Review with what was found and what is missing', async () => {
     const r = await ingestRawEmail(mail({ from: 'Citibank <estatements@citibank.ae>', subject: 'Your Citi Credit Card e-Statement', body: STATEMENT }), ctx({ ...CITI, total_due: 9999.99, due_date: '2026-12-28' }));
-    expect(r.items).toEqual([]);
-    expect(r.autoCommit).toHaveLength(1);
-    const d = r.autoCommit[0];
+    expect(r.autoCommit).toEqual([]);
+    expect(r.items).toHaveLength(1);
+    const d = r.items[0];
     expect(d.entity.data.outstanding).toBeUndefined();
     expect(d.missing).toEqual(['outstanding', 'dueDate']);
     expect(d.note).toMatch(/Couldn’t find the amount due or the due date/);
   });
   it('figures that don’t make sense together: the doubtful one is left out', async () => {
     const r = await ingestRawEmail(mail({ from: 'Citibank <estatements@citibank.ae>', subject: 'Statement', body: STATEMENT }), ctx({ ...CITI, total_due: 339.38, minimum_due: 6787.6 }));
-    expect(r.items).toEqual([]);
-    expect(r.autoCommit[0].entity.data.outstanding).toBe(339.38);
-    expect(r.autoCommit[0].entity.data.minDue).toBeUndefined();
+    expect(r.autoCommit).toEqual([]);
+    expect(r.items[0].entity.data.outstanding).toBe(339.38);
+    expect(r.items[0].entity.data.minDue).toBeUndefined();
+    expect(r.items[0].note).toMatch(/minimum due is more than the total due/);
   });
 });
 
@@ -50,7 +51,7 @@ describe('noise never reaches Review', () => {
     expect(r.items).toEqual([]);
     expect(r.autoCommit).toEqual([]);
     expect(r.ignored).toBe(1);
-    expect(r.ignoredItems?.[0].summary).toBe('Promotion: 0% instalments this weekend only!');
+    expect(r.ignoredItems?.[0].summary).toMatch(/: 0% instalments this weekend only!$/);   // filed away (here without even asking the engine)
   });
   it('…even from a sender you track (their bills still come through)', async () => {
     const r = await ingestRawEmail(mail({ from: 'Shop <news@shop.example>', subject: 'Your weekly picks', body: 'New arrivals this week.' }), ctx({ kind: 'promotion', confidence: 0.9 }, { senders: [{ sender: 'shop.example', decision: 'track' }] }));
@@ -278,5 +279,20 @@ describe('streamlined: nothing to sort by hand', () => {
     expect(r.items).toEqual([]);
     expect(r.autoCommit).toEqual([]);          // the basic reader's guess ("Club subscription") is not trusted over the engine
     expect(r.ignored).toBe(1);
+  });
+});
+
+describe('AI only when needed', () => {
+  it('mail with no sign of anything to track never reaches the engine', async () => {
+    let calls = 0;
+    const r = await ingestRawEmail(mail({ from: 'Weekly Digest <hello@digest.example>', subject: 'Five reads for your weekend', body: 'Our favourite stories this week, picked for you. Enjoy!' }), ctx({ kind: 'newsletter', confidence: 0.9 }, { read: async () => { calls++; return { kind: 'newsletter', confidence: 0.9 }; } }));
+    expect(calls).toBe(0);
+    expect(r.items).toEqual([]);
+    expect(r.ignored).toBe(1);
+  });
+  it('a bill does reach the engine', async () => {
+    let calls = 0;
+    await ingestRawEmail(mail({ from: 'Test Telecom <billing@telecom.example>', subject: 'Your bill is ready', body: 'Amount due AED 230.00 by 25 Dec 2026.' }), ctx(undefined, { read: async () => { calls++; return { kind: 'bill', confidence: 0.9, amount: 230, due_date: '2026-12-25' }; } }));
+    expect(calls).toBe(1);
   });
 });

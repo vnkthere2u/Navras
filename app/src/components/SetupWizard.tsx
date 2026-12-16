@@ -210,7 +210,7 @@ export function MailboxWizard({ mb, ignored }: { mb: Mailbox; ignored: string[] 
         actions: <Button variant="secondary" onClick={() => openInBrowser('https://mail.google.com/mail/u/0/#settings/filters', ios)}><ExternalLink size={15} /> Open Gmail settings</Button>
       } as WStep] : []),
       { ...testStep, body: <>
-        <p>Bills and receipts from the last 30 days are on their way now; new ones follow every 5 minutes. This step ticks itself when the first one arrives.</p>
+        <p>Bills and receipts from the last 7 days are being read now; new ones come in as they arrive. This step ticks itself when the first one is in.</p>
       </> }
     ];
   } else if (mb.provider === 'gmail') {

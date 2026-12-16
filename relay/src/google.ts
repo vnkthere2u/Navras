@@ -108,7 +108,7 @@ export async function callback(env: GoogleEnv, url: URL): Promise<Response> {
   await env.ALIASES.put(`gconn:${tk.alias}`, JSON.stringify(conn));
   await addToIndex(env, tk.alias);
   const back = `${APP}/?gmail=connected&to=${encodeURIComponent(tk.alias + '@navras.org')}&account=${encodeURIComponent(email)}${scopes.includes(CAL_SCOPE) ? '&calendar=1' : ''}`;
-  return page('Connected ✓', `<b>${esc(email)}</b> is connected. Your recent bills and statements arrive in Navras in a minute or two${scopes.includes(CAL_SCOPE) ? ', with your calendar' : ''}.`, back, true);
+  return page('Connected ✓', `<b>${esc(email)}</b> is connected. You can close this page and go back to the Navras app: your recent bills and statements come in there${scopes.includes(CAL_SCOPE) ? ', with your calendar' : ''}.`, back, true);
 }
 
 export async function status(env: GoogleEnv, alias: string) {
@@ -144,8 +144,12 @@ function emailOf(idToken?: string): string | undefined {
 }
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 
-function page(title: string, body: string, back = `${APP}/`, auto = false): Response {
-  return new Response(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Navras</title>${auto ? `<meta http-equiv="refresh" content="2;url=${esc(back)}">` : ''}
+function page(title: string, body: string, back = `${APP}/`, done = false): Response {
+  // Done: this window was opened by the app for Google's sign-in. It closes itself, so the person is
+  // back in the app (which sees the connection). It never loads the app inside this browser window
+  // (on a phone that is a separate browser without the person's Navras: it looked like "not linked").
+  const close = done ? `<script>setTimeout(function(){try{window.close()}catch(e){}},1500)</script>` : '';
+  return new Response(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Navras</title>${close}
 <style>body{margin:0;font-family:-apple-system,system-ui,Segoe UI,Roboto,sans-serif;background:#F6F1EC;color:#191714;display:grid;place-items:center;min-height:100vh}.c{max-width:380px;margin:24px;background:#fff;border-radius:24px;padding:28px;box-shadow:0 18px 40px -30px rgba(60,40,20,.6)}h1{font-size:22px;margin:0 0 10px}p{font-size:15px;line-height:1.5;color:#4a433b}a{display:block;margin-top:18px;text-align:center;background:#191714;color:#fff;text-decoration:none;border-radius:14px;padding:13px;font-weight:700}</style></head>
 <body><div class="c"><h1>${esc(title)}</h1><p>${body}</p><a href="${esc(back)}">Back to Navras</a></div></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } });
 }

@@ -13,16 +13,18 @@ function fakeR2() {
 const item = { v: 1, domain: 'testbank.example', sender: 'estatements@testbank.example', kind: 'card_statement', company: 'Testbank UAE', anchors: { total_due: 'total amount due', due_date: 'payment due date' } };
 
 describe('shared formats', () => {
-  it('one person: kept, not published; a second person: published', async () => {
+  it('a format (already cross-checked on the phone) is published at once; more phones rank it', async () => {
     const env = fakeR2();
-    await share(env, 'alias1', { items: [item, item] });
-    const b = [...env.m.keys()].find(k => k.startsWith('know/b/'));
-    expect(b).toBeUndefined();
-    await share(env, 'alias2', { items: [item] });
+    await share(env, 'alias1', { items: [item] });
     const key = [...env.m.keys()].find(k => k.startsWith('know/b/'))!;
-    const pub = JSON.parse(env.m.get(key)!);
-    expect(pub.domains['testbank.example'].tpl.card_statement).toEqual({ company: 'Testbank UAE', anchors: { total_due: 'total amount due', due_date: 'payment due date' } });
-    expect(pub.domains['testbank.example'].senders['estatements@testbank.example'].card_statement).toBe(2);
+    let pub = JSON.parse(env.m.get(key)!);
+    expect(pub.v).toBe(2);
+    expect(pub.domains['testbank.example'].tpl.card_statement).toEqual({ company: 'Testbank UAE', anchors: { total_due: ['total amount due'], due_date: ['payment due date'] } });
+    await share(env, 'alias2', { items: [{ ...item, anchors: { total_due: 'total due' } }] });
+    await share(env, 'alias3', { items: [{ ...item, anchors: { total_due: 'total due' } }] });
+    pub = JSON.parse(env.m.get(key)!);
+    expect(pub.domains['testbank.example'].tpl.card_statement.anchors.total_due).toEqual(['total due', 'total amount due']);
+    expect(pub.domains['testbank.example'].senders['estatements@testbank.example'].card_statement).toBe(3);
     const r = await bucket(env, key.slice(7, 9));
     expect((await r.json() as any).domains['testbank.example']).toBeTruthy();
   });

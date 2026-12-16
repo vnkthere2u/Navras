@@ -15,7 +15,7 @@ import { fxFromRates, fmtMoney } from './money';
 import { shortDate } from './format';
 import { applyCalendar, localParts, type CalendarChange } from './calendar';
 import { ensureEraseKeys, eraseOnServer, stopPhoneAlerts } from './erase';
-import { readWithKnowledge, merged, absorb, type Learned } from './knowledge';
+import { readWithKnowledge, merged, absorb, learnFrom, fromEntity, type Learned } from './knowledge';
 import { sharedKnowledge, shareLearned } from './knowclient';
 import { googlePass, listNew, fetchRaw, calendarRaw, BACKFILL_DAYS } from './googlemail';
 import { relayEngine, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
@@ -890,6 +890,14 @@ export const useStore = create<State>((set, get) => ({
       }
       const dom = senderDomain(p.source.sender);
       if (decision !== 'ignore' && p.entity.type !== 'locked') commit(d, p);
+      // What you kept (with your corrections) teaches the format, under the same rule as the engine:
+      // only labels that read your values back from this very mail are learned.
+      if (decision !== 'ignore' && p.docText && p.source.channel === 'email') {
+        const er = fromEntity(p.entity.type, p.entity.data);
+        const l = er ? learnFrom(er, p.docText, p.source.sender, p.source.subject ?? '') : undefined;
+        const mb = d.mailboxes.find(m => m.id === p.source.mailboxId);
+        if (l?.anchors) { absorb((d.learned ??= {}), l); if (mb?.relayToken && d.settings.relayUrl) shareLearned(d.settings.relayUrl, mb.alias, mb.relayToken, l); }
+      }
       if (decision === 'ignore') parkIgnored(d, [p]);
       // Personal mailboxes (your own Gmail forwarding a ticket, a friend's mail) never get a
       // sender-wide rule: the choice applies to this item only.

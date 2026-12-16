@@ -19,7 +19,7 @@ import { readPasswordRule, ruleCandidates } from './pwrule';
 import { parseInvestmentStatement, parseInvestmentEmail, type ParsedHolding } from './invest';
 import { parseIcs, birthdayName } from './ics';
 import { parseCalendar, type ParsedCalendar } from '../calendar';
-import { learnFrom, type Learned } from '../knowledge';
+import { learnFrom, TRANSACTIONAL, type Learned } from '../knowledge';
 import { type EngineReader, type EngineResult, EngineBusy, NOISE, NOISE_LABEL, checkResult, requiredFor, reasonText } from '../engine';
 import { fmtMoney, senderCurrency } from '../money';
 import { parseVcf } from './vcf';
@@ -292,7 +292,9 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   //     formats (flight/train tickets, fund statements, calendar) keep the final word.
   let engineAuto: boolean | undefined;
   let engineKind: string | undefined;
-  const strong = drafts.some(d => (d.entity.type === 'trip' && d.entity.data.legs?.length) || d.entity.type === 'holding');
+  // Navras's own readers are exact for these: no AI needed (a booked flight/train with its legs, a fund
+  // statement or confirmation, an order update with its order number).
+  const strong = drafts.some(d => (d.entity.type === 'trip' && d.entity.data.legs?.length) || d.entity.type === 'holding' || (d.entity.type === 'order' && d.entity.data.orderId && !(d.missing?.length)));
   if (ctx.read && !strong && !drafts.some(d => d.locked) && !laterCal) {
     const body = (m.text.length > 200 || !m.html ? m.text : htmlToText(m.html)) + linksOf(m.html);
     const files = m.attachments.filter(a => !/\.(ics|vcs)$/i.test(a.filename) && !/calendar/i.test(a.mimeType));
@@ -300,6 +302,15 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     // the format it found is learned for next time.
     const allText = [m.subject, body, ...pdfTexts].join('\n');
     const known = ctx.knowledge ? await ctx.knowledge({ from: m.from, subject: m.subject, text: allText }).catch(() => undefined) : undefined;
+    // Not worth the engine: no sign of a bill, statement, receipt, booking, order or fund transaction
+    // anywhere in it, no PDF, and nothing the readers recognised. Filed away (restorable), no AI used.
+    const docs = m.attachments.some(a => /pdf/i.test(a.mimeType) || /\.pdf$/i.test(a.filename) || (/^image\//i.test(a.mimeType) && !a.contentId));   // documents, ID photos (not inline logos)
+    const worth = known || drafts.length || pdfTexts.length || docs || TRANSACTIONAL.test(`${m.subject}\n${allText.slice(0, 4000)}`);
+    if (!worth) {
+      res.ignored++;
+      (res.ignoredItems ??= []).push({ id: randomId(), source, section: 'notes', summary: `Nothing to track: ${m.subject || '(no subject)'}`, confidence: 0.8, entity: { type: 'note', data: { title: m.subject || 'Email', body: '' } }, note: 'Filed away automatically' });
+      return;
+    }
     const er = known ?? await ctx.read({
       from: m.from, subject: m.subject, date: m.date, text: body,
       attachments: files.map(a => ({ name: a.filename || a.mimeType, text: pdfNamed.find(p => p.name === a.filename)?.text ?? '' })),
@@ -358,9 +369,13 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     const sure = (d: PendingItem) => confirmedBooking(d) || d.entity.type === 'holding' || (d.entity.type === 'trip' && !!d.entity.data.legs?.length)
       || ((engineKind === 'insurance' || engineKind === 'loan') && d.entity.type === 'bill' && d.confidence >= 0.6)   // premium / EMI due
       || (engineKind === 'event_ticket' && d.entity.type === 'ticket') || (engineKind === 'travel' && d.entity.type === 'trip' && !!(d.entity.data.from && d.entity.data.to));
-    const keep = open.filter(d => !unknown(d) && (engineAuto !== undefined || sure(d) || (!engineKind && d.confidence >= 0.6)));
+    // Complete readings are filed; a reading the engine couldn't complete waits in Review with what was
+    // found and what is missing (its suggestions), for you to finish or ignore.
+    const keep = open.filter(d => !unknown(d) && (engineAuto === true || sure(d) || (!engineKind && d.confidence >= 0.6)));
+    const ask = engineAuto === false ? open.filter(d => !unknown(d) && !keep.includes(d)) : [];
     res.autoCommit.push(...keep);
-    const away = open.filter(d => !keep.includes(d));
+    res.items.push(...ask);
+    const away = open.filter(d => !keep.includes(d) && !ask.includes(d));
     if (away.length) { res.ignored++; (res.ignoredItems ??= []).push(...away.map(d => ({ ...d, summary: unknown(d) ? `Nothing to track: ${m.subject || '(no subject)'}` : d.summary, note: 'Filed away automatically' }))); }
     return;
   }
