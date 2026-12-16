@@ -10,7 +10,7 @@
 
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { senderKey, ALWAYS_PING } from './sender';
-import { readWithEngine } from './engine';
+import { MODELS, readWithEngine } from './engine';
 import * as G from './google';
 import * as K from './knowledge';
 import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
@@ -30,6 +30,7 @@ export interface Env {
   ALERT_MAILER?: SendEmail;
   AI?: Ai;
   ENGINE_DAILY_PER_ADDRESS?: string;
+  ENGINE_DEFAULT?: string;          // "deep" (24B) or "fast" (8B)
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   TOKEN_KEY?: string;
@@ -401,7 +402,10 @@ export default {
       if (!body || typeof body.text !== 'string') return json({ error: 'bad_request' }, 400);
       const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 6).map((a: any) => ({ name: String(a?.name ?? ''), text: typeof a?.text === 'string' ? a.text : '' })) : [];
       let result;
-      try { result = await readWithEngine(env.AI, { from: body.from, subject: body.subject, date: body.date, text: body.text, attachments, hint: typeof body.hint === 'string' ? body.hint : undefined }); }
+      // Which model reads: ENGINE_DEFAULT ('deep' until the side-by-side test says 'fast' reads as well);
+      // a request may ask for one by name (used by that test).
+      const pick = body.model === 'fast' || body.model === 'deep' ? body.model : (env.ENGINE_DEFAULT === 'fast' ? 'fast' : 'deep');
+      try { result = await readWithEngine(env.AI, { from: body.from, subject: body.subject, date: body.date, text: body.text, attachments, hint: typeof body.hint === 'string' ? body.hint : undefined }, MODELS[pick]); }
       catch (e: any) {
         const msg = String(e?.message ?? e);
         // Out of today's capacity (or overloaded): the phone keeps the mail waiting and asks again later.

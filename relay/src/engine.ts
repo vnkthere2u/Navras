@@ -4,6 +4,9 @@
 // against the text before anything is filed.
 
 export const ENGINE_MODEL = '@cf/mistralai/mistral-small-3.1-24b-instruct';
+/** About a fifth of the cost per mail; used once the side-by-side test shows it reads as well. */
+export const FAST_MODEL = '@cf/meta/llama-3.1-8b-instruct-fp8-fast';
+export const MODELS = { deep: ENGINE_MODEL, fast: FAST_MODEL } as const;
 const MAX_INPUT = 16000;           // characters of mail text sent to the model
 
 export const KINDS = ['card_statement', 'bill', 'subscription', 'payment_receipt', 'order', 'event_ticket', 'travel', 'investment', 'insurance', 'loan', 'bank_statement',
@@ -95,9 +98,9 @@ export function clean(o: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-export async function readWithEngine(ai: Ai, inp: ReadInput): Promise<Record<string, unknown> | undefined> {
+export async function readWithEngine(ai: Ai, inp: ReadInput, model: string = ENGINE_MODEL): Promise<Record<string, unknown> | undefined> {
   const run = async (temperature: number) => {
-    const r: any = await ai.run(ENGINE_MODEL as any, { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: buildPrompt(inp) }], max_tokens: 900, temperature } as any);
+    const r: any = await ai.run(model as any, { messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: buildPrompt(inp) }], max_tokens: 900, temperature } as any);
     const text = typeof r?.response === 'string' ? r.response : r?.choices?.[0]?.message?.content ?? (typeof r?.response === 'object' ? JSON.stringify(r.response) : '');
     return parseReply(String(text ?? ''));
   };
