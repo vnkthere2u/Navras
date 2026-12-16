@@ -398,6 +398,16 @@ export default {
       if (!body) return json({ error: 'unavailable' }, 503);
       return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300', ...cors } });
     }
+    // GET /v1/diag/static — the deploy checks static.<domain> serves app files (with CORS) before using it.
+    if (parts[1] === 'diag' && parts[2] === 'static' && req.method === 'GET') {
+      try {
+        const f = url.searchParams.get('f') ?? 'probe.txt';
+        if (!/^(probe\.txt|assets\/[\w.-]+\.(js|css|woff2))$/.test(f)) return json({ error: 'bad_path' }, 400);
+        const r = await fetch(`https://static.${env.MAIL_DOMAIN}/${f}`, { headers: { origin: `https://${env.MAIL_DOMAIN}` }, cf: { cacheTtl: 0 } } as any);
+        return json({ status: r.status, cors: r.headers.get('access-control-allow-origin'), type: r.headers.get('content-type'), body: (await r.text()).slice(0, 20) });
+      } catch (e: any) { return json({ status: 0, error: String(e?.message ?? e).slice(0, 120) }); }
+    }
+
     // Navras Knowledge (see knowledge.ts): company formats shared by phones (labels only), published at 2+ people.
     if (parts[1] === 'knowledge') {
       if (parts[2] === 'share' && parts[3] && req.method === 'POST') {

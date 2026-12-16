@@ -13,7 +13,7 @@
 //   6. smoke-tests the live relay
 
 import { execSync } from 'node:child_process';
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -113,7 +113,34 @@ const run = (cmd, cwd, env = {}) =>
   // One-tap Gmail: the Apps Script web app's URL (gmail-connect/url.txt, or GMAIL_CONNECT_URL).
   const connectFile = join(ROOT, 'gmail-connect', 'url.txt');
   const GMAIL_CONNECT = (process.env.GMAIL_CONNECT_URL ?? (existsSync(connectFile) ? readFileSync(connectFile, 'utf8') : '')).trim();
-  run('npm run build', join(ROOT, 'app'), { VITE_RELAY_URL: RELAY_PUBLIC, VITE_MAIL_DOMAIN: DOMAIN, VITE_GMAIL_CONNECT_URL: GMAIL_CONNECT });
+  // App files from static.<domain> only once it is proven to serve them (certificate issued, CORS):
+  // the relay fetches a probe file there. Otherwise everything keeps loading from the main address.
+  let STATIC_ORIGIN = '';
+  try {
+    await cf(`/accounts/${account.id}/r2/buckets/navras-static/objects/probe.txt`, { method: 'PUT', body: 'navras-static-ok', headers: { 'content-type': 'text/plain' } });
+    const d = await (await fetch(`${RELAY_PUBLIC}/v1/diag/static`)).json();
+    if (d.status === 200 && d.body === 'navras-static-ok' && d.cors && d.cors !== 'null') STATIC_ORIGIN = `https://static.${DOMAIN}`;
+    ok(STATIC_ORIGIN ? `App files served from ${STATIC_ORIGIN}` : `static.${DOMAIN} not ready yet (${d.status} ${d.error ?? ''}): app files stay on ${DOMAIN}`);
+  } catch (e) { ok(`static.${DOMAIN} check failed (${e.message}): app files stay on ${DOMAIN}`); }
+  run('npm run build', join(ROOT, 'app'), { VITE_RELAY_URL: RELAY_PUBLIC, VITE_MAIL_DOMAIN: DOMAIN, VITE_GMAIL_CONNECT_URL: GMAIL_CONNECT, ...(STATIC_ORIGIN ? { VITE_STATIC_ORIGIN: STATIC_ORIGIN } : {}) });
+  // App files go to the navras-static R2 bucket (served at static.<domain>, free and uncounted).
+  // Names carry a content hash, so only new files are uploaded; old ones stay for phones mid-update.
+  if (STATIC_ORIGIN) {
+    const TYPES = { '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml' };
+    const have = new Set();
+    let cursor;
+    do { const l = await cf(`/accounts/${account.id}/r2/buckets/navras-static/objects?per_page=1000${cursor ? `&cursor=${cursor}` : ''}`).catch(() => []); for (const o of (Array.isArray(l) ? l : l.objects ?? [])) have.add(o.key); cursor = undefined; } while (cursor);
+    const dir = join(ROOT, 'app', 'dist', 'assets');
+    let n = 0;
+    for (const f of readdirSync(dir)) {
+      const key = `assets/${f}`;
+      if (have.has(key)) continue;
+      const type = TYPES[f.slice(f.lastIndexOf('.'))] ?? 'application/octet-stream';
+      await cf(`/accounts/${account.id}/r2/buckets/navras-static/objects/${encodeURIComponent(key)}`, { method: 'PUT', body: readFileSync(join(dir, f)), headers: { 'content-type': type } });
+      n++;
+    }
+    ok(`${n} new app file(s) on ${STATIC_ORIGIN}`);
+  }
   ok(GMAIL_CONNECT ? 'One-tap Gmail connect is on' : 'One-tap Gmail connect is off (no gmail-connect/url.txt yet)');
   run('node build.mjs', join(ROOT, 'web'));
   const webToml = join(ROOT, 'web', 'wrangler.toml');

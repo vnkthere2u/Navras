@@ -3,7 +3,14 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+// App files (scripts, styles, fonts) are served from static.navras.org (Cloudflare R2: free, and not
+// counted against the Workers request allowance). index.html, the service worker and the PDF reader's
+// worker stay on navras.org (a page's workers must come from its own address).
+const STATIC = process.env.VITE_STATIC_ORIGIN?.replace(/\/$/, '');
+const offsite = (f: string) => !!STATIC && f.startsWith('assets/') && !/worker/i.test(f);
+
 export default defineConfig({
+  experimental: { renderBuiltUrl: (filename: string) => (offsite(filename) ? `${STATIC}/${filename}` : undefined) },
   define: { __APP_VERSION__: JSON.stringify(new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC') },
   plugins: [
     react(),
@@ -13,7 +20,11 @@ export default defineConfig({
       srcDir: 'src',
       filename: 'sw.ts',
       registerType: 'prompt',   // reloads are handled in src/lib/update.ts at a safe moment
-      injectManifest: { maximumFileSizeToCacheInBytes: 6 * 1024 * 1024 },
+      injectManifest: {
+        maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        // The offline copy is fetched from where the page loads it.
+        manifestTransforms: [async (entries: any[]) => ({ manifest: entries.map(e => (offsite(e.url) ? { ...e, url: `${STATIC}/${e.url}` } : e)), warnings: [] })]
+      },
       manifest: {
         name: 'Navras',
         short_name: 'Navras',
