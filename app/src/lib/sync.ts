@@ -9,7 +9,7 @@
 
 import { get, set, del } from 'idb-keyval';
 import { sealJson, openJson } from './crypto';
-import { loadBlob, saveBlob, hasBlob } from './vault';
+import { loadBlob, saveBlob, hasBlob, itemCount } from './vault';
 import { bytesToB64, b64ToBytes } from './sharelink';
 import type { VaultData } from './types';
 
@@ -21,7 +21,6 @@ const BASE_KEY = 'navras.sync.base';
 
 type Obj = Record<string, unknown>;
 const J = (v: unknown) => JSON.stringify(v ?? null);
-const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 
 export function syncedPart(v: VaultData): Obj {
   const out: Obj = { ...v };
@@ -29,42 +28,8 @@ export function syncedPart(v: VaultData): Obj {
   return out;
 }
 
-// ---------- three-way merge ----------
-const keyOf = (x: unknown): string => (isObj(x) ? (typeof x.id === 'string' ? `id:${x.id}` : typeof x.date === 'string' ? `d:${x.date}` : `j:${J(x)}`) : `v:${J(x)}`);
-
-function mergeArray(b: unknown[], l: unknown[], r: unknown[]): unknown[] {
-  const B = new Map(b.map(x => [keyOf(x), x])), L = new Map(l.map(x => [keyOf(x), x])), R = new Map(r.map(x => [keyOf(x), x]));
-  const order = [...L.keys(), ...[...R.keys()].filter(k => !L.has(k))];
-  const out: unknown[] = [];
-  for (const k of order) {
-    const bv = B.get(k), lv = L.get(k), rv = R.get(k);
-    if (lv === undefined) { if (bv !== undefined && J(rv) === J(bv)) continue; out.push(rv); continue; }   // deleted here (unless edited there)
-    if (rv === undefined) { if (bv !== undefined && J(lv) === J(bv)) continue; out.push(lv); continue; }   // deleted there (unless edited here)
-    out.push(merge3(bv, lv, rv));
-  }
-  return out;
-}
-
-export function merge3(b: unknown, l: unknown, r: unknown): unknown {
-  const sl = J(l), sr = J(r);
-  if (sl === sr) return l;
-  const sb = J(b);
-  if (sl === sb) return r;
-  if (sr === sb) return l;
-  if (Array.isArray(l) && Array.isArray(r)) return mergeArray(Array.isArray(b) ? b : [], l, r);
-  if (isObj(l) && isObj(r)) {
-    const bo = isObj(b) ? b : {};
-    const out: Obj = {};
-    for (const k of new Set([...Object.keys(l), ...Object.keys(r)])) {
-      if (!(k in l) && k in bo && J(r[k]) === J(bo[k])) continue;
-      if (!(k in r) && k in bo && J(l[k]) === J(bo[k])) continue;
-      const v = merge3(bo[k], l[k], r[k]);
-      if (v !== undefined) out[k] = v;
-    }
-    return out;
-  }
-  return l; // both changed the same value: this device wins
-}
+import { merge3 } from './merge';
+export { merge3 };
 
 // ---------- encryption with the space key ----------
 const importKey = (k: string) => crypto.subtle.importKey('raw', b64ToBytes(k), 'AES-GCM', false, ['encrypt', 'decrypt']);
@@ -143,7 +108,10 @@ export async function syncOnce(relay: string, dek: CryptoKey, local: VaultData):
     else throw new Error(`Sync failed (${r.status})`);
 
     const mine = syncedPart(local);
-    const merged = (remote ? merge3(base, mine, remote) : mine) as Obj;
+    let merged = (remote ? merge3(base, mine, remote) : mine) as Obj;
+    // Never let one device wipe the others: if this round would remove more than half of what the
+    // linked copy holds, deletions are not passed on and the other devices' copy fills this one back.
+    if (remote && itemCount(remote as any) >= 10 && itemCount(merged as any) < itemCount(remote as any) * 0.5) merged = merge3({}, mine, remote) as Obj;
     if (J(merged) !== J(remote)) {
       const body = await seal(c.key, new TextEncoder().encode(J(merged)));
       const put = await api(relay, c, '/vault', { method: 'PUT', body, headers: remoteRev ? { 'x-base-rev': remoteRev } : {} });

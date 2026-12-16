@@ -8,6 +8,7 @@ import { repairDuplicates } from './holdings';
 import { get, set, del, keys } from 'idb-keyval';
 import { createVaultKey, unlockVaultKey, rewrapVaultKey, sealJson, openJson, type VaultEnvelope } from './crypto';
 import type { VaultData } from './types';
+import { merge3 } from './merge';
 
 const KEY = 'navras.vault.v1';
 
@@ -31,7 +32,8 @@ export async function createVault(passcode: string, data: VaultData): Promise<Cr
   const sealed = await sealJson(dek, data);
   const old = (await get(KEY)) as (VaultEnvelope & { items?: number }) | undefined;
   if (old?.ct) await keepRestorePoint(old, 'drop');   // never replace a vault without keeping it
-  await set(KEY, { ...header, ...sealed, items: itemCount(data) });
+  await set(KEY, { ...header, ...sealed, items: itemCount(data), rev: 1 });
+  mine = { rev: 1, json: JSON.stringify(data) };
   return dek;
 }
 
@@ -40,14 +42,20 @@ export async function unlockVault(passcode: string): Promise<{ dek: CryptoKey; d
   if (!env) throw new Error('No vault');
   const dek = await unlockVaultKey(passcode, env); // throws on wrong passcode (GCM auth failure)
   const data = await openJson<VaultData>(dek, env.iv, env.ct);
-  return { dek, data: normalise(data) };
+  const v = normalise(data);
+  // A one-time repair changed something: the copy from before it is kept as a restore point.
+  if ((v.migrations ?? []).length !== (data.migrations ?? []).length && (data.migrations ?? []).length) await keepRestorePoint(env, 'drop').catch(() => {});
+  remember(env, v);
+  return { dek, data: v };
 }
 
 /** Same as unlockVault, with the data key kept from a moment ago (see grace below). */
 export async function openVaultWithKey(dek: CryptoKey): Promise<VaultData> {
   const env = (await get(KEY)) as VaultEnvelope | undefined;
   if (!env) throw new Error('No vault');
-  return normalise(await openJson<VaultData>(dek, env.iv, env.ct));
+  const v = normalise(await openJson<VaultData>(dek, env.iv, env.ct));
+  remember(env, v);
+  return v;
 }
 
 /** Fill defaults and run one-time data repairs (each runs once per vault). */
@@ -227,6 +235,7 @@ export async function useRestorePoint(at: string): Promise<void> {
   const cur = (await get(KEY)) as (VaultEnvelope & { items?: number }) | undefined;
   if (cur) await keepRestorePoint(cur, 'drop');      // the current state can be gone back to as well
   await set(KEY, p.env);
+  mine = undefined;
 }
 async function keepRestorePoint(env: VaultEnvelope & { items?: number }, reason: RestorePoint['reason']) {
   const all = await listRestorePoints();
@@ -236,18 +245,40 @@ async function keepRestorePoint(env: VaultEnvelope & { items?: number }, reason:
   await set(RESTORE, all.filter(p => daily.includes(p) || drops.includes(p)));
 }
 
-export async function saveVault(dek: CryptoKey, data: VaultData): Promise<void> {
-  const env = (await get(KEY)) as VaultEnvelope & { items?: number };
+// What this copy of the app last read or wrote. If the stored vault has moved on since (Navras open
+// in a second tab or window saved in between), the two are merged instead of one overwriting the other.
+let mine: { rev: number; json: string } | undefined;
+function remember(env: { rev?: number }, data: VaultData) { mine = { rev: env.rev ?? 0, json: JSON.stringify(data) }; }
+export const forgetVaultState = () => { mine = undefined; };
+
+/** Seals and stores the data. Returns what was stored: the data itself, or a merge with a newer copy
+ *  saved by another window meanwhile (the caller shows that). Saves from all windows run one at a time. */
+export async function saveVault(dek: CryptoKey, data: VaultData): Promise<VaultData> {
+  const run = () => saveVaultNow(dek, data);
+  const locks = (globalThis.navigator as any)?.locks;
+  return locks?.request ? locks.request('navras-vault-save', run) : run();
+}
+async function saveVaultNow(dek: CryptoKey, data: VaultData): Promise<VaultData> {
+  const env = (await get(KEY)) as VaultEnvelope & { items?: number; rev?: number };
+  if (env?.ct && mine && (env.rev ?? 0) !== mine.rev) {
+    const theirs = await openJson<VaultData>(dek, env.iv, env.ct).catch(() => undefined);
+    if (theirs) data = merge3(JSON.parse(mine.json), data, theirs) as VaultData;
+  }
   const items = itemCount(data);
   if (env?.ct) {
     const before = env.items ?? 0;
     const today = new Date().toISOString().slice(0, 10);
-    const last = (await listRestorePoints()).find(p => p.reason === 'daily');
-    if (before >= 10 && items < before * 0.5) await keepRestorePoint(env, 'drop');
-    else if (last?.at.slice(0, 10) !== today) await keepRestorePoint(env, 'daily');
+    try {
+      const last = (await listRestorePoints()).find(p => p.reason === 'daily');
+      if (before >= 10 && items < before * 0.5) await keepRestorePoint(env, 'drop');
+      else if (last?.at.slice(0, 10) !== today) await keepRestorePoint(env, 'daily');
+    } catch { /* storage full: the save itself matters more than an extra copy */ }
   }
   const sealed = await sealJson(dek, data);
-  await set(KEY, { ...env, ...sealed, items });
+  const rev = (env?.rev ?? 0) + 1;
+  await set(KEY, { ...env, ...sealed, items, rev });
+  mine = { rev, json: JSON.stringify(data) };
+  return data;
 }
 
 /** Encrypted backup file — still requires the passcode to open. */
@@ -262,6 +293,7 @@ export async function importVaultFile(text: string): Promise<void> {
   const cur = (await get(KEY)) as (VaultEnvelope & { items?: number }) | undefined;
   if (cur?.ct) await keepRestorePoint(cur, 'drop');
   await set(KEY, parsed.envelope);
+  mine = undefined;
 }
 
 export async function wipeVault(): Promise<void> {

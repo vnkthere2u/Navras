@@ -219,6 +219,7 @@ export default {
       const alias = decodeURIComponent(parts[2]).split('@')[0].toLowerCase();
       if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
       await deleteAllForAlias(env, alias);
+      await G.disconnect(env as any, alias).catch(() => {});     // an inbox removed stops its Gmail collection too
       await env.ALIASES.delete(`alias:${alias}`);
       await env.BLOBS.delete(`aliasstat/${alias}`);
       return json({ ok: true });
@@ -431,12 +432,13 @@ export default {
       // Continue with Google: new mail and calendar changes, sealed to the phone like forwarded mail.
       await G.collectAll(env, controller.scheduledTime, async (alias, raw, quiet) => {
         const rec = await env.ALIASES.get<AliasRecord>(`alias:${alias}`, 'json');
-        if (!rec || (await overLimit(env))) return;
+        if (!rec || (await overLimit(env))) return false;       // not delivered: stays in Gmail's queue for next time
         const from = G.fromOf(raw);
         const sealed = await sealToPublicKey(rec.pub, raw);
         await env.BLOBS.put(`inbox/${alias}/${Date.now()}-${randomAlias(6)}`, JSON.stringify(sealed), { httpMetadata: { contentType: 'application/json' } });
         await aliasStat(env, alias, {});
         if (!quiet) await notifyWatchers(env, alias, { key: from }).catch(() => 0);
+        return true;
       }).catch(() => {});
       return;
     }

@@ -182,7 +182,7 @@ const b64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(
 const slot = (alias: string, every: number) => { let h = 0; for (const ch of alias) h = (h * 31 + ch.charCodeAt(0)) | 0; return Math.abs(h) % every; };
 
 /** Every minute: each connected address is looked at every 5 minutes (spread over the minutes). */
-export async function collectAll(env: GoogleEnv, now: number, deliver: (alias: string, raw: Uint8Array, quiet: boolean) => Promise<void>) {
+export async function collectAll(env: GoogleEnv, now: number, deliver: (alias: string, raw: Uint8Array, quiet: boolean) => Promise<boolean>) {
   if (!enabled(env)) return;
   const minute = Math.floor(now / 60000);
   const idx = (await env.ALIASES.get<string[]>('gconn:index', 'json')) ?? [];
@@ -203,11 +203,12 @@ export async function collectAll(env: GoogleEnv, now: number, deliver: (alias: s
   }
 }
 
-async function collectMail(env: GoogleEnv, c: Conn, at: string, deliver: (alias: string, raw: Uint8Array, quiet: boolean) => Promise<void>): Promise<number> {
+async function collectMail(env: GoogleEnv, c: Conn, at: string, deliver: (alias: string, raw: Uint8Array, quiet: boolean) => Promise<boolean>): Promise<number> {
   const h = { authorization: `Bearer ${at}` };
   const seen = new Set(c.done);
   const ids: string[] = [];
   const startedAt = Math.floor(Date.now() / 1000);
+  let truncated = false;
   for (const q of QUERIES) {
     let page: string | undefined;
     do {
@@ -221,26 +222,32 @@ async function collectMail(env: GoogleEnv, c: Conn, at: string, deliver: (alias:
       for (const m of j.messages ?? []) if (!seen.has(m.id) && !ids.includes(m.id)) ids.push(m.id);
       page = j.nextPageToken;
     } while (page && ids.length < 300);
+    if (page) truncated = true;          // more older mail than listed: don't move the start date past it
   }
   ids.reverse();       // oldest first, so a long catch-up arrives in order across runs
   let sent = 0, finished = true;
   for (const id of ids) {
     if (sent >= MAX_PER_RUN) { finished = false; break; }
     const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/messages/${id}?format=raw`, { headers: h });
-    if (r.ok) {
-      const raw = b64url((await r.json<any>()).raw ?? '');
-      if (raw.length && raw.length <= Number(env.MAX_MAIL_BYTES)) { await deliver(c.alias, raw, false); sent++; }
+    // Marked done only once it is safely in the phone's inbox (or Gmail says it no longer exists).
+    // Anything else (Gmail busy, storage full) stops this run and is tried again next time.
+    if (r.status === 404) { c.done.push(id); continue; }
+    if (!r.ok) { finished = false; break; }
+    const raw = b64url((await r.json<any>()).raw ?? '');
+    if (raw.length && raw.length <= Number(env.MAX_MAIL_BYTES)) {
+      if (!(await deliver(c.alias, raw, false))) { finished = false; break; }
+      sent++;
     }
     c.done.push(id);
   }
   c.done = c.done.slice(-KEEP_IDS);
-  if (finished) c.since = startedAt - 600;
+  if (finished && !truncated) c.since = startedAt - 600;
   return sent;
 }
 
 // ---------------------------------------------------------------- calendar
 
-async function collectCalendar(c: Conn, at: string, now: number, deliver: (alias: string, raw: Uint8Array, quiet: boolean) => Promise<void>) {
+async function collectCalendar(c: Conn, at: string, now: number, deliver: (alias: string, raw: Uint8Array, quiet: boolean) => Promise<boolean>) {
   const from = new Date(now - CAL_PAST_DAYS * 864e5), until = new Date(now + CAL_AHEAD_DAYS * 864e5);
   let items: any[] = [], page: string | undefined, j: any;
   do {
@@ -261,7 +268,7 @@ async function collectCalendar(c: Conn, at: string, now: number, deliver: (alias
   // Ping the phone only when something in the next 36 hours is new or changed.
   const soon = items.filter(e => { const s = Date.parse(e.start?.dateTime ?? e.start?.date ?? ''); return s && s - now < 36 * 3600e3; }).map(e => `${e.id}/${e.updated}/${e.status}`).join('|');
   const quiet = !!c.calHash && soon === c.calSoon;
-  await deliver(c.alias, new TextEncoder().encode(calendarMail(c.email, `${c.alias}@navras.org`, ics, hash)), quiet);
+  if (!(await deliver(c.alias, new TextEncoder().encode(calendarMail(c.email, `${c.alias}@navras.org`, ics, hash)), quiet))) return;   // retried next run
   c.calHash = hash; c.calSoon = soon;
 }
 

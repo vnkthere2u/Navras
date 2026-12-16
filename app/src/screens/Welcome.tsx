@@ -191,7 +191,7 @@ export function Lock() {
           setBusy(false);
           if (ok) clearFails(); else { setErr(true); setWait(recordFail()); }
         }} />
-        <button onClick={() => (confirmWipe ? wipe() : setConfirmWipe(true))} className="mt-10 text-[12.5px] font-semibold text-slate-400">
+        <button onClick={() => { if (!confirmWipe) { setConfirmWipe(true); return; } if ((window.prompt('This deletes everything Navras keeps on this phone. Type ERASE to confirm.') ?? '').trim().toUpperCase() === 'ERASE') wipe(); else setConfirmWipe(false); }} className="mt-10 text-[12.5px] font-semibold text-slate-400">
           {confirmWipe ? 'Tap again to erase this phone’s data and start over' : 'Forgot passcode?'}
         </button>
         <div className="mt-6 flex max-w-[320px] items-start gap-2 rounded-2xl bg-white/70 px-3.5 py-2.5 text-[11.5px] leading-snug text-[#4a433b] ring-1 ring-[#191714]/[.05]">

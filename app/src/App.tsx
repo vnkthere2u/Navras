@@ -82,6 +82,7 @@ export default function App() {
         hiddenAt = Date.now();
         const st = useStore.getState();
         if (st.phase === 'ready' && st.dek) {
+          st.flushSave().catch(() => {});      // the phone may close the app while it is away
           setGrace(st.dek).catch(() => {});
           try { sessionStorage.setItem('navras.route', JSON.stringify(st.route)); } catch { /* ignore */ }
         }

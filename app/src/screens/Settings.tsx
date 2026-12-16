@@ -175,8 +175,8 @@ export function Settings() {
       </div>
 
       <div className="grid grid-cols-2 gap-2.5">
-        <Button variant="secondary" onClick={lock}><Lock size={16} /> Lock now</Button>
-        <Button variant="danger" onClick={() => (confirmWipe ? wipe() : setConfirmWipe(true))}><Trash2 size={16} /> {confirmWipe ? 'Tap to erase' : 'Erase all'}</Button>
+        <Button variant="secondary" onClick={() => lock()}><Lock size={16} /> Lock now</Button>
+        <Button variant="danger" onClick={() => { if (!confirmWipe) { setConfirmWipe(true); return; } if ((window.prompt('This deletes everything Navras keeps on this phone. Type ERASE to confirm.') ?? '').trim().toUpperCase() === 'ERASE') wipe(); else setConfirmWipe(false); }}><Trash2 size={16} /> {confirmWipe ? 'Tap to erase' : 'Erase all'}</Button>
       </div>
       <p onClick={tapVersion} className="select-none text-center text-[11px] text-slate-400">Navras · version {APP_VERSION} · updates itself automatically<br />Information only, no advice or payments<br /><span className="text-[#191714]/25">Created by Vinayak</span></p>
     </Screen>

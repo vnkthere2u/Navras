@@ -48,6 +48,8 @@ export interface VaultEnvelope {
   wrappedDek: string; // AES-GCM(KEK, DEK)
   wrapIv: string;
   bio?: { credId: string; salt: string; wrappedDek: string; wrapIv: string };   // fingerprint / face unlock (WebAuthn PRF)
+  rev?: number;       // save counter: a save from a second window merges instead of overwriting
+  items?: number;     // how many items the sealed data holds (to notice a sudden drop)
   len?: number;       // passcode length (4 now; older vaults 6) — only to draw the keypad
   iv: string;         // data IV
   ct: string;         // AES-GCM(DEK, JSON)

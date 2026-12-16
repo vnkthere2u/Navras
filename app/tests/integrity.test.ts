@@ -1,0 +1,117 @@
+// Worst cases for the data on the phone: two windows, a wiped device syncing, out-of-order fund mail,
+// random edits with locks in between, repairs run twice. Fictitious data throughout.
+import 'fake-indexeddb/auto';
+import { describe, it, expect, vi } from 'vitest';
+import * as A from '../src/lib/vault';
+import { useStore, commit } from '../src/lib/store';
+import { syncOnce } from '../src/lib/sync';
+import { demoVault } from '../src/lib/demo';
+
+const note = (id: string) => ({ id, createdAt: '', title: id, body: '', source: { channel: 'manual' } }) as any;
+const full = () => { const v = A.emptyVault(); for (let i = 0; i < 20; i++) v.notes.push(note(`n${i}`)); v.mailboxes.push({ id: 'mb', alias: 'x', address: 'x@navras.example', label: 'Gmail', provider: 'gmail', status: 'live', itemCount: 1, createdAt: '2026-12-01' } as any); return v; };
+
+describe('two windows of Navras on one phone', () => {
+  it('saves from both are merged, neither overwrites the other', async () => {
+    await A.createVault('1234', full());
+    const a = await A.unlockVault('1234');
+    vi.resetModules();
+    const B = await import('../src/lib/vault');          // a second window: its own memory, same storage
+    const b = await B.unlockVault('1234');
+    a.data.notes.push(note('fromA'));
+    await A.saveVault(a.dek, a.data);
+    b.data.notes.push(note('fromB'));
+    b.data.notes = b.data.notes.filter(n => n.id !== 'n0');    // B deletes one it had
+    const savedB = await B.saveVault(b.dek, b.data);
+    expect(savedB.notes.map(n => n.id)).toEqual(expect.arrayContaining(['fromA', 'fromB']));
+    const disk = (await A.unlockVault('1234')).data;
+    expect(disk.notes.some(n => n.id === 'fromA')).toBe(true);
+    expect(disk.notes.some(n => n.id === 'fromB')).toBe(true);
+    expect(disk.notes.some(n => n.id === 'n0')).toBe(false);
+    expect(disk.notes).toHaveLength(21);
+  }, 30000);
+});
+
+describe('device linking never spreads a wipe', () => {
+  it('an emptied device syncing gets the data back instead of deleting it everywhere', async () => {
+    let stored: Uint8Array | undefined, rev = 0;
+    vi.stubGlobal('fetch', async (_u: string, init: RequestInit = {}) => {
+      if (init.method === 'PUT') { stored = new Uint8Array(await new Response(init.body as any).arrayBuffer()); rev++; return new Response(JSON.stringify({ rev: String(rev) }), { status: 200 }); }
+      if (String(_u).includes('/blobs')) return new Response(JSON.stringify({ ids: [] }), { status: 200 });
+      if (!stored) return new Response(null, { status: 404 });
+      return new Response(stored as any, { status: 200, headers: { 'x-rev': String(rev) } });
+    });
+    await A.createVault('1234', full());
+    const { dek } = await A.unlockVault('1234');
+    const sync = { id: 'space', token: 't', key: btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') };
+    const phone = { ...full(), sync } as any;
+    await syncOnce('https://relay.example', dek, phone);           // the full copy is on the relay, base saved
+    const wiped = { ...A.emptyVault(), sync } as any;              // same phone after a loss
+    const r = await syncOnce('https://relay.example', dek, wiped);
+    expect(r.data.notes).toHaveLength(20);
+    expect(r.data.mailboxes).toHaveLength(1);
+    vi.unstubAllGlobals();
+  }, 30000);
+});
+
+describe('fund mail out of order', () => {
+  const p = (data: any) => ({ id: Math.random().toString(36), createdAt: '', source: { channel: 'email' }, section: 'investments', summary: '', confidence: 1, entity: { type: 'holding', data } }) as any;
+  it('a redemption read before its purchase is kept aside, then settles once the purchase arrives', () => {
+    const v = A.emptyVault();
+    commit(v, p({ assetClass: 'mutual_fund', name: 'Test Bluechip Fund - Direct Growth', units: -100, invested: -1500, txn: true, transactions: [{ date: '2026-11-10', amount: 1500, units: -100, kind: 'Redemption' }] }));
+    expect(v.holdings).toHaveLength(0);
+    expect(v.closedHoldings).toHaveLength(1);
+    commit(v, p({ assetClass: 'mutual_fund', name: 'Test Bluechip Fund - Direct Growth', units: 300, invested: 3000, txn: true, transactions: [{ date: '2026-10-01', amount: -3000, units: 300, kind: 'Purchase' }] }));
+    expect(v.closedHoldings).toHaveLength(0);
+    expect(v.holdings).toHaveLength(1);
+    expect(v.holdings[0].units).toBe(200);
+    expect(v.holdings[0].transactions).toHaveLength(2);
+  });
+});
+
+describe('random edits, locks and unlocks', () => {
+  it('nothing added while unlocked is ever lost (300 random steps)', async () => {
+    (globalThis as any).navigator ??= { onLine: false };
+    await A.createVault('1234', full());
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const expected = new Set<string>(full().notes.map(n => n.id));
+    let k = 0;
+    { const { dek, data } = await A.unlockVault('1234'); useStore.setState({ dek, data, phase: 'ready' }); }
+    for (let step = 0; step < 300; step++) {
+      const x = rnd();
+      if (useStore.getState().phase === 'ready' && x < 0.6) {
+        const id = `r${k++}`; expected.add(id);
+        await useStore.getState().update(d => { d.notes.push(note(id)); });
+      } else if (useStore.getState().phase === 'ready' && x < 0.75) {
+        await useStore.getState().update(d => { d.pending.push({ id: `p${k++}`, summary: 'late mail' } as any); });
+        useStore.getState().lock();
+        await useStore.getState().update(d => { d.notes.push(note('after-lock')); });   // must be dropped
+      } else if (useStore.getState().phase === 'locked') {
+        await new Promise(r => setTimeout(r, 5));
+        const { dek, data } = await A.unlockVault('1234');
+        useStore.setState({ dek, data, phase: 'ready' });
+      } else {
+        await new Promise(r => setTimeout(r, 300));       // let a waiting save happen
+      }
+    }
+    useStore.getState().lock();
+    await new Promise(r => setTimeout(r, 100));
+    const disk = (await A.unlockVault('1234')).data;
+    const ids = new Set(disk.notes.map(n => n.id));
+    for (const id of expected) expect(ids.has(id), id).toBe(true);
+    expect(ids.has('after-lock')).toBe(false);
+    expect(disk.mailboxes).toHaveLength(1);
+  }, 60000);
+});
+
+describe('one-time repairs', () => {
+  it('running them twice changes nothing more, and never drops what you entered yourself', () => {
+    const v = demoVault();
+    v.migrations = [];
+    const counts = (d: any) => ['notes', 'medicines', 'people', 'cards', 'bills', 'subscriptions', 'holdings', 'ids', 'policies'].map(k => (d[k] ?? []).length);
+    const before = counts(v);
+    const once = A.normalise(structuredClone(v));
+    const twice = A.normalise(structuredClone(once));
+    expect(JSON.stringify(twice)).toBe(JSON.stringify(once));
+    expect(counts(once)).toEqual(before);
+  });
+});

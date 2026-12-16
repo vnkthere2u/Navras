@@ -21,6 +21,7 @@ import { senderDomain, isPersonalMailDomain, addCycle } from './ingest/extract';
 import { cleanSharedText } from './share';
 import { scheduleAll } from './notify';
 import { fetchNavs, fetchPrevNavs, revalue, fetchEquity, revalueEquity, marketDay, isoDay } from './market';
+import { merge3 } from './merge';
 import { findLeftovers, mergeMissing, readFile, sniff } from './recover';
 import { addTransactions, applyStatement, uniqueTxns, txnKey, type Txn } from './holdings';
 
@@ -50,7 +51,8 @@ interface State {
   /** Fingerprint / face. true, 'cancelled', or an error message. */
   unlockBio(): Promise<true | string>;
   finishUnlock(dek: CryptoKey, data: VaultData): Promise<true>;
-  lock(discard?: boolean): void;   // discard: the vault on disk was just replaced (restore) — don't save over it
+  lock(discard?: boolean): void;
+  flushSave(): Promise<void>;   // save a change still waiting on its timer, now (app going to the background)   // discard: the vault on disk was just replaced (restore) — don't save over it
   wipe(): Promise<void>;
   go(r: Route): void;
   back(): void;
@@ -189,7 +191,9 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
       const fundKey = (n: string) => n.toLowerCase().replace(/\b(fund|plan|option|regular|growth|direct|scheme|the|-)\b/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
       const plan = (n: string) => (/direct/i.test(n) ? 'direct' : 'regular') + (/idcw|dividend/i.test(n) ? '-idcw' : '-growth');
       const key = (h: Holding) => (h.isin && e.isin ? h.isin === e.isin : !!e.name && (h.name.toLowerCase() === String(e.name).toLowerCase() || (fundKey(h.name) === fundKey(String(e.name)) && plan(h.name) === plan(String(e.name)))));
-      const existing = d.holdings.find(key);
+      let existing = d.holdings.find(key);
+      const back = !existing ? d.closedHoldings?.find(key) : undefined;
+      if (back) { d.closedHoldings = d.closedHoldings!.filter(x => x !== back); d.holdings.push(back); existing = back; }
       const { txn, ...fields } = e;
       if (existing && txn) {
         // Confirmation email: counted once, by its fingerprint; already inside a later statement → recorded only.
@@ -209,6 +213,10 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
           if (!add.length) return undefined;
           existing.transactions = uniqueTxns([...(existing.transactions ?? []), ...add]).sort((a, b) => (a.date ?? '').localeCompare(b.date ?? ''));
         }
+      } else if ((fields.units ?? 0) <= 0 && txn && fields.transactions?.length) {
+        // A redemption read before its purchase: kept aside (not shown) so nothing is lost or double counted.
+        (d.closedHoldings ??= []).push({ ...base, ...fields, transactions: uniqueTxns(fields.transactions) } as Holding);
+        return undefined;
       } else if ((fields.units ?? 0) > 0) {
         const tx = fields.transactions?.length || !txn ? uniqueTxns(fields.transactions ?? []) : [{ date: fields.pricedAt ?? '', amount: -(fields.invested ?? 0), units: fields.units, kind: 'Purchase' }];
         const nh = { ...base, ...fields, transactions: tx } as Holding;
@@ -490,6 +498,15 @@ let saveTimer: ReturnType<typeof setTimeout> | undefined;
 // the locked app holds an EMPTY copy of the data, and saving that would erase the vault.
 let session = 0;
 export const currentSession = () => session;
+// Other windows of Navras on this phone are told when the vault was saved, so they show the same data.
+const vaultChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('navras-vault') : undefined;
+vaultChannel?.addEventListener('message', () => {
+  const st = useStore.getState();
+  if (st.phase !== 'ready' || !st.dek || saveTimer) return;      // our own pending save merges anyway
+  const dek = st.dek, mine = session;
+  openVaultWithKey(dek).then(data => { if (mine === session && !saveTimer && useStore.getState().dek === dek) useStore.setState({ data }); }).catch(() => {});
+});
+const announceSave = () => { try { vaultChannel?.postMessage('saved'); } catch { /* closed */ } };
 let devSyncTimer: ReturnType<typeof setTimeout> | undefined;
 let devSyncBusy = false;
 
@@ -502,6 +519,22 @@ async function syncSosCard(d: VaultData) {
   await writeSosCard(on ? { name: d.identity.fullName?.split(' ')[0], contacts: (d.sos?.contacts ?? []).map(c => ({ name: c.name, phone: c.phone })) } : null);
 }
 export let lastSync = 0;
+
+/** Tidy-ups on every unlock. Nothing with content is ever deleted here. */
+function prepareOnUnlock(data: VaultData) {
+  // Holdings at 0 units or less (sold out, or a redemption read before its purchase) leave the list
+  // but are kept with their transactions, so a later statement or purchase picks them up again.
+  const closed = data.holdings.filter(h => !(h.units > 0));
+  if (closed.length) {
+    data.holdings = data.holdings.filter(h => h.units > 0);
+    data.closedHoldings = [...(data.closedHoldings ?? []), ...closed.filter(h => h.transactions?.length)];
+  }
+  // Earlier builds stored rules for a whole personal-mail domain ("gmail.com"), which muted or
+  // re-filed every Gmail user's mail, including your own forwards. Drop those rules.
+  data.senders = (data.senders ?? []).filter(s => !isPersonalMailDomain(s.sender.split('@').pop() ?? ''));
+  // A sharing app's caption saved as a note by earlier builds ("Emailing DOC-….pdf") — only if it holds nothing else.
+  data.notes = data.notes.filter(n => !(n.source?.sender === 'Shared to Navras' && !n.files?.length && !n.remindAt && !cleanSharedText(`${n.title}\n${n.body ?? ''}`)));
+}
 
 const blobSaver = (dek?: CryptoKey) => dek ? async (bytes: Uint8Array) => { const id = randomId(16); await saveBlob(dek, id, bytes); return id; } : undefined;
 
@@ -561,7 +594,7 @@ export const useStore = create<State>((set, get) => ({
 
   async finishUnlock(dek, data) {
     healthCheck(data);
-    data.holdings = data.holdings.filter(h => h.units > 0);
+    prepareOnUnlock(data);
     recordHistory(data);
     { const r = resumeRoute(); set(r ? { dek, data, phase: 'ready', route: r, history: [] } : { dek, data, phase: 'ready' }); }
     scheduleAll(data).catch(() => {});
@@ -579,13 +612,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       const { dek, data } = await unlockVault(passcode);
       healthCheck(data);
-      // v0.2 migration: earlier builds created 0-unit placeholder holdings from emails.
-      data.holdings = data.holdings.filter(h => h.units > 0);
-      // Earlier builds stored rules for a whole personal-mail domain ("gmail.com"), which muted or
-      // re-filed every Gmail user's mail, including your own forwards. Drop those.
-      data.senders = (data.senders ?? []).filter(s => !isPersonalMailDomain(s.sender.split('@').pop() ?? ''));
-      // Earlier builds saved a sharing app's caption ("Emailing DOC-….pdf", Acrobat's promo line) as notes.
-      data.notes = data.notes.filter(n => !(n.source?.sender === 'Shared to Navras' && !cleanSharedText(`${n.title}\n${n.body ?? ''}`)));
+      prepareOnUnlock(data);
       recordHistory(data);
       { const r = resumeRoute(); set(r ? { dek, data, phase: 'ready', route: r, history: [] } : { dek, data, phase: 'ready' }); }
       scheduleAll(data).catch(() => {});
@@ -612,6 +639,16 @@ export const useStore = create<State>((set, get) => ({
     session++;
     clearGrace().catch(() => {});
     set({ dek: undefined, data: emptyVault(), phase: 'locked', route: { name: 'today' }, history: [] });
+  },
+
+  async flushSave() {
+    const { dek, data, phase } = get();
+    if (!saveTimer || !dek || phase !== 'ready') return;
+    clearTimeout(saveTimer); saveTimer = undefined;
+    const mine = session;
+    const saved = await saveVault(dek, data);
+    if (saved !== data && mine === session) set({ data: get().data === data ? saved : merge3(data, get().data, saved) as VaultData });
+    announceSave();
   },
 
   async wipe() {
@@ -651,7 +688,12 @@ export const useStore = create<State>((set, get) => ({
     saveTimer = setTimeout(() => {
       saveTimer = undefined;
       if (mine !== session || get().dek !== dek || get().phase !== 'ready') return;
-      saveVault(dek, get().data).catch(e => get().toast(`Save failed: ${e.message}`, 'err'));
+      const snap = get().data;
+      saveVault(dek, snap).then(saved => {
+        // Merged with a save from another window: show that, keeping any edit made since.
+        if (saved !== snap && mine === session) set({ data: get().data === snap ? saved : merge3(snap, get().data, saved) as VaultData });
+        announceSave();
+      }).catch(e => get().toast(`Save failed: ${e.message}`, 'err'));
       syncSosCard(get().data).catch(() => {});
       scheduleAll(get().data).catch(() => {});
     }, 250);
@@ -682,8 +724,7 @@ export const useStore = create<State>((set, get) => ({
     try {
       const res = await syncOnce(data.settings.relayUrl, dek, next);
       if (mine !== session || get().dek !== dek) return 'Locked before linking finished — try again';
-      set({ data: res.data });
-      await saveVault(dek, res.data);
+      set({ data: await saveVault(dek, res.data) });
       scheduleAll(res.data).catch(() => {});
       clearPendingLink();
       return undefined;
@@ -702,9 +743,9 @@ export const useStore = create<State>((set, get) => ({
       const res = await syncOnce(snap.settings.relayUrl, dek, snap);
       if (mine !== session || get().dek !== dek) return;
       const cur = get().data;
-      const next = rebase(snap, cur, res.data);
+      const next = await saveVault(dek, rebase(snap, cur, res.data));
+      if (mine !== session) return;
       set({ data: next });
-      await saveVault(dek, next);
       if (res.changed) { scheduleAll(next).catch(() => {}); syncSosCard(next).catch(() => {}); }
       if (cur !== snap) { clearTimeout(devSyncTimer); devSyncTimer = setTimeout(() => get().syncDevices().catch(() => {}), 1500); }
       if (!silent) get().toast(res.changed ? 'Synced — updates from your other devices are in' : 'All devices are up to date');
@@ -758,7 +799,7 @@ export const useStore = create<State>((set, get) => ({
     if (mine !== session) return r;
     await get().update(v => {
       applyResult(v, r, mailboxId);
-      v.seenMessageIds = [...seen].slice(-5000);
+      v.seenMessageIds = [...new Set([...v.seenMessageIds, ...seen])].slice(-5000);   // union: another read may have run meanwhile
       // What happened to this mail, shown on the inbox page ("Recent mail").
       const mb = mailboxId ? v.mailboxes.find(x => x.id === mailboxId) : undefined;
       if (mb) {
@@ -782,7 +823,7 @@ export const useStore = create<State>((set, get) => ({
       const d = get().data;
       const seen = new Set(d.seenMessageIds);
       const r = await ingestFile({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }, { channel: 'share', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek) });
-      await get().update(v => { applyResult(v, r); v.seenMessageIds = [...seen].slice(-5000); });
+      await get().update(v => { applyResult(v, r); v.seenMessageIds = [...new Set([...v.seenMessageIds, ...seen])].slice(-5000); });
       results.push(r);
     }
     return results;
