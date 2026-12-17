@@ -17,7 +17,7 @@ import { applyCalendar, localParts, type CalendarChange } from './calendar';
 import { ensureEraseKeys, eraseOnServer, stopPhoneAlerts } from './erase';
 import { readWithKnowledge, merged, absorb, learnFrom, fromEntity, type Learned } from './knowledge';
 import { sharedKnowledge, shareLearned } from './knowclient';
-import { googlePass, listNew, fetchRaw, calendarRaw, BACKFILL_DAYS } from './googlemail';
+import { googlePass, listNew, fetchRaw, calendarRaw, BACKFILL_DAYS, diag } from './googlemail';
 import { relayEngine, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
 import { lastStats, registerAlias, listInbox, fetchItem, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
@@ -1140,10 +1140,14 @@ export const useStore = create<State>((set, get) => ({
           const st = mb.gmail ?? { since: Math.floor(Date.now() / 1000) - BACKFILL_DAYS * 86400, done: [] };
           const startedAt = Math.floor(Date.now() / 1000);
           const { ids, complete } = await listNew(pass.access_token, st.since, new Set(st.done));
+          diag(data.settings.relayUrl, mb.alias, mb.relayToken, 'listed', 200, ids.length, complete ? 'complete' : 'more');
           gq.push({ mb, ids, complete, startedAt, at: pass.access_token, email: pass.email, calendar: pass.calendar });
           if (mb.connected.error) await get().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m?.connected) m.connected.error = undefined; });
         } catch (e: any) {
-          if (e?.revoked) await get().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m?.connected) m.connected.error = 'Gmail access was removed — connect again'; });
+          diag(data.settings.relayUrl, mb.alias, mb.relayToken, e?.step ?? (e?.revoked ? 'pass-revoked' : 'pass'), e?.status ?? 0, 0, String(e?.message ?? e).slice(0, 80));
+          // Said on screen, not hidden: what stopped Gmail from being read.
+          const msg = e?.revoked ? 'Gmail access was removed — connect again' : `Gmail couldn’t be read just now (${e?.message ?? 'no connection'}); Navras tries again in a minute`;
+          await get().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m?.connected) m.connected.error = msg; });
         }
       }
       const all = queues.reduce((n, q) => n + q.ids.length, 0) + gq.reduce((n, q) => n + q.ids.length, 0);
@@ -1162,11 +1166,13 @@ export const useStore = create<State>((set, get) => ({
             await mark(id);
             total++;
           } catch (e: any) {
-            if (e instanceof EngineBusy) { waiting = all - total - failed; all_ok = false; break gmail; }
+            if (e instanceof EngineBusy) { waiting = all - total - failed; all_ok = false; diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, 'engine-busy', 503, waiting); break gmail; }
             failed++; all_ok = false;
+            if (failed <= 3) diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, e?.step ?? 'read', e?.status ?? 0, failed, String(e?.message ?? e).slice(0, 80));
           }
           set({ syncProgress: { done: total + failed, total: all } });
         }
+        if (q.ids.length) diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, 'done', 200, total, `failed ${failed}`);
         // Everything up to now is read: the next look starts from here.
         if (all_ok && q.complete) await get().update(d => { const m = d.mailboxes.find(x => x.id === mbId); if (m) m.gmail = { ...(m.gmail ?? { done: [] }), since: q.startedAt - 600, done: m.gmail?.done ?? [] } as any; });
         // Calendar: the next months, every 15 minutes (only a change is read again).
@@ -1215,6 +1221,8 @@ export const useStore = create<State>((set, get) => ({
       else if (total || !silent) get().toast(total ? `${total} new email${total > 1 ? 's' : ''} processed: nothing new to show` : 'All mailboxes up to date');
     } catch (e: any) {
       if (!silent) get().toast(`Sync failed: ${e.message}`, 'err');
+      const gm = data.mailboxes.find(m => m.connected?.via === 'google' && m.relayToken);
+      if (gm && data.settings.relayUrl) diag(data.settings.relayUrl, gm.alias, gm.relayToken!, 'sync-crash', 0, 0, String(e?.message ?? e).slice(0, 80));
     } finally {
       set({ syncing: false, syncProgress: undefined });
     }

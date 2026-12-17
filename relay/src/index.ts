@@ -398,6 +398,19 @@ export default {
       if (!body) return json({ error: 'unavailable' }, 503);
       return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=300', ...cors } });
     }
+    // POST /v1/diag/mail/:alias — a phone's Gmail-reading steps (counts and status codes only, no mail
+    // content), last 30 kept, so a silent failure can be seen. GET returns them to that same phone.
+    if (parts[1] === 'diag' && parts[2] === 'mail' && parts[3]) {
+      const alias = decodeURIComponent(parts[3]).toLowerCase();
+      if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
+      const key = `diag/${alias}`;
+      const prev = await (await env.BLOBS.get(key))?.json<any[]>().catch(() => []) ?? [];
+      if (req.method === 'GET') return json(prev);
+      const b = await req.json<any>().catch(() => ({}));
+      const ev = { at: new Date().toISOString(), step: String(b.step ?? '').slice(0, 30), status: Number(b.status) || 0, n: Number(b.n) || 0, note: String(b.note ?? '').replace(/[^\w .:/-]/g, '').slice(0, 80) };
+      await env.BLOBS.put(key, JSON.stringify([...prev, ev].slice(-30)));
+      return json({ ok: true });
+    }
     // GET /v1/diag/static — the deploy checks static.<domain> serves app files (with CORS) before using it.
     if (parts[1] === 'diag' && parts[2] === 'static' && req.method === 'GET') {
       try {

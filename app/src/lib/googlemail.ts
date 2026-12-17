@@ -22,6 +22,12 @@ export async function googlePass(relay: string, alias: string, token: string): P
   return j;
 }
 
+/** A step of reading Gmail, reported to the relay (counts and status codes only: never mail content). */
+export function diag(relay: string, alias: string, token: string, step: string, status = 0, n = 0, note = '') {
+  fetch(`${relay.replace(/\/$/, '')}/v1/diag/mail/${encodeURIComponent(alias.split('@')[0].toLowerCase())}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ step, status, n, note }) }).catch(() => {});
+}
+export class GmailError extends Error { constructor(public step: string, public status: number) { super(`Gmail ${step} ${status}`); } }
+
 const api = (at: string, path: string) => fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { headers: { authorization: `Bearer ${at}` } });
 
 /** Message ids to read since `since` (seconds), oldest first, minus those already read. */
@@ -34,7 +40,7 @@ export async function listNew(at: string, since: number, done: Set<string>): Pro
       const u = new URLSearchParams({ q: `${q}${ALWAYS} after:${since - 3600}`, maxResults: '100' });
       if (page) u.set('pageToken', page);
       const r = await api(at, `messages?${u}`);
-      if (!r.ok) throw new Error(`Gmail list ${r.status}`);
+      if (!r.ok) throw new GmailError('list', r.status);
       const j = await r.json() as any;
       for (const m of j.messages ?? []) if (!done.has(m.id) && !ids.includes(m.id)) ids.push(m.id);
       page = j.nextPageToken;
@@ -50,11 +56,11 @@ const b64url = (s: string) => { const bin = atob(s.replace(/-/g, '+').replace(/_
 export async function fetchRaw(at: string, id: string): Promise<Uint8Array | null> {
   const meta = await api(at, `messages/${id}?format=minimal&fields=sizeEstimate`);
   if (meta.status === 404) return null;
-  if (!meta.ok) throw new Error(`Gmail ${meta.status}`);
+  if (!meta.ok) throw new GmailError('size', meta.status);
   if (Number((await meta.json() as any).sizeEstimate ?? 0) > MAX_MAIL) return null;
   const r = await api(at, `messages/${id}?format=raw`);
   if (r.status === 404) return null;
-  if (!r.ok) throw new Error(`Gmail ${r.status}`);
+  if (!r.ok) throw new GmailError('fetch', r.status);
   return b64url((await r.json() as any).raw ?? '');
 }
 
