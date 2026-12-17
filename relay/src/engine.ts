@@ -107,3 +107,53 @@ export async function readWithEngine(ai: Ai, inp: ReadInput, model: string = ENG
   const first = (await run(0)) ?? (await run(0.2));
   return first ? clean(first) : undefined;
 }
+
+// ---------------------------------------------------------------- documents (policy, ID)
+// A document the person uploaded in the app (its text, from the PDF or the phone's text recognition).
+// The phone checks every value against the text before using it.
+
+const DOC_SYSTEM: Record<'policy' | 'id', string> = {
+  policy: `You read one insurance document (policy schedule, certificate, renewal notice or premium receipt) and fill in a JSON form. Answer with JSON only, no prose.
+Copy values exactly as printed; leave a field out if it is not in the document. Never guess.
+{
+ "insurer": "insurance company name",
+ "kind": "health | life | term | motor | home | travel | other",
+ "plan": "plan / product name",
+ "policy_no": "policy number exactly as printed",
+ "insured": "who is covered (names, comma-separated)",
+ "sum_insured": number (sum insured / sum assured / cover amount, the main one),
+ "premium": number (total premium payable incl. taxes for the period),
+ "frequency": "yearly | half-yearly | quarterly | monthly | single",
+ "currency": "INR | AED | USD | EUR | GBP | …",
+ "start": "YYYY-MM-DD policy start / inception / risk start",
+ "renewal": "YYYY-MM-DD policy end / expiry / next premium due",
+ "nominee": "nominee name",
+ "agent": "agent / intermediary name or claims helpline number",
+ "extra": [ { "label": "short label", "value": "as printed" } ]  (up to 8 other useful facts: vehicle registration no., make/model, IDV, deductible, room-rent limit, members, co-pay, maturity date, network hospital helpline)
+}`,
+  id: `You read one identity document (passport, Emirates ID, Aadhaar, PAN, driving licence, visa, residence permit, voter ID, other ID card) and fill in a JSON form. Answer with JSON only, no prose.
+Copy values exactly as printed; leave a field out if it is not in the document. Never guess.
+{
+ "type": "Passport | Emirates ID | Aadhaar | PAN | Driving licence | Visa | Residence permit | Voter ID | other name",
+ "number": "document number exactly as printed",
+ "name": "full name as printed",
+ "valid_from": "YYYY-MM-DD issue date",
+ "valid_to": "YYYY-MM-DD expiry date",
+ "extra": [ { "label": "short label", "value": "as printed" } ]  (up to 8: date of birth, nationality, place of issue, gender, file/UID no., licence class, sponsor, profession)
+}`
+};
+
+export async function readDocument(ai: Ai, kind: 'policy' | 'id', text: string, model: string = ENGINE_MODEL): Promise<Record<string, unknown> | undefined> {
+  const r: any = await ai.run(model as any, { messages: [{ role: 'system', content: DOC_SYSTEM[kind] }, { role: 'user', content: clip(text, 9000) }], max_tokens: 900, temperature: 0 } as any);
+  const out = typeof r?.response === 'string' ? r.response : r?.choices?.[0]?.message?.content ?? (typeof r?.response === 'object' ? JSON.stringify(r.response) : '');
+  const o = parseReply(String(out ?? ''));
+  if (!o) return undefined;
+  // Only plain values of sensible size go back.
+  const keep: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (typeof v === 'string' && v.trim() && v.length <= 200) keep[k] = v.trim();
+    else if (typeof v === 'number' && Number.isFinite(v)) keep[k] = v;
+    else if (k === 'extra' && Array.isArray(v)) keep.extra = v.filter((x: any) => x && typeof x.label === 'string' && typeof x.value === 'string').slice(0, 8).map((x: any) => ({ label: x.label.slice(0, 40), value: x.value.slice(0, 120) }));
+  }
+  return keep;
+}

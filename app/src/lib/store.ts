@@ -46,7 +46,8 @@ interface State {
   history: Route[];
   toasts: Toast[];
   syncing: boolean;
-  mailWaiting?: number;        // emails on the relay waiting for the engine (at capacity)
+  mailWaiting?: number;
+  mailChecked?: number;        // when Gmail was last looked at (this session; not saved)        // emails on the relay waiting for the engine (at capacity)
   /** Mail being read right now: how many of how many (shown on the inbox page and Today). */
   syncProgress?: { done: number; total: number };
   boot(): Promise<void>;
@@ -1141,6 +1142,7 @@ export const useStore = create<State>((set, get) => ({
           const startedAt = Math.floor(Date.now() / 1000);
           const { ids, complete } = await listNew(pass.access_token, st.since, new Set(st.done));
           diag(data.settings.relayUrl, mb.alias, mb.relayToken, 'listed', 200, ids.length, complete ? 'complete' : 'more');
+          set({ mailChecked: Date.now() });
           gq.push({ mb, ids, complete, startedAt, at: pass.access_token, email: pass.email, calendar: pass.calendar });
           if (mb.connected.error) await get().update(d => { const m = d.mailboxes.find(x => x.id === mb.id); if (m?.connected) m.connected.error = undefined; });
         } catch (e: any) {
@@ -1153,12 +1155,13 @@ export const useStore = create<State>((set, get) => ({
       const all = queues.reduce((n, q) => n + q.ids.length, 0) + gq.reduce((n, q) => n + q.ids.length, 0);
       if (all) { set({ syncProgress: { done: 0, total: all } }); if (!silent && all > 3) get().toast(`Reading ${all} emails on this phone…`); }
       let waiting = 0;
-      gmail: for (const q of gq) {
+      for (const q of gq) {
         const mbId = q.mb.id;
         const mark = (id: string) => get().update(d => { const m = d.mailboxes.find(x => x.id === mbId); if (m) { const g = m.gmail ?? { since: q.startedAt - BACKFILL_DAYS * 86400, done: [] }; m.gmail = { ...g, done: [...g.done, id].slice(-5000) }; } });
         let all_ok = true;
         for (const id of q.ids) {
           if (mine !== session) return;
+          if (waiting) { all_ok = false; break; }          // engine at capacity: the rest waits; calendar still syncs
           try {
             const raw = await fetchRaw(q.at, id);
             if (raw) await get().ingestEmail(raw, mbId);
@@ -1166,7 +1169,7 @@ export const useStore = create<State>((set, get) => ({
             await mark(id);
             total++;
           } catch (e: any) {
-            if (e instanceof EngineBusy) { waiting = all - total - failed; all_ok = false; diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, 'engine-busy', 503, waiting); break gmail; }
+            if (e instanceof EngineBusy) { waiting = all - total - failed; all_ok = false; diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, 'engine-busy', 503, waiting); break; }
             failed++; all_ok = false;
             if (failed <= 3) diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, e?.step ?? 'read', e?.status ?? 0, failed, String(e?.message ?? e).slice(0, 80));
           }
@@ -1181,8 +1184,9 @@ export const useStore = create<State>((set, get) => ({
           try {
             const cal = await calendarRaw(q.at, q.email, q.mb.alias);
             if (cal.hash !== g?.calHash) await get().ingestEmail(cal.raw, mbId);
+            diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, 'calendar', 200, cal.events, `${cal.calendars} calendars${cal.hash === g?.calHash ? ' unchanged' : ''}`);
             await get().update(d => { const m = d.mailboxes.find(x => x.id === mbId); if (m) m.gmail = { ...(m.gmail ?? { since: q.startedAt, done: [] }), calHash: cal.hash, calAt: Date.now() }; });
-          } catch { /* next time */ }
+          } catch (e: any) { diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, e?.step ?? 'calendar', e?.status ?? 0, 0, String(e?.message ?? e).slice(0, 80)); }
         }
       }
       outer: for (const { mb, ids } of queues) {

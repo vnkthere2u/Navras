@@ -10,7 +10,7 @@
 
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { senderKey, ALWAYS_PING } from './sender';
-import { MODELS, readWithEngine } from './engine';
+import { MODELS, readWithEngine, readDocument } from './engine';
 import * as G from './google';
 import * as K from './knowledge';
 import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
@@ -474,6 +474,27 @@ export default {
       }
       await env.BLOBS.put(perKey, String(mine + 1));
       return result ? json({ result }) : json({ error: 'unreadable' }, 422);
+    }
+
+    // POST /v1/read-doc/:alias {kind: 'policy'|'id', text} — the engine reads a document the person
+    // uploaded in the app. Same address token, same fair daily share as mail; nothing stored.
+    if (req.method === 'POST' && parts[1] === 'read-doc' && parts[2]) {
+      const alias = parts[2].toLowerCase();
+      if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
+      if (!env.AI) return json({ error: 'engine_unavailable' }, 503);
+      const day = new Date().toISOString().slice(0, 10), perKey = `engine/${day}/${alias}`;
+      const mine = Number((await (await env.BLOBS.get(perKey))?.text().catch(() => '0')) ?? 0) || 0;
+      if (mine >= Number(env.ENGINE_DAILY_PER_ADDRESS ?? 150)) return json({ error: 'engine_busy' }, 503);
+      const b = await req.json<any>().catch(() => null);
+      if (!b || (b.kind !== 'policy' && b.kind !== 'id') || typeof b.text !== 'string' || b.text.trim().length < 20) return json({ error: 'bad_request' }, 400);
+      try {
+        const result = await readDocument(env.AI, b.kind, b.text);
+        await env.BLOBS.put(perKey, String(mine + 1));
+        return result ? json({ result }) : json({ error: 'unreadable' }, 422);
+      } catch (e: any) {
+        const msg = String(e?.message ?? e);
+        return /4006|daily free allocation|capacity|rate limit|429|overloaded/i.test(msg) ? json({ error: 'engine_busy' }, 503) : json({ error: 'engine_failed' }, 502);
+      }
     }
 
     // GET /v1/market/fx — INR-based reference rates.

@@ -139,7 +139,7 @@ function IdEditor({ initial, onClose }: { initial: Partial<IdDoc>; onClose: () =
         if (pdf.locked) { toast('This PDF is password-locked — type the details below', 'warn'); return; }
         text = pdf.text;
         // A scanned PDF is just pictures: draw its pages and read them like photos.
-        if (text.replace(/\s/g, '').length < 60) {
+        if (text.replace(/\s/g, '').length < 120) {
           if (!relay) { toast('This PDF is a scan and can’t be read right now. Type the details below.', 'warn'); return; }
           setBusy('This PDF is a scan — reading its pages on this phone…');
           const { renderPdfPages } = await import('../lib/ingest/pdf');
@@ -155,7 +155,10 @@ function IdEditor({ initial, onClose }: { initial: Partial<IdDoc>; onClose: () =
         const { ocrImage } = await import('../lib/ocr');
         text = await ocrImage(file, relay, p => setBusy(`Reading the photo… ${Math.round(p * 100)}%`));
       }
-      const r = readIdFields(text);
+      // Navras's engine reads it (values checked against the document); the built-in reader fills gaps.
+      setBusy('Reading the details…');
+      const { readDocWithEngine, groundId, mergeReadings } = await import('../lib/docreader');
+      const r = mergeReadings(groundId(await readDocWithEngine('id', text), text), readIdFields(text));
       setF(x => ({
         ...x, type: x.type || r.type, number: r.number ?? x.number, name: r.name ?? x.name, validFrom: r.validFrom ?? x.validFrom, validTo: r.validTo ?? x.validTo,
         extra: [...(x.extra ?? []).filter(e => e.value.trim()), ...(r.extra ?? []).filter(e => !(x.extra ?? []).some(y => y.label === e.label))]

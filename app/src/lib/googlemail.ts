@@ -65,24 +65,41 @@ export async function fetchRaw(at: string, id: string): Promise<Uint8Array | nul
 }
 
 const CAL_PAST_DAYS = 1, CAL_AHEAD_DAYS = 120;
-/** The main Google Calendar for the coming months, as the calendar mail the app already reads. */
-export async function calendarRaw(at: string, email: string, alias: string): Promise<{ raw: Uint8Array; hash: string }> {
+/** Every calendar the person has switched on in Google Calendar (their own, family, shared, holidays,
+ *  birthdays…) for the coming months, as the calendar mail the app already reads. */
+export async function calendarRaw(at: string, email: string, alias: string): Promise<{ raw: Uint8Array; hash: string; events: number; calendars: number }> {
   const now = Date.now();
   const from = new Date(now - CAL_PAST_DAYS * 864e5), until = new Date(now + CAL_AHEAD_DAYS * 864e5);
-  let items: any[] = [], page: string | undefined, j: any;
-  do {
-    const u = new URLSearchParams({ timeMin: from.toISOString(), timeMax: until.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
-    if (page) u.set('pageToken', page);
-    const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/primary/events?${u}`, { headers: { authorization: `Bearer ${at}` } });
-    if (!r.ok) throw new Error(`Calendar ${r.status}`);
-    j = await r.json();
-    items = items.concat(j.items ?? []);
-    page = j.nextPageToken;
-  } while (page && items.length < 400);
-  const defaults = (j?.defaultReminders ?? []).filter((r: any) => r.method === 'popup');
+  const h = { authorization: `Bearer ${at}` };
+  const lr = await fetch('https://www.googleapis.com/calendar/v3/users/me/calendarList?minAccessRole=reader&maxResults=50', { headers: h });
+  if (!lr.ok) throw new GmailError('calendars', lr.status);
+  const cals = ((await lr.json() as any).items ?? []).filter((c: any) => c.selected !== false && !c.hidden && !c.deleted).slice(0, 12);
+  if (!cals.length) cals.push({ id: 'primary', primary: true });
+  let items: any[] = [];
+  let defaultMins: number | null = null;
+  const seen = new Set<string>();
+  for (const c of cals) {
+    let page: string | undefined, j: any;
+    do {
+      const u = new URLSearchParams({ timeMin: from.toISOString(), timeMax: until.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '250' });
+      if (page) u.set('pageToken', page);
+      const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(c.id)}/events?${u}`, { headers: h });
+      if (!r.ok) { if (c.primary) throw new GmailError('calendar', r.status); break; }   // one shared calendar failing never stops the rest
+      j = await r.json();
+      for (const e of j.items ?? []) {
+        // The same meeting in two calendars (yours and a shared one) is one event.
+        const k = `${e.iCalUID ?? e.id}|${e.start?.dateTime ?? e.start?.date}`;
+        if (seen.has(k)) continue;
+        seen.add(k); items.push(e);
+      }
+      page = j.nextPageToken;
+    } while (page && items.length < 800);
+    if (c.primary && defaultMins == null) defaultMins = (c.defaultReminders ?? j?.defaultReminders ?? []).find((r: any) => r.method === 'popup')?.minutes ?? null;
+  }
+  const defaults = defaultMins != null ? [{ minutes: defaultMins }] : [];
   const ics = calendarIcs(items, from.toISOString().slice(0, 10), until.toISOString().slice(0, 10), defaults.length ? defaults[0].minutes : null);
   const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ics)))].map(b => b.toString(16).padStart(2, '0')).join('');
-  return { raw: new TextEncoder().encode(calendarMail(email, alias.includes('@') ? alias : `${alias}@navras.org`, ics, hash)), hash };
+  return { raw: new TextEncoder().encode(calendarMail(email, alias.includes('@') ? alias : `${alias}@navras.org`, ics, hash)), hash, events: items.length, calendars: cals.length };
 }
 
 const icsText = (s: unknown) => String(s ?? '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');

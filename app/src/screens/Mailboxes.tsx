@@ -224,7 +224,7 @@ function DeliveryCard({ mb }: { mb: Mailbox }) {
       )}
       {(mb.recent?.length ?? 0) > 0 && (
         <div className="mt-3 border-t border-[#EAE2D7] pt-2">
-          <div className="text-[12px] font-semibold text-[#6E675D]">Recent mail on this phone</div>
+          <div className="flex items-baseline justify-between gap-2 text-[12px] font-semibold text-[#6E675D]"><span>Recent mail on this phone</span>{mb.connected?.via === 'google' && <CheckedAgo />}</div>
           {mb.recent!.slice(0, 8).map((x, i) => (
             <div key={i} className="border-b border-[#EAE2D7] py-2 last:border-0">
               <div className="truncate text-[13px] font-semibold">{x.subject}</div>
@@ -288,4 +288,14 @@ function ConnectedCard({ mb }: { mb: Mailbox }) {
         : <button type="button" className="shrink-0 font-semibold text-[#B4441C] underline" onClick={stop}>{confirm ? 'Tap to disconnect' : 'Disconnect'}</button>}
     </Card>
   );
+}
+
+/** "Checked just now" — Gmail is looked at every minute while Navras is open. */
+function CheckedAgo() {
+  const at = useStore(s => s.mailChecked);
+  const [, tick] = useState(0);
+  useEffect(() => { const t = setInterval(() => tick(x => x + 1), 20000); return () => clearInterval(t); }, []);
+  if (!at) return null;
+  const min = Math.floor((Date.now() - at) / 60000);
+  return <span className="font-normal">Checked {min < 1 ? 'just now' : `${min} min ago`} · every minute while open</span>;
 }

@@ -50,7 +50,7 @@ const AMOUNT_FIELDS = ['total_due', 'minimum_due', 'credit_limit', 'available_li
 const DATE_FIELDS = ['due_date', 'statement_date', 'valid_till', 'expected_delivery', 'txn_date'] as const;
 
 /** Every number written in the text (1,234.50 / 1234.5 / 1.234,50 forms), rounded to cents. */
-function numbersIn(text: string): Set<number> {
+export function numbersIn(text: string): Set<number> {
   const out = new Set<number>();
   for (const m of text.matchAll(/\d[\d,.٬٫ ]*\d|\d/g)) {
     const raw = m[0].replace(/[٬ ]/g, ',').replace(/٫/g, '.');
@@ -59,7 +59,7 @@ function numbersIn(text: string): Set<number> {
   return out;
 }
 /** Every date written in the text, in any of the usual forms. */
-function datesIn(text: string): Set<string> {
+export function datesIn(text: string): Set<string> {
   return new Set(allDates(text.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660))).map(d => d.date));
 }
 
@@ -101,7 +101,7 @@ export function checkResult(r: EngineResult, text: string, today = new Date().to
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 /** "30 Jan" / "Jan 30" / "30th January" printed in the text for this date. */
-function dayMonthIn(text: string, iso: string): boolean {
+export function dayMonthIn(text: string, iso: string): boolean {
   const d = Number(iso.slice(8, 10)), mon = MONTHS[Number(iso.slice(5, 7)) - 1];
   if (!d || !mon) return false;
   return new RegExp(`\\b0?${d}(?:st|nd|rd|th)?\\s+${mon}|\\b${mon}[a-z]*\\.?\\s+0?${d}\\b`, 'i').test(text);

@@ -39,7 +39,8 @@ async function readFromFile(file: File, progress: (s: string) => void): Promise<
     const pdf = await extractPdfText(bytes.slice(), useStore.getState().data.identity);
     if (pdf.locked) throw new Error('the PDF is password-locked');
     text = pdf.text;
-    if (text.replace(/\s/g, '').length < 60 && relay) {
+    // Scanned schedules carry only a header as text: read the page images too.
+    if (text.replace(/\s/g, '').length < 300 && relay) {
       const { ocrImage } = await import('../lib/ocr');
       const pages = await renderPdfPages(bytes, pdf.usedPassword, 3, 2.5);
       for (let i = 0; i < pages.length; i++) text += '\n' + await ocrImage(pages[i], relay, p => progress(`Reading page ${i + 1}… ${Math.round(p * 100)}%`));
@@ -48,7 +49,10 @@ async function readFromFile(file: File, progress: (s: string) => void): Promise<
     const { ocrImage } = await import('../lib/ocr');
     text = await ocrImage(file, relay, p => progress(`Reading the photo… ${Math.round(p * 100)}%`));
   }
-  return readPolicy(text);
+  // Navras's engine reads the whole document (values checked against it); the built-in reader fills gaps.
+  progress('Reading the policy details…');
+  const { readDocWithEngine, groundPolicy, mergeReadings } = await import('../lib/docreader');
+  return mergeReadings(groundPolicy(await readDocWithEngine('policy', text), text), readPolicy(text));
 }
 
 export function InsurancePanel() {
