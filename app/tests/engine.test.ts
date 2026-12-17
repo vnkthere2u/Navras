@@ -330,3 +330,14 @@ describe('stricter filing (cases seen on a real phone)', () => {
     }
   });
 });
+
+describe('mail you forward to yourself', () => {
+  it('a cinema ticket forwarded from your own Gmail is filed as a ticket with its QR', async () => {
+    const body = '---------- Forwarded message ---------\nFrom: <ticket@cinema.example>\nSubject: Purchase Confirmation\n\nHi, your booking is confirmed.\nMovie: Test Movie\nScreen 4  Seats: G7, G8\nShow: 20 Dec 2026 9:30 PM\nBooking ID: 4X7KQ92\nTotal AED 52.50';
+    const r = await ingestRawEmail(mail({ from: 'Me Test <me.test@gmail.com>', subject: 'Fwd: Purchase Confirmation', body, attach: { name: 'qrcode.png', mime: 'image/png', b64: Buffer.from('fake-png').toString('base64') } }),
+      ctx({ kind: 'event_ticket', confidence: 0.92, company: 'Test Cinema', event_name: 'Test Movie', event_start: '2026-12-20T21:30', seats: 'G7, G8', booking_ref: '4X7KQ92', amount: 52.5 } as any));
+    expect(r.autoCommit[0]?.entity.type).toBe('ticket');
+    expect(r.autoCommit[0].entity.data).toMatchObject({ title: 'Test Movie', seats: 'G7, G8', ref: '4X7KQ92', ticketsAt: 'email' });
+    expect(r.autoCommit[0].entity.data.qr).toBeTruthy();
+  });
+});

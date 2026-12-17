@@ -3,6 +3,9 @@
 import { gmailQuery, gmailPdfQuery, gmailOrdersQuery } from './filters';
 
 const ALWAYS = ' -in:sent -in:chats -in:spam -in:trash -from:me -to:navras.org';
+// Mail you send to yourself (a ticket or bill forwarded from this same Gmail) is a request to file it:
+// read whatever it is. Your mail to other people is never read.
+const TO_SELF = 'from:me to:me -in:chats -in:spam -in:trash';
 export const BACKFILL_DAYS = 7;          // a new connection reads the last week; after that only new mail
 const MAX_MAIL = 20_000_000;
 export const QUERIES = () => [gmailQuery(), gmailPdfQuery(), gmailOrdersQuery()];
@@ -34,10 +37,10 @@ const api = (at: string, path: string) => fetch(`https://gmail.googleapis.com/gm
 export async function listNew(at: string, since: number, done: Set<string>): Promise<{ ids: string[]; complete: boolean }> {
   const ids: string[] = [];
   let complete = true;
-  for (const q of QUERIES()) {
+  for (const q of [...QUERIES().map(x => `${x}${ALWAYS}`), TO_SELF]) {
     let page: string | undefined;
     do {
-      const u = new URLSearchParams({ q: `${q}${ALWAYS} after:${since - 3600}`, maxResults: '100' });
+      const u = new URLSearchParams({ q: `${q} after:${since - 3600}`, maxResults: '100' });
       if (page) u.set('pageToken', page);
       const r = await api(at, `messages?${u}`);
       if (!r.ok) throw new GmailError('list', r.status);
