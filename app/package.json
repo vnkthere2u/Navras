@@ -20,6 +20,7 @@
     "clsx": "^2.1.1",
     "fflate": "^0.8.3",
     "idb-keyval": "^6.3.0",
+    "jsqr": "^1.4.0",
     "lucide-react": "^1.86.0",
     "pdfjs-dist": "^6.5.438",
     "postal-mime": "^4.2.1",

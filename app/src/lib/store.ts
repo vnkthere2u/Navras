@@ -66,6 +66,10 @@ interface State {
   addMailbox(input: { address: string; label: string; provider: Provider; mode: Mailbox['mode'] }): Promise<Mailbox>;
   removeMailbox(id: string): Promise<void>;
   ingestEmail(raw: Uint8Array | string, mailboxId?: string, sample?: boolean): Promise<IngestResult>;
+  /** A ticket file (PDF/photo) attached in "Add event": read, its entry codes cut out, the file kept. */
+  readTicket(file: File): Promise<import('./ingest/ticketdoc').TicketRead | undefined>;
+  /** Save a ticket added or edited by hand (merged with the same booking when there is one). */
+  saveTicket(data: Record<string, unknown>, id?: string): Promise<void>;
   ingestFiles(files: File[], sample?: boolean): Promise<IngestResult[]>;
   restoreIgnored(id: string): Promise<void>;
   /** Save instructions understood by the quick-add reader (typed or shared from WhatsApp). */
@@ -272,8 +276,18 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
       // The same booking again (e.g. "your tickets are ready" after the confirmation): fill it in.
       const same = d.tickets.find(x => (e.ref && x.ref === e.ref && (!e.provider || !x.provider || x.provider === e.provider)) || (!e.ref && x.title === e.title && x.start === e.start));
       if (same) {
-        for (const [k, v] of Object.entries(e)) if (v != null && k !== 'files' && ((same as any)[k] == null || k === 'start' || k === 'status' || k === 'qr' || k === 'ticketsAt')) (same as any)[k] = v;
+        for (const [k, v] of Object.entries(e)) if (v != null && k !== 'files' && k !== 'codes' && ((same as any)[k] == null || k === 'start' || k === 'status' || k === 'qr' || k === 'ticketsAt')) (same as any)[k] = v;
         if (e.files?.length) { const have = new Set((same.files ?? []).map(f => f.name)); same.files = [...(same.files ?? []), ...e.files.filter((f: { name: string }) => !have.has(f.name))]; }
+        // Each ticket of the booking keeps its own entry code ("Ticket 1 of 2", "Ticket 2 of 2"…).
+        if (e.codes?.length) {
+          // The same ticket shared twice (PDF, then a screenshot of it) is one code: matched by what it scans as.
+          const key = (c: { text?: string; label?: string; blobId: string }) => c.text ?? c.label ?? c.blobId;
+          const have = new Set((same.codes ?? []).map(key));
+          same.codes = [...(same.codes ?? []), ...e.codes.filter((c: { text?: string; label?: string; blobId: string }) => !have.has(key(c)))];
+          if (!same.qr && same.codes[0]) same.qr = same.codes[0];
+        }
+        if (e.quantity && (!same.quantity || e.quantity > same.quantity)) same.quantity = e.quantity;
+        if (e.seats && same.seats && !same.seats.includes(e.seats)) same.seats = `${same.seats}; ${e.seats}`;
         C('changed', 'travel', same.id, `Tickets updated: ${same.title}`, same.start ? shortDate(same.start) : undefined, ['navras.travelTab', 'tickets']);
         break;
       }
@@ -862,12 +876,41 @@ export const useStore = create<State>((set, get) => ({
     return r;
   },
 
+  async readTicket(file) {
+    const d = get().data;
+    const mb = d.mailboxes.find(m => m.relayToken && m.status !== 'revoked');
+    const relay = d.settings.relayUrl;
+    const { readTicketFile } = await import('./ingest/ticketdoc');
+    return readTicketFile({ name: file.name, type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) }, {
+      force: true, save: blobSaver(get().dek), identity: d.identity,
+      read: !d.settings.demo && mb && relay ? relayEngine(relay, mb.alias, mb.relayToken!) : undefined,
+      ocr: relay ? async (b: Blob) => (await import('./ocr')).ocrImage(b, relay) : undefined
+    });
+  },
+
+  async saveTicket(data, id) {
+    await get().update(d => {
+      d.tickets ??= [];
+      const clean = Object.fromEntries(Object.entries(data).filter(([, v]) => v != null && v !== ''));
+      const t = id ? d.tickets.find(x => x.id === id) : undefined;
+      if (t) { Object.assign(t, clean); return; }
+      const c = commit(d, { id: randomId(), section: 'travel', summary: String(clean.title ?? 'Event'), confidence: 1, entity: { type: 'ticket', data: clean }, source: { channel: 'manual', sender: 'You', subject: String(clean.title ?? 'Event'), receivedAt: new Date().toISOString() } });
+      if (c) addUpdate(d, c, 'You');
+    });
+  },
+
   async ingestFiles(files, sample) {
     const results: IngestResult[] = [];
     for (const f of files) {
       const d = get().data;
       const seen = new Set(d.seenMessageIds);
-      const r = await ingestFile({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }, { channel: 'share', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek) });
+      // A shared ticket photo is read on this phone; the engine (with this phone's own inbox key) helps
+      // only with a ticket whose labels it couldn't read.
+      const mb = d.mailboxes.find(m => m.relayToken && m.status !== 'revoked');
+      const relay = d.settings.relayUrl;
+      const read = !sample && !d.settings.demo && mb && relay ? relayEngine(relay, mb.alias, mb.relayToken!) : undefined;
+      const ocr = relay ? async (b: Blob) => (await import('./ocr')).ocrImage(b, relay) : undefined;
+      const r = await ingestFile({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }, { channel: 'share', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read, ocr });
       await get().update(v => { applyResult(v, r); v.seenMessageIds = [...new Set([...v.seenMessageIds, ...seen])].slice(-5000); });
       results.push(r);
     }

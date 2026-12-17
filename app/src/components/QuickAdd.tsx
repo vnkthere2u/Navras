@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { NotebookPen, Pill, Cake, ReceiptText, Repeat, TrendingUp, Plane, Mail, FileUp, Bell, CreditCard } from 'lucide-react';
+import { NotebookPen, Pill, Cake, ReceiptText, Repeat, TrendingUp, Plane, Mail, FileUp, Bell, CreditCard, Ticket } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { randomId } from '../lib/crypto';
 import { todayIso, ampm } from '../lib/format';
@@ -7,8 +7,9 @@ import { REPEAT_LABEL } from '../lib/repeat';
 import { Sheet, Field, Button, Segmented } from './ui';
 import { MedicineForm } from './MedicineForm';
 import { NoteBodyField } from './NoteBody';
+import { EventForm } from './EventForm';
 
-type Kind = 'note' | 'reminder' | 'medicine' | 'person' | 'bill' | 'subscription' | 'holding' | 'trip' | 'card';
+type Kind = 'note' | 'reminder' | 'medicine' | 'person' | 'bill' | 'subscription' | 'holding' | 'trip' | 'card' | 'event';
 
 const KINDS: { kind: Kind | 'file' | 'inbox'; label: string; icon: typeof Pill; color: string }[] = [
   { kind: 'note', label: 'Note', icon: NotebookPen, color: '#D9E0C8' },
@@ -19,7 +20,8 @@ const KINDS: { kind: Kind | 'file' | 'inbox'; label: string; icon: typeof Pill; 
   { kind: 'subscription', label: 'Subscription', icon: Repeat, color: '#BEC5F4' },
   { kind: 'card', label: 'Card due', icon: CreditCard, color: '#C9D9EE' },
   { kind: 'holding', label: 'Investment', icon: TrendingUp, color: '#CBE4DD' },
-  { kind: 'trip', label: 'Trip', icon: Plane, color: '#C9D9EE' },
+  { kind: 'trip', label: 'Trip / stay', icon: Plane, color: '#C9D9EE' },
+  { kind: 'event', label: 'Event ticket', icon: Ticket, color: '#F2C6D0' },
   { kind: 'file', label: 'Import file', icon: FileUp, color: '#EAD67F' },
   { kind: 'inbox', label: 'Add inbox', icon: Mail, color: '#EFE8E1' }
 ];
@@ -35,12 +37,14 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
     const st = useStore.getState();
     const rs = await st.ingestFiles(files);
     const n = rs.reduce((k, r) => k + r.items.length, 0);
-    st.toast(n ? `${n} item${n > 1 ? 's' : ''} found — check them in Review` : rs.flatMap(r => r.log)[0] ?? 'Nothing recognisable in that file', n ? 'ok' : 'warn');
+    const added = rs.flatMap(r => r.autoCommit);
+    if (added.length) { st.toast(`Added: ${added.map(a => a.summary.split(' · ')[0]).join(', ')}`); if (added.some(a => a.entity.type === 'ticket')) { sessionStorage.setItem('navras.travelTab', 'tickets'); st.go({ name: 'travel' }); } }
+    if (n || !added.length) st.toast(n ? `${n} item${n > 1 ? 's' : ''} found — check them in Review` : rs.flatMap(r => r.log)[0] ?? 'Nothing recognisable in that file', n ? 'ok' : 'warn');
     if (n) st.go({ name: 'inbox' });
   };
   return (
     <Sheet open={open} onClose={close} title={kind ? `New ${KINDS.find(k => k.kind === kind)!.label.toLowerCase()}` : 'Add to Navras'}>
-      <input ref={fileRef} type="file" multiple className="hidden" accept=".eml,.pdf,.xlsx,.csv,.vcf,.ics,application/pdf,message/rfc822,text/csv,text/vcard,text/calendar" onChange={e => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
+      <input ref={fileRef} type="file" multiple className="hidden" accept=".eml,.pdf,.xlsx,.csv,.vcf,.ics,application/pdf,message/rfc822,text/csv,text/vcard,text/calendar,image/*" onChange={e => { importFiles([...(e.target.files ?? [])]); e.target.value = ''; }} />
       {!kind ? (
         <div className="grid grid-cols-4 gap-2.5 pb-2">
           {KINDS.map(k => {
@@ -57,7 +61,7 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
             );
           })}
         </div>
-      ) : kind === 'medicine' ? <MedicineForm onDone={close} /> : <Form kind={kind} done={close} />}
+      ) : kind === 'medicine' ? <MedicineForm onDone={close} /> : kind === 'event' ? <EventForm onDone={close} /> : <Form kind={kind} done={close} />}
     </Sheet>
   );
 }
@@ -82,7 +86,9 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
           case 'subscription': need('merchant', 'Name'); d.subscriptions.push({ ...base(), remindTime: f.rtime || undefined, merchant: f.merchant, amount: num('amount'), currency: f.currency ?? 'INR', cycle: f.cycle as any, renewsOn: f.date, validTill: f.date, autoRenew: true, store: 'direct', active: true }); break;
           case 'card': need('institution', 'Bank'); d.cards.push({ ...base(), remindTime: f.rtime || undefined, kind: 'credit_card', institution: f.institution, last4: f.last4, currency: f.currency ?? 'INR', outstanding: num('amount'), minDue: num('minDue'), dueDate: f.date }); break;
           case 'holding': need('name', 'Name'); d.holdings.push({ ...base(), assetClass: f.assetClass as any, name: f.name, isin: f.isin?.toUpperCase() || undefined, platform: f.platform, units: num('units') ?? 0, invested: num('invested') ?? 0, price: num('price'), pricedAt: todayIso(), transactions: num('invested') ? [{ date: f.date, amount: -(num('invested') ?? 0) }] : [] }); break;
-          case 'trip': need('title', 'Title'); d.trips.push({ ...base(), mode: f.mode as any, title: f.title, pnr: f.pnr, number: f.number, carrier: f.carrier, start: f.time ? `${f.date}T${f.time}:00` : f.date, from: f.from?.toUpperCase(), to: f.to?.toUpperCase() }); break;
+          case 'trip':
+            if (f.mode === 'hotel') { need('title', 'Hotel'); d.trips.push({ ...base(), mode: 'hotel', title: f.title, to: f.city?.trim() || undefined, pnr: f.pnr?.trim() || undefined, start: f.time ? `${f.date}T${f.time}:00` : f.date, end: f.end ? (f.endTime ? `${f.end}T${f.endTime}:00` : f.end) : undefined }); break; }
+            need('title', 'Title'); d.trips.push({ ...base(), mode: f.mode as any, title: f.title, pnr: f.pnr, number: f.number, carrier: f.carrier, start: f.time ? `${f.date}T${f.time}:00` : f.date, from: f.from?.toUpperCase(), to: f.to?.toUpperCase() }); break;
         }
       });
       toast('Saved');
@@ -153,11 +159,20 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
         {date('Invested on')}
       </>}
       {kind === 'trip' && <>
-        <Segmented value={f.mode as 'flight' | 'train' | 'hotel' | 'event'} onChange={v => setF(x => ({ ...x, mode: v }))} options={[{ value: 'flight', label: 'Flight' }, { value: 'train', label: 'Train' }, { value: 'hotel', label: 'Hotel' }, { value: 'event', label: 'Event' }]} />
-        <Field label="Title"><input className="field" placeholder="BLR → DEL" value={f.title ?? ''} onChange={set('title')} autoFocus /></Field>
-        <div className="grid grid-cols-2 gap-3"><Field label="From"><input className="field uppercase" value={f.from ?? ''} onChange={set('from')} /></Field><Field label="To"><input className="field uppercase" value={f.to ?? ''} onChange={set('to')} /></Field></div>
-        <div className="grid grid-cols-2 gap-3">{date()}<Field label="Time"><input className="field" type="time" value={f.time ?? ''} onChange={set('time')} /></Field></div>
-        <div className="grid grid-cols-3 gap-3"><Field label="Carrier"><input className="field" value={f.carrier ?? ''} onChange={set('carrier')} /></Field><Field label="Number"><input className="field" value={f.number ?? ''} onChange={set('number')} /></Field><Field label="PNR"><input className="field uppercase" value={f.pnr ?? ''} onChange={set('pnr')} /></Field></div>
+        <Segmented value={f.mode as 'flight' | 'train' | 'hotel'} onChange={v => setF(x => ({ ...x, mode: v }))} options={[{ value: 'flight', label: 'Flight' }, { value: 'train', label: 'Train' }, { value: 'hotel', label: 'Hotel' }]} />
+        {f.mode === 'hotel' ? <>
+          <Field label="Hotel"><input className="field" value={f.title ?? ''} onChange={set('title')} autoFocus /></Field>
+          <Field label="City / address"><input className="field" value={f.city ?? ''} onChange={set('city')} /></Field>
+          <div className="grid grid-cols-2 gap-3">{date('Check-in')}<Field label="Check-in time"><input className="field" type="time" value={f.time ?? ''} onChange={set('time')} /></Field></div>
+          <div className="grid grid-cols-2 gap-3"><Field label="Check-out"><input className="field" type="date" value={f.end ?? ''} min={f.date} onChange={set('end')} /></Field><Field label="Check-out time"><input className="field" type="time" value={f.endTime ?? ''} onChange={set('endTime')} /></Field></div>
+          <Field label="Confirmation no."><input className="field" value={f.pnr ?? ''} onChange={set('pnr')} /></Field>
+        </> : <>
+          <Field label="Title"><input className="field" placeholder={f.mode === 'train' ? 'NDLS → HWH' : 'BLR → DEL'} value={f.title ?? ''} onChange={set('title')} autoFocus /></Field>
+          <div className="grid grid-cols-2 gap-3"><Field label="From"><input className="field uppercase" value={f.from ?? ''} onChange={set('from')} /></Field><Field label="To"><input className="field uppercase" value={f.to ?? ''} onChange={set('to')} /></Field></div>
+          <div className="grid grid-cols-2 gap-3">{date()}<Field label="Time"><input className="field" type="time" value={f.time ?? ''} onChange={set('time')} /></Field></div>
+          <div className="grid grid-cols-3 gap-3"><Field label={f.mode === 'train' ? 'Train' : 'Airline'}><input className="field" value={f.carrier ?? ''} onChange={set('carrier')} /></Field><Field label="Number"><input className="field" value={f.number ?? ''} onChange={set('number')} /></Field><Field label="PNR"><input className="field uppercase" value={f.pnr ?? ''} onChange={set('pnr')} /></Field></div>
+        </>}
+        <p className="text-[11.5px] text-[#6E675D]">Concerts, shows, matches and movies go under Event ticket.</p>
       </>}
       <Button full onClick={save}>Save</Button>
     </div>

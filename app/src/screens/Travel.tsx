@@ -1,12 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import clsx from 'clsx';
-import { Plane, TrainFront, ExternalLink, Luggage, Ticket, History, Copy, Check, FileUp } from 'lucide-react';
+import { Plane, TrainFront, ExternalLink, Luggage, Ticket, History, Copy, Check, FileUp, Plus } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { section } from '../lib/sections';
 import { relDay, shortDate, timeOf, ticketTime, todayIso, longDate, localIso } from '../lib/format';
 import { cityOf } from '../lib/ingest/airports';
 import { fmtMinutes, legsOf, tripUpcoming, tripNextDate, journeysOf } from '../lib/ingest/flights';
-import { Screen, SectionTitle, Empty, Button, Ledger, LedgerRow, SampleTag, Segmented } from '../components/ui';
+import { Screen, SectionTitle, Empty, Button, Ledger, LedgerRow, SampleTag, Segmented, Sheet } from '../components/ui';
+import { EventForm } from '../components/EventForm';
 import { TicketsList, TicketSheet, ticketUpcoming } from '../components/Tickets';
 import { DetailSheet } from '../components/Detail';
 import { Amt } from '../components/Amt';
@@ -15,6 +16,9 @@ import { ShareButton } from '../components/ShareButton';
 import { tripPackage } from '../lib/sharebuild';
 import type { FlightLeg, Trip } from '../lib/types';
 import { takeFocus } from '../lib/search';
+
+/** What a booking's reference is called: a PNR for a flight/train/bus, a confirmation number for a hotel. */
+export const refName = (m: Trip['mode']) => (m === 'hotel' ? 'Confirmation' : m === 'event' ? 'Booking' : 'PNR');
 
 
 /** City for an airport code; for a railway station, its printed name (Sealdah, New Delhi). */
@@ -135,7 +139,7 @@ function TripCard({ t, onOpen }: { t: Trip; onOpen: () => void }) {
     <button onClick={onOpen} className="pressable rise block w-full rounded-[24px] bg-white p-4 text-left shadow-[0_0_0_1px_rgba(25,23,20,.04),0_10px_28px_-20px_rgba(80,50,30,.28)]">
       <div className="text-[16px] font-bold leading-snug">{t.title}</div>
       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12.5px] font-medium text-[#6E675D]">
-        <span>{shortDate(t.start)}{t.end && t.end.slice(0, 10) !== (t.start ?? '').slice(0, 10) ? ` – ${shortDate(t.end)}` : ''}{t.pnr ? ` · PNR ${t.pnr}` : ''}</span>
+        <span>{shortDate(t.start)}{t.end && t.end.slice(0, 10) !== (t.start ?? '').slice(0, 10) ? ` – ${shortDate(t.end)}` : ''}{t.pnr ? ` · ${refName(t.mode)} ${t.pnr}` : ''}</span>
         <StatusChip status={t.status} />{t.source.sample && <SampleTag />}
       </div>
       {legs.length > 0 && (
@@ -162,6 +166,7 @@ export function Travel() {
   // Trips or Tickets (movies, concerts, events). Opened on Tickets when a ticket was tapped elsewhere.
   const [ticketId, setTicketId] = useState<string | null>(() => takeFocus(useStore.getState().data.tickets ?? [])?.id ?? null);
   const [tab, setTab] = useState<'trips' | 'tickets'>(() => { const v = sessionStorage.getItem('navras.travelTab'); sessionStorage.removeItem('navras.travelTab'); return v === 'tickets' || ticketId ? 'tickets' : 'trips'; });
+  const [adding, setAdding] = useState(false);
   const tickets = useStore(s => s.data.tickets ?? []);
   const ticket = tickets.find(x => x.id === ticketId) ?? null;
   const open = trips.find(x => x.id === openId) ?? null;
@@ -176,9 +181,12 @@ export function Travel() {
     .sort((a, b) => a.l.depart.localeCompare(b.l.depart))[0];
 
   return (
-    <Screen lead={tab === 'tickets' ? 'Tickets &' : 'Trips'} title={tab === 'tickets' ? 'events' : 'coming up'} accent={meta}>
-      <Segmented value={tab} onChange={setTab} options={[{ value: 'trips', label: 'Trips' }, { value: 'tickets', label: `Tickets${tickets.filter(x => ticketUpcoming(x)).length ? ` (${tickets.filter(x => ticketUpcoming(x)).length})` : ''}` }]} />
-      {tab === 'tickets' ? <TicketsList onOpen={setTicketId} /> : trips.length === 0 ? (
+    <Screen lead={tab === 'tickets' ? 'Events &' : 'Trips'} title={tab === 'tickets' ? 'tickets' : 'coming up'} accent={meta}>
+      <Segmented value={tab} onChange={setTab} options={[{ value: 'trips', label: 'Trips & stays' }, { value: 'tickets', label: `Events${tickets.filter(x => ticketUpcoming(x)).length ? ` (${tickets.filter(x => ticketUpcoming(x)).length})` : ''}` }]} />
+      {tab === 'tickets' ? (<>
+        <button onClick={() => setAdding(true)} className="pressable flex w-full items-center justify-center gap-2 rounded-2xl bg-[#191714] py-3 text-[14px] font-bold text-white"><Plus size={17} /> Add event · attach ticket PDF or photo</button>
+        <TicketsList onOpen={setTicketId} />
+      </>) : trips.length === 0 ? (
         <Empty icon={<Plane size={26} />} title="No trips yet" body="Booking emails from any airline or travel site (with their PDF itinerary and e-ticket) show up here with every flight, PNR, e-ticket number, baggage and seats. Later emails about the same booking update it." />
       ) : (
         <>
@@ -189,11 +197,12 @@ export function Travel() {
           )}
           {past.length > 0 && (<>
             <SectionTitle>Past trips</SectionTitle>
-            <Ledger>{past.slice(0, 8).map(x => <LedgerRow key={x.id} onClick={() => setOpenId(x.id)} name={<span className="text-[#6E675D]">{x.title}</span>} detail={[x.mode, x.pnr && `PNR ${x.pnr}`].filter(Boolean).join(' · ')} amount={<span className="text-[#6E675D]">{shortDate(x.start)}</span>} />)}</Ledger>
+            <Ledger>{past.slice(0, 8).map(x => <LedgerRow key={x.id} onClick={() => setOpenId(x.id)} name={<span className="text-[#6E675D]">{x.title}</span>} detail={[x.mode === 'hotel' ? 'hotel stay' : x.mode, x.pnr && `${refName(x.mode)} ${x.pnr}`].filter(Boolean).join(' · ')} amount={<span className="text-[#6E675D]">{shortDate(x.start)}</span>} />)}</Ledger>
           </>)}
         </>
       )}
       {ticket && <TicketSheet t={ticket} onClose={() => setTicketId(null)} />}
+      {adding && <Sheet open onClose={() => setAdding(false)} title="Add event"><EventForm onDone={() => setAdding(false)} /></Sheet>}
       {open && <TripSheet t={open} onClose={() => setOpenId(null)} onDelete={() => update(d => { d.trips = d.trips.filter(x => x.id !== open.id); })} />}
     </Screen>
   );
@@ -259,13 +268,14 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
         )}
       </>}
       rows={[
-        ['PNR', t.pnr ? (t.pnr.includes(',') ? <span className="flex flex-col items-end gap-1">{t.pnr.split(/\s*,\s*/).map(x => <Copyable key={x} text={x} />)}</span> : <Copyable text={t.pnr} />) : undefined],
+        [refName(t.mode), t.pnr ? (t.pnr.includes(',') ? <span className="flex flex-col items-end gap-1">{t.pnr.split(/\s*,\s*/).map(x => <Copyable key={x} text={x} />)}</span> : <Copyable text={t.pnr} />) : undefined],
         ['Train', t.mode === 'train' ? [t.number, t.carrier].filter(Boolean).join(' · ') || undefined : undefined],
         [t.mode === 'train' ? 'Transaction ID' : 'Booking no.', t.bookingNo && t.bookingNo !== t.pnr ? <Copyable text={t.bookingNo} /> : undefined],
         ['Booked via', t.provider],
         ['Fare paid', t.amount ? <Amt inline amount={t.amount} currency={t.currency} /> : undefined],
-        ...(legs.length ? [] : [['Starts', `${longDate(t.start)} ${timeOf(t.start)}`], ['Ends', t.end ? `${longDate(t.end)} ${timeOf(t.end)}` : undefined]] as [string, ReactNode][]),
-        ['Type', <span className="capitalize">{t.mode}</span>]
+        ...(t.mode === 'hotel' && t.to ? [['Where', t.to]] as [string, ReactNode][] : []),
+        ...(legs.length ? [] : [[t.mode === 'hotel' ? 'Check-in' : 'Starts', `${longDate(t.start)} ${timeOf(t.start)}`], [t.mode === 'hotel' ? 'Check-out' : 'Ends', t.end ? `${longDate(t.end)} ${timeOf(t.end)}` : undefined]] as [string, ReactNode][]),
+        ['Type', <span className="capitalize">{t.mode === 'hotel' ? 'Hotel stay' : t.mode}</span>]
       ]}
       source={t.source}
       move={{ type: 'trip', id: t.id, current: 'travel' }}

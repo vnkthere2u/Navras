@@ -25,6 +25,8 @@ import { fmtMoney, senderCurrency } from '../money';
 import { parseVcf } from './vcf';
 import { readXlsx, readCsv, holdingsFromSheets, asOfFromSheets } from './sheet';
 import { randomId, sha256Hex } from '../crypto';
+import { readTicketFile, isImageFile, codesFromTicketPdfs } from './ticketdoc';
+import { looksLikeEventTicket } from './eventticket';
 
 export interface IngestContext {
   mailboxId?: string;
@@ -41,9 +43,12 @@ export interface IngestContext {
   knowledge?: (mail: { from?: string; subject?: string; text: string }) => Promise<EngineResult | undefined>;
   /** A company's format, learned from what the engine just read (labels only). */
   learn?: (l: Learned) => void;
+  /** Reads the text in a photo (on the phone). */
+  ocr?: (image: Blob) => Promise<string>;
 }
 
 export interface IngestResult {
+  text?: string;                  // a shared picture's text (read on the phone), when it wasn't a ticket
   items: PendingItem[];           // drafts waiting for review
   autoCommit: PendingItem[];      // sender already marked "track"
   blocked: { subject: string; reason: string }[];
@@ -147,7 +152,8 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   // 1. schema.org JSON-LD
   for (const e of extractJsonLd(m.html)) {
     const trip = ldToTrip(e);
-    if (trip?.start) { push('travel', `${trip.title}${trip.pnr ? ' · PNR ' + trip.pnr : ''}`, 0.95, 'trip', trip); continue; }
+    if (trip?.start && trip.mode === 'event') { push('travel', `${trip.title} · ${String(trip.start).slice(0, 16).replace('T', ' ')}`, 0.95, 'ticket', nonNull({ kind: 'other', title: trip.title, start: String(trip.start).slice(0, 16), ref: trip.pnr })); continue; }
+    if (trip?.start) { push('travel', `${trip.title}${trip.pnr ? ` · ${trip.mode === 'hotel' ? 'Confirmation' : 'PNR'} ${trip.pnr}` : ''}`, 0.95, 'trip', trip); continue; }
     const ord = ldToOrder(e, m.date ?? new Date().toISOString());
     if (ord) { push('orders', `${ord.merchant}: ${ord.items} · ${STATUS_LABEL[ord.status]}`, 0.95, 'order', ord); continue; }
     const inv = ldToInvoice(e);
@@ -517,6 +523,14 @@ async function useEngine(er: EngineResult, x: {
       if (isQr) { if (!qr) qr = { blobId: await ctx.saveBlob(a.content), name: name || 'qr-code.png', mime: a.mimeType }; }
       else if (/pdf/i.test(a.mimeType) || /\.pdf$/i.test(name)) files.push({ blobId: await ctx.saveBlob(a.content), name: name || 'ticket.pdf', mime: 'application/pdf' });
     }
+    // Ticket PDFs with no code shown in the email itself (Platinumlist "Your electronic ticket 1/2.pdf"):
+    // each ticket's entry code is cut out of its page, so it opens big at the gate.
+    let codes: Awaited<ReturnType<typeof codesFromTicketPdfs>> = [];
+    if (!qr && ctx.saveBlob) {
+      const pdfs = x.files.filter(a => (/pdf/i.test(a.mimeType) || /\.pdf$/i.test(a.filename)) && !/invoice|receipt|tax|bill/i.test(a.filename) && a.content.length <= 15e6);
+      codes = await codesFromTicketPdfs(pdfs.map(a => ({ bytes: a.content })), ctx.saveBlob).catch(() => []);
+      if (codes[0]) qr = { blobId: codes[0].blobId, name: codes[0].name, mime: codes[0].mime };
+    }
     // A ticket is a ticket only with what a ticket carries: an entry QR, a ticket PDF, seats, a booking
     // reference or a paid amount. A webinar invite or an event promotion is not one: filed away.
     const ticketPdf = files.some(f => !/invoice|receipt|tax|bill/i.test(f.name));
@@ -533,7 +547,7 @@ async function useEngine(er: EngineResult, x: {
       title, provider: r.company ?? senderName(m.from), venue: r.venue, start: r.event_start, seats: r.seats, quantity: r.quantity, ref: r.booking_ref,
       // An attached ticket (not just an invoice) or a QR in the mail means the ticket is right here.
       ticketsAt: qr ? 'email' : files.some(f => !/invoice|receipt|tax|bill/i.test(f.name)) ? 'attachment' : r.tickets_where, ticketsApp: r.tickets_app,
-      qr, files: files.length ? files : undefined, amount: r.amount ?? r.total_due ?? paidLine(full), currency: r.currency ?? senderCurrency(m.from)
+      qr, codes: codes.length > 1 ? codes : undefined, files: files.length ? files : undefined, amount: r.amount ?? r.total_due ?? paidLine(full), currency: r.currency ?? senderCurrency(m.from)
     });
     drafts.length = 0;
     x.push('travel', `${title}${r.event_start ? ` · ${r.event_start.replace('T', ' ')}` : ''}${r.venue ? ` · ${r.venue.split(',')[0]}` : ''}`, 0.92, 'ticket', data, { missing: [] });
@@ -726,6 +740,11 @@ export async function ingestFile(file: { name: string; type: string; bytes: Uint
       return res;
     }
     if (pdf.passwordPattern) res.learnedPassword = { sender: file.name, pattern: pdf.passwordPattern };
+    // An event ticket (concert, show, match, cinema): its details, entry code(s) and the PDF itself.
+    if (looksLikeEventTicket(pdf.text)) {
+      const t = await readTicketFile(file, { save: ctx.saveBlob, read: ctx.read, text: pdf.text, cells: pdf.cells, password: pdf.usedPassword });
+      if (t?.data.title) { pushTicket(res, source, t.data, t.complete); return res; }
+    }
     ingestDocumentText(pdf.text, file.name, label, push, undefined, undefined, pdf.cells);
     // A shared ticket keeps the PDF with the trip (encrypted), same as one that came by email.
     for (const it of res.items) if (it.entity.type === 'trip' && it.entity.data.legs?.length && ctx.saveBlob && file.bytes.length <= 15e6)
@@ -735,6 +754,22 @@ export async function ingestFile(file: { name: string; type: string; bytes: Uint
     res.items = res.items.filter(x => !confirmedBooking(x));
     return res;
   }
+  // A photo or screenshot of a ticket: its text read on the phone, its entry code cut out.
+  if (isImageFile(name, file.type)) {
+    const text = ctx.ocr ? await ctx.ocr(new Blob([file.bytes as BlobPart], { type: file.type || 'image/png' })).catch(() => '') : '';
+    const t = await readTicketFile(file, { save: ctx.saveBlob, read: ctx.read, text });
+    if (t?.data.title) { pushTicket(res, source, t.data, t.complete); return res; }
+    res.text = text;      // not a ticket: the caller reads the picture's text as a bill, receipt or note
+    res.log.push(`No ticket found in ${file.name}. To keep a ticket photo, use Add → Event ticket.`);
+    return res;
+  }
   res.log.push(`Unsupported file type: ${file.name}`);
   return res;
+}
+
+/** A ticket read from a file: filed straight into Events when its name and date (or booking) were read. */
+function pushTicket(res: IngestResult, source: SourceRef, data: Record<string, any>, complete: boolean) {
+  const item: PendingItem = { id: randomId(), source, section: 'travel', summary: `${data.title}${data.start ? ` · ${String(data.start).replace('T', ' ')}` : ''}${data.venue ? ` · ${String(data.venue).split(',')[0]}` : ''}`,
+    confidence: complete ? 0.92 : 0.6, entity: { type: 'ticket', data }, missing: complete ? [] : ['start'] };
+  (complete ? res.autoCommit : res.items).push(item);
 }

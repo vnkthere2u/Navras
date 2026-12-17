@@ -214,6 +214,15 @@ export function normalise(data: VaultData): VaultData {
     for (const c of v.cards) if (c.institution === 'Mawarid Card Statement') c.institution = 'Mawarid Finance';
     done.add('sender-currency-2026-12-17');
   }
+  if (!done.has('event-trips-to-tickets-2026-12-17')) {
+    // Events used to be added as "trips" (with a PNR box). They belong under Events with the tickets.
+    const ev = v.trips.filter(t => t.mode === 'event');
+    if (ev.length) {
+      v.tickets = [...(v.tickets ?? []), ...ev.map(t => ({ id: t.id, createdAt: t.createdAt, source: t.source, kind: 'other' as const, title: t.title, start: t.start ? String(t.start).slice(0, 16) : undefined, venue: t.to || undefined, ref: t.pnr || t.bookingNo || undefined, files: t.files, amount: t.amount, currency: t.currency }))];
+      v.trips = v.trips.filter(t => t.mode !== 'event');
+    }
+    done.add('event-trips-to-tickets-2026-12-17');
+  }
   // Dates must be text (an item with a number or object for a date broke whole screens).
   for (const t of v.trips) {
     if (t.start != null && typeof t.start !== 'string') delete (t as any).start;

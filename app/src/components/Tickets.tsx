@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import clsx from 'clsx';
-import { Clapperboard, Music, Ticket as TicketIcon, MapPin, Smartphone, Trash2 } from 'lucide-react';
+import { Clapperboard, Music, Ticket as TicketIcon, MapPin, Smartphone, Trash2, Pencil, ChevronLeft, ChevronRight, Trophy } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { loadBlob } from '../lib/vault';
 import { relDay, shortDate, ampm, todayIso } from '../lib/format';
@@ -8,8 +8,9 @@ import { Sheet, SectionTitle, Empty, Ledger, LedgerRow, SampleTag } from './ui';
 import { DocFiles } from './Records';
 import { MoneyText } from './Amt';
 import type { EventTicket } from '../lib/types';
+import { EventForm } from './EventForm';
 
-const ICON = { movie: Clapperboard, concert: Music, show: TicketIcon, sports: TicketIcon, attraction: TicketIcon, other: TicketIcon };
+const ICON = { movie: Clapperboard, concert: Music, show: TicketIcon, sports: Trophy, attraction: TicketIcon, other: TicketIcon };
 export const ticketDay = (t: EventTicket) => t.start?.slice(0, 10);
 export const ticketTimeOf = (t: EventTicket) => (t.start && t.start.length > 10 ? ampm(t.start.slice(11, 16)) : undefined);
 export const ticketUpcoming = (t: EventTicket, today = todayIso()) => t.status !== 'cancelled' && !!t.start && t.start.slice(0, 10) >= today;
@@ -21,7 +22,7 @@ export function TicketsList({ onOpen }: { onOpen: (id: string) => void }) {
   const upcoming = tickets.filter(x => ticketUpcoming(x, t)).sort((a, b) => (a.start ?? '9999').localeCompare(b.start ?? '9999'));
   const undated = tickets.filter(x => !x.start && x.status !== 'cancelled');
   const past = tickets.filter(x => x.start && !ticketUpcoming(x, t)).sort((a, b) => (b.start ?? '').localeCompare(a.start ?? ''));
-  if (!tickets.length) return <Empty icon={<Clapperboard size={26} />} title="No tickets yet" body="Movie, concert and event bookings from your email show up here with the date, venue, seats and entry QR code." />;
+  if (!tickets.length) return <Empty icon={<Clapperboard size={26} />} title="No events yet" body="Concert, show, match and movie tickets from your email show up here with the date, venue, seats and entry QR. To add one yourself, tap Add event and attach the ticket PDF or a photo of it." />;
   return (
     <>
       <SectionTitle action={<span>{upcoming.length}</span>}>Coming up</SectionTitle>
@@ -54,8 +55,24 @@ export function TicketsList({ onOpen }: { onOpen: (id: string) => void }) {
   );
 }
 
+/** One entry code per ticket ("Ticket 2 of 6 · Row F · Seat 97"), swiped through at the gate. */
+function Codes({ codes }: { codes: NonNullable<EventTicket['codes']> }) {
+  const [i, setI] = useState(0);
+  const c = codes[Math.min(i, codes.length - 1)];
+  return (
+    <div>
+      <QrImage key={c.blobId} file={c} label={c.label ?? `Ticket ${i + 1} of ${codes.length}`} />
+      <div className="mt-2 flex items-center justify-between">
+        <button aria-label="Previous ticket" disabled={i === 0} onClick={() => setI(i - 1)} className="pressable grid h-10 w-10 place-items-center rounded-full bg-[#191714]/[.06] disabled:opacity-30"><ChevronLeft size={18} /></button>
+        <span className="text-[13px] font-bold">{i + 1} / {codes.length}</span>
+        <button aria-label="Next ticket" disabled={i >= codes.length - 1} onClick={() => setI(i + 1)} className="pressable grid h-10 w-10 place-items-center rounded-full bg-[#191714]/[.06] disabled:opacity-30"><ChevronRight size={18} /></button>
+      </div>
+    </div>
+  );
+}
+
 /** The entry QR, shown big enough to scan at the gate. */
-function QrImage({ file }: { file: NonNullable<EventTicket['qr']> }) {
+function QrImage({ file, label }: { file: NonNullable<EventTicket['qr']>; label?: string }) {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
     let u: string | undefined;
@@ -66,7 +83,8 @@ function QrImage({ file }: { file: NonNullable<EventTicket['qr']> }) {
   return (
     <div className="grid place-items-center rounded-2xl bg-white p-4 ring-1 ring-[#191714]/10">
       {url ? <img src={url} alt="Entry QR code" className="h-56 w-56 object-contain [image-rendering:pixelated]" /> : <div className="h-56 w-56 animate-pulse rounded-xl bg-[#191714]/[.05]" />}
-      <div className="mt-2 text-[12px] font-semibold text-[#6E675D]">Show this at the entrance · turn your screen brightness up</div>
+      {label && <div className="mt-2 text-[14px] font-bold">{label}</div>}
+      <div className="mt-1 text-[12px] font-semibold text-[#6E675D]">Show this at the entrance · turn your screen brightness up</div>
     </div>
   );
 }
@@ -86,7 +104,7 @@ function TicketPages({ files }: { files: NonNullable<EventTicket['files']> }) {
       for (const f of files) {
         const b = await loadBlob(dek, f.blobId);
         if (!b) continue;
-        const imgs = await renderPdfPages(b, undefined, 2, 1.6).catch(() => [] as Blob[]);
+        const imgs = /^image\//.test(f.mime) ? [new Blob([b as BlobPart], { type: f.mime })] : await renderPdfPages(b, undefined, 2, 1.6).catch(() => [] as Blob[]);
         urls = [...urls, ...imgs.map(x => URL.createObjectURL(x))];
         if (live) setPages(urls);
       }
@@ -107,19 +125,25 @@ export function TicketSheet({ t, onClose }: { t: EventTicket; onClose: () => voi
   const invoices = (t.files ?? []).filter(f => isInvoice(f.name));
   const update = useStore(s => s.update);
   const [confirm, setConfirm] = useState(false);
+  const [editing, setEditing] = useState(false);
   const rows: [string, React.ReactNode][] = [
-    ['When', t.start ? `${relDay(t.start)}${ticketTimeOf(t) ? ` · ${ticketTimeOf(t)}` : ''}` : 'Not given in the email'],
+    ['When', t.start ? `${relDay(t.start)}${ticketTimeOf(t) ? ` · ${ticketTimeOf(t)}` : ''}` : 'Not known yet'],
+    ...(t.doors ? [['Doors open', ampm(t.doors)] as [string, React.ReactNode]] : []),
     ...(t.venue ? [['Where', <a key="v" className="font-semibold text-[#24527F] underline" target="_blank" rel="noreferrer" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(t.venue)}`}>{t.venue}</a>] as [string, React.ReactNode]] : []),
+    ...(t.category ? [['Category', t.category] as [string, React.ReactNode]] : []),
     ...(t.seats ? [['Seats', t.seats] as [string, React.ReactNode]] : []),
     ...(t.quantity ? [['Tickets', String(t.quantity)] as [string, React.ReactNode]] : []),
     ...(t.ref ? [['Booking', t.ref] as [string, React.ReactNode]] : []),
     ...(t.amount != null ? [['Paid', <MoneyText key="a" amount={t.amount} currency={t.currency ?? 'INR'} decimals={2} />] as [string, React.ReactNode]] : []),
-    ...(t.provider ? [['From', t.provider] as [string, React.ReactNode]] : [])
+    ...(t.holder ? [['Name on ticket', t.holder] as [string, React.ReactNode]] : []),
+    ...(t.provider ? [['Booked with', t.provider] as [string, React.ReactNode]] : [])
   ];
+  if (editing) return <Sheet open onClose={() => setEditing(false)} title="Edit event"><EventForm t={t} onDone={() => setEditing(false)} /></Sheet>;
+  const via = t.source?.channel === 'email' ? 'From your email' : t.source?.channel === 'share' ? 'Shared to Navras' : 'Added by you';
   return (
     <Sheet open onClose={onClose} title={t.title}>
       <div className="space-y-3 pb-4">
-        {t.qr ? <QrImage file={t.qr} /> : ticketFiles.length ? <TicketPages files={ticketFiles} /> : t.ticketsAt === 'app' ? (
+        {t.codes && t.codes.length > 1 ? <Codes codes={t.codes} /> : t.qr ? <QrImage file={t.qr} /> : ticketFiles.length ? <TicketPages files={ticketFiles} /> : t.ticketsAt === 'app' ? (
           <div className="flex gap-3 rounded-2xl bg-[#C9D9EE]/60 p-4 text-[13.5px]"><Smartphone size={18} className="mt-0.5 shrink-0" /><span>Your tickets are in the <b>{t.ticketsApp ?? `${t.provider ?? 'organiser'} app`}</b>. Open it at the entrance.</span></div>
         ) : t.ticketsAt === 'later' ? (
           <div className="flex gap-3 rounded-2xl bg-[#F3D9A4]/50 p-4 text-[13.5px]"><TicketIcon size={18} className="mt-0.5 shrink-0" /><span>The tickets will be sent later. Navras adds them here when they arrive.</span></div>
@@ -134,7 +158,8 @@ export function TicketSheet({ t, onClose }: { t: EventTicket; onClose: () => voi
         {ticketFiles.length ? <DocFiles files={ticketFiles} title="Tickets" /> : null}
         {invoices.length ? <DocFiles files={invoices} title="Invoices" /> : null}
         <div className={clsx('flex items-center justify-between pt-1 text-[11.5px] text-[#6E675D]')}>
-          <span className="flex items-center gap-1"><MapPin size={12} /> From your email</span>
+          <span className="flex items-center gap-1"><MapPin size={12} /> {via}</span>
+          <button onClick={() => setEditing(true)} className="inline-flex items-center gap-1 font-semibold text-[#191714]"><Pencil size={13} /> Edit</button>
           <button onClick={() => (confirm ? update(d => { d.tickets = (d.tickets ?? []).filter(x => x.id !== t.id); }).then(onClose) : setConfirm(true))} className="inline-flex items-center gap-1 font-semibold text-[#B4441C]"><Trash2 size={13} /> {confirm ? 'Tap to remove' : 'Remove'}</button>
         </div>
       </div>

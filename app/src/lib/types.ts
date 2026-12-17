@@ -201,6 +201,10 @@ export interface EventTicket extends Base {
   ticketsAt?: 'email' | 'attachment' | 'app' | 'later';
   ticketsApp?: string;        // e.g. "Platinumlist app"
   qr?: { blobId: string; name: string; mime: string };   // the entry QR code from the email (encrypted)
+  codes?: { blobId: string; name: string; mime: string; label?: string; text?: string }[];   // one entry code per ticket (PDF pages, photos); text = what it scans as
+  category?: string;          // "Grandstand A - Section 4", "Adult 13+"
+  doors?: string;             // doors open HH:MM (when it differs from the start)
+  holder?: string;            // the name printed on the ticket
   files?: { blobId: string; name: string; mime: string }[];
   amount?: number;
   currency?: string;

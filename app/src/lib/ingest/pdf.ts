@@ -10,6 +10,9 @@ let customLoader: (() => Promise<PdfJs>) | null = null;
 /** Tests (Node) inject the legacy build; the app uses the browser build + worker. */
 export function setPdfLoader(f: () => Promise<PdfJs>) { customLoader = f; pdfjsPromise = null; }
 
+/** The pdf.js library (also used to find the entry code on a ticket page). */
+export const pdfjsLib = () => pdfjs();
+
 async function pdfjs(): Promise<PdfJs> {
   if (!pdfjsPromise) {
     pdfjsPromise = customLoader ? customLoader() : (async () => {

@@ -179,8 +179,12 @@ export default function App() {
       let n = 0;
       if (images.length && st.data.settings.relayUrl) {
         st.toast('Reading the shared picture on this phone…');
-        const { ocrImage } = await import('./lib/ocr');
-        for (const img of images) n += await st.ingestText(await ocrImage(img, st.data.settings.relayUrl), img.name || 'Shared picture');
+        // A ticket (photo or screenshot) goes to Events with its entry code; anything else is read as text.
+        for (const img of images) {
+          const [r] = await st.ingestFiles([img]);
+          if (r.autoCommit.length || r.items.length) { n += r.autoCommit.length + r.items.length; continue; }
+          if (r.text?.trim()) n += await st.ingestText(r.text, img.name || 'Shared picture');
+        }
       }
       const files = all.filter(f => !texts.includes(f) && !images.includes(f));
       if (files.length) await st.ingestFiles(files);
