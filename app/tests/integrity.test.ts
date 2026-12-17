@@ -171,3 +171,22 @@ describe('one-time clean-up', () => {
     expect(n.trips[0].legs![0].depart).toBeUndefined();
   });
 });
+
+describe('clean-up of readings the stricter rules reject', () => {
+  it('removes the webinar "ticket" and company notes, turns a renewing-plan receipt into a subscription', () => {
+    const v: any = A.emptyVault();
+    v.migrations = ['bill-paid-2026-12', 'repeat-done-2026-12', 'event-trips-2026-12', 'empty-trips-2026-12', 'sender-currency-2026-12', 'tickets-from-orders-2026-12', 'plan-cycle-2026-12', 'reread-unknown-2026-12', 'ticket-placeholders-2026-12', 'holding-dupes-2026-12', 'streamline-2026-12'];
+    v.tickets = []; v.tickets.push({ id: 't1', title: 'Order Flow Trading Setup', kind: 'other', quantity: 1, source: { channel: 'email', sender: 'support@mail.tradetest.example' } },
+                   { id: 't2', title: 'Avatar', kind: 'movie', ref: 'WM4MCMW', source: { channel: 'email', sender: 'noreply@vox.example' } });
+    v.notes.push({ id: 'n1', title: 'Pre-joining formalities', body: '', source: { channel: 'email', sender: 'HR <hr@company.example>' } },
+                 { id: 'n2', title: 'Passport copy', body: '', files: [{}], source: { channel: 'email', sender: 'Me <me.test@gmail.com>' } },
+                 { id: 'n3', title: 'Buy milk', body: '', source: { channel: 'manual' } });
+    v.bills.push({ id: 'b1', payee: 'Testai, PBC', amount: 74, currency: 'AED', recurring: 'monthly', category: 'other', source: { channel: 'email', subject: 'Your receipt from Testai, PBC #2640', receivedAt: '2026-12-10T08:00:00Z' } },
+                 { id: 'b2', payee: 'Power Co', amount: 230, dueDate: '2026-12-25', category: 'utility', source: { channel: 'email', subject: 'Your bill' } });
+    const n = A.normalise(v);
+    expect((n.tickets ?? []).map((k: any) => k.id)).toEqual(['t2']);
+    expect(n.notes.map((x: any) => x.id)).toEqual(['n2', 'n3']);
+    expect(n.bills.map((b: any) => b.id)).toEqual(['b2']);
+    expect(n.subscriptions[0]).toMatchObject({ merchant: 'Testai, PBC', amount: 74, cycle: 'monthly', lastCharged: '2026-12-10', validTill: '2027-01-10' });
+  });
+});

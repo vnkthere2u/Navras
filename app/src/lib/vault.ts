@@ -1,4 +1,4 @@
-import { planCycle, addCycle } from './ingest/extract';
+import { planCycle, addCycle, isPersonalMailDomain } from './ingest/extract';
 import { senderCurrency } from './money';
 import { nextOccurrence } from './repeat';
 import { repairDuplicates } from './holdings';
@@ -187,6 +187,24 @@ export function normalise(data: VaultData): VaultData {
       v.recollect = 7;
     }
     done.add('streamline-2026-12');
+  }
+  if (!done.has('quality-2026-12-17')) {
+    // Readings the stricter rules no longer accept: a "ticket" with nothing a ticket carries (no QR,
+    // ticket PDF, seats, reference or amount), notes made from company mail, and paid receipts that
+    // were filed as open bills (a receipt for a renewing plan becomes a subscription).
+    v.tickets = (v.tickets ?? []).filter(k => k.qr || k.files?.some(f => !/invoice|receipt|tax|bill/i.test(f.name)) || k.seats || (k.ref && /\d/.test(k.ref)) || (k.amount ?? 0) > 0 || k.kind === 'movie' || !!k.venue || k.source?.channel !== 'email');
+    const company = (x: { source?: { channel?: string; sender?: string } }) => x.source?.channel === 'email' && !isPersonalMailDomain(((x.source.sender ?? '').match(/<([^>]+)>/)?.[1] ?? x.source.sender ?? '').split('@').pop()?.toLowerCase() ?? '');
+    v.notes = v.notes.filter(n => !(company(n) && !n.remindAt && !n.pinned));
+    for (const b of [...v.bills]) {
+      if (b.dueDate || b.source?.channel !== 'email' || !/receipt|paid|payment (received|successful)/i.test(b.source?.subject ?? '')) continue;
+      if (b.recurring && b.recurring !== 'none' && ['monthly', 'quarterly', 'yearly', 'weekly'].includes(b.recurring)) {
+        const on = (b.source?.receivedAt ?? b.createdAt ?? '').slice(0, 10);
+        const till = on ? addCycle(on, b.recurring) : undefined;
+        v.subscriptions.push({ id: b.id, createdAt: b.createdAt, source: b.source, merchant: b.payee, amount: b.amount, currency: b.currency, cycle: b.recurring as any, lastCharged: on || undefined, validTill: till, renewsOn: till, validEstimated: true, active: true } as any);
+        v.bills = v.bills.filter(x => x !== b);
+      } else b.paid = true;
+    }
+    done.add('quality-2026-12-17');
   }
   // Dates must be text (an item with a number or object for a date broke whole screens).
   for (const t of v.trips) {

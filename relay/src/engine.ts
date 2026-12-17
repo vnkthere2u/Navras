@@ -19,19 +19,19 @@ const SYSTEM = `You read one email for a personal finance and life-admin app and
 Pick "kind":
 - card_statement: a credit card statement (total amount due, minimum due, payment due date).
 - bill: something the person must pay (utility, phone, internet, rent, school fee, tax, insurance premium notice, loan EMI notice).
-- subscription: a recurring service they pay for (streaming, software, cloud, membership), including its renewal or receipt.
+- subscription: a recurring service they pay for (streaming, software, AI tools, cloud, phone plan, membership), including its renewal or its monthly/yearly receipt. A receipt for a plan that renews is "subscription", not "bill".
 - payment_receipt: confirmation that a payment was made or received (bill paid, card payment received) that is not a subscription.
 - order: an online purchase of goods, shipment or delivery update.
-- event_ticket: tickets or a booking for a movie, concert, show, match, attraction or other event at a set date and time (cinema bookings, Platinumlist, Ticketmaster, BookMyShow…). Never "order".
+- event_ticket: tickets or a booking for a movie, concert, show, match, attraction or other event at a set date and time (cinema bookings, Platinumlist, Ticketmaster, BookMyShow…), with ticket details (seats, booking reference, QR, amount paid). Never "order". A webinar, online session, workshop invite or event promotion is "promotion", not a ticket.
 - travel: flight, train, bus, hotel or car booking or change.
 - investment: mutual fund, shares, demat, SIP, contract note, holdings statement.
 - insurance: an insurance policy document or renewal.
 - loan: a loan account statement or schedule.
 - bank_statement: a bank account statement (not a credit card).
-- personal_document: a personal email that carries documents to keep (IDs, certificates, contracts, records).
+- personal_document: an email from the person or their family (a personal address) carrying documents to keep (IDs, certificates, contracts, records). Company mail is never this: HR formalities, onboarding checklists and account or points summaries are "other" or "newsletter".
 - personal: any other personal or work message between people.
 - promotion: marketing, offers, discounts, sales, new products, rewards promotions, loan or card offers, surveys, "pre-approved".
-- newsletter: news, digests, blogs, community updates.
+- newsletter: news, digests, blogs, community updates, loyalty or points account summaries (airline or hotel programmes).
 - security_alert: login, OTP, password reset, new device, verification.
 - other: anything else.
 A bank sending an offer is "promotion", not a statement. A statement or bill that also contains offers is still the statement or bill.

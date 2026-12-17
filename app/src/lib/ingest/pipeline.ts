@@ -316,10 +316,13 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
       attachments: files.map(a => ({ name: a.filename || a.mimeType, text: pdfNamed.find(p => p.name === a.filename)?.text ?? '' })),
       hint: profile?.section ? `the person files mail from this sender under ${profile.section}` : undefined
     }).catch(e => { if (e instanceof EngineBusy) throw e; return undefined; });
-    if (er && !known && ctx.learn) { const l = learnFrom({ ...er, ...checkResult(er, allText).result }, allText, m.from); if (l) ctx.learn(l); }
+    // Learned only from a reading that is accepted (filed) or is clear noise: a rejected reading
+    // ("not a ticket", incomplete) never becomes a shared format.
+    const lesson = er && !known && ctx.learn ? learnFrom({ ...er, ...checkResult(er, allText).result }, allText, m.from) : undefined;
     if (er) {
       engineKind = er.kind;
       const decided = await useEngine(er, { m, body, files, drafts, push, source, ctx, res, profile, muted, pdfTexts });
+      if (lesson && (decided === 'auto' || (decided === 'done' && NOISE.includes(er.kind)))) ctx.learn!(lesson);
       if (decided === 'done') return;
       if (decided === 'auto' || decided === 'review') engineAuto = decided === 'auto';
     }
@@ -403,6 +406,13 @@ const nonNull = (o: Record<string, unknown>) => Object.fromEntries(Object.entrie
 /** The engine's (checked) answer as a Navras item. */
 export function engineEntity(kind: EngineResult['kind'], r: EngineResult, from: string | undefined, full: string, date?: string, subject = ''): { type: EntityType; section: SectionId; data: Record<string, unknown>; summary: string } | undefined {
   if (!['card_statement', 'bill', 'subscription', 'payment_receipt', 'order'].includes(kind)) return undefined;
+  // A receipt is money already paid: never an open bill. A receipt for a plan that renews (a monthly
+  // service, a membership) is a subscription.
+  const head = `${subject}\n${full.slice(0, 4000)}`;
+  const receipt = /\b(receipt|thank you for your (payment|purchase|order)|payment (received|successful|confirmed)|you('ve| have)? paid|amount paid|paid on)\b/i.test(head);
+  const renews = !!CYCLE[(r.cycle ?? '').toLowerCase()] || !!planCycle(head) || /\b(subscription|your plan|membership|renew(s|al|ed)?|billing period|next (billing|payment|charge)|per month|\/\s?mo(nth)?|per year|\/\s?yr)\b/i.test(head);
+  if ((kind === 'bill' || kind === 'payment_receipt') && !r.due_date && receipt && renews) kind = 'subscription';
+  else if (kind === 'bill' && !r.due_date && receipt) kind = 'payment_receipt';
   const company = (kind === 'card_statement' ? institutionOf(from, full) : undefined) ?? r.company ?? senderName(from);
   const cur = r.currency ?? senderCurrency(from);
   const m = { date, subject };
@@ -454,6 +464,13 @@ async function useEngine(er: EngineResult, x: {
 
   // Documents someone sent themselves or the family: kept as a note with the files (encrypted).
   if (kind === 'personal_document') {
+    // Only documents you or your family sent (from a personal address), with the files themselves.
+    // Company mail (HR formalities, loyalty or account summaries) is never kept as a note.
+    if (!isPersonalMailDomain(senderDomain(m.from).split('@').pop() ?? '') || !hasDocs) {
+      res.ignored++;
+      (res.ignoredItems ??= []).push({ id: randomId(), source, section: 'notes', summary: `Nothing to track: ${m.subject || '(no subject)'}`, confidence: er.confidence, entity: { type: 'note', data: { title: m.subject || 'Email', body: er.summary ?? '' } }, note: 'Filed away automatically' });
+      return 'done';
+    }
     const files: { blobId: string; name: string; mime: string }[] = [];
     if (ctx.saveBlob) for (const a of x.files) if (a.content.length <= 15e6 && (/pdf|image\//i.test(a.mimeType) || /\.(pdf|jpe?g|png|heic)$/i.test(a.filename)))
       files.push({ blobId: await ctx.saveBlob(a.content), name: a.filename || 'document', mime: a.mimeType || 'application/octet-stream' });
@@ -499,6 +516,16 @@ async function useEngine(er: EngineResult, x: {
       const isQr = /^image\//i.test(a.mimeType) && (/qr|barcode|ticket|pass|entry/i.test(name) || (!!a.contentId && (qrCids.has(a.contentId) || /qr|barcode/i.test(a.contentId))));
       if (isQr) { if (!qr) qr = { blobId: await ctx.saveBlob(a.content), name: name || 'qr-code.png', mime: a.mimeType }; }
       else if (/pdf/i.test(a.mimeType) || /\.pdf$/i.test(name)) files.push({ blobId: await ctx.saveBlob(a.content), name: name || 'ticket.pdf', mime: 'application/pdf' });
+    }
+    // A ticket is a ticket only with what a ticket carries: an entry QR, a ticket PDF, seats, a booking
+    // reference or a paid amount. A webinar invite or an event promotion is not one: filed away.
+    const ticketPdf = files.some(f => !/invoice|receipt|tax|bill/i.test(f.name));
+    const paid = r.amount ?? r.total_due ?? paidLine(full);
+    const online = /\b(webinar|zoom|google meet|teams meeting|online (session|event|class)|live session|masterclass|livestream|join (the|our) (session|call))\b/i.test(full) && !r.venue;
+    if (online || !(qr || ticketPdf || r.seats || (r.booking_ref && /\d/.test(r.booking_ref)) || (paid != null && paid > 0))) {
+      res.ignored++;
+      (res.ignoredItems ??= []).push({ id: randomId(), source, section: 'notes', summary: `Not a ticket: ${m.subject || '(no subject)'}`, confidence: er.confidence, entity: { type: 'note', data: { title: m.subject || 'Email', body: er.summary ?? '' } }, note: 'Filed away automatically' });
+      return 'done';
     }
     const kinds = ['movie', 'concert', 'show', 'sports', 'attraction', 'other'];
     const data = nonNull({

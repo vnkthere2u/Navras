@@ -296,3 +296,37 @@ describe('AI only when needed', () => {
     expect(calls).toBe(1);
   });
 });
+
+describe('stricter filing (cases seen on a real phone)', () => {
+  it('a receipt for a renewing AI/software plan is a subscription, not a bill with no due date', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Testai, PBC <invoice+statements@mail.testai.example>', subject: 'Your receipt from Testai, PBC #2640-6709', body: 'Receipt #2640-6709\nAmount paid AED 74.00\nDate paid December 10, 2026\nTestai Pro plan — monthly subscription\nDec 10, 2026 – Jan 10, 2027' }),
+      ctx({ kind: 'bill', confidence: 0.9, company: 'Testai, PBC', amount: 74, currency: 'AED', cycle: 'monthly' } as any));
+    expect(r.autoCommit[0]?.entity.type).toBe('subscription');
+    expect(r.autoCommit[0].entity.data).toMatchObject({ merchant: 'Testai, PBC', amount: 74, cycle: 'monthly' });
+  });
+  it('a one-off paid receipt is never an open bill', async () => {
+    const r = await ingestRawEmail(mail({ from: 'Shop <receipts@shop.example>', subject: 'Your receipt', body: 'Thank you for your payment. Amount paid AED 120.00 on 10 Dec 2026.' }),
+      ctx({ kind: 'bill', confidence: 0.9, company: 'Shop', amount: 120 } as any));
+    const all = [...r.autoCommit, ...r.items];
+    expect(all.every(d => d.entity.type !== 'bill' || d.entity.data.paid)).toBe(true);
+  });
+  it('a webinar / event promotion is not a ticket', async () => {
+    const r = await ingestRawEmail(mail({ from: 'TradeTest <support@mail.tradetest.example>', subject: 'Order Flow Trading Setup — live session', body: 'Join our live session on Zoom on 12 Dec 2026 at 11:00 AM. Register now, seats are limited!' }),
+      ctx({ kind: 'event_ticket', confidence: 0.8, event_name: 'Order Flow Trading Setup', event_start: '2026-12-12T11:00', company: 'TradeTest', quantity: 1 } as any));
+    expect(r.autoCommit).toEqual([]);
+    expect(r.items).toEqual([]);
+    expect(r.ignoredItems?.[0].summary).toMatch(/^Not a ticket/);
+  });
+  it('a real cinema booking (reference, seats) is still a ticket', async () => {
+    const r = await ingestRawEmail(mail({ from: 'VOX <noreply@vox.example>', subject: 'Booking confirmed', body: 'Movie: Avatar\nShow time: 21 Dec 2026, 7:30 PM\nSeats: F11, F12\nBooking reference: WM4MCMW\nTotal paid AED 105.00' }),
+      ctx({ kind: 'event_ticket', confidence: 0.95, event_name: 'Avatar', event_start: '2026-12-21T19:30', seats: 'F11, F12', booking_ref: 'WM4MCMW', amount: 105 } as any));
+    expect(r.autoCommit[0]?.entity.type).toBe('ticket');
+  });
+  it('company mail (HR formalities, loyalty summaries) is never kept as a note, even with attachments', async () => {
+    for (const from of ['Talent Team <hr@company.example>', 'Club <members@club.airline.example>']) {
+      const r = await ingestRawEmail(mail({ from, subject: 'Pre-joining formalities', body: 'Please find the checklist attached.', attach: { name: 'checklist.pdf', mime: 'application/pdf', b64: Buffer.from('%PDF-1.4 fake').toString('base64') } }),
+        ctx({ kind: 'personal_document', confidence: 0.8, title: 'Pre-joining formalities' } as any));
+      expect(r.autoCommit.filter(d => d.entity.type === 'note'), from).toEqual([]);
+    }
+  });
+});
