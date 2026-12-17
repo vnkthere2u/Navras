@@ -7,6 +7,8 @@ const ALWAYS = ' -in:sent -in:chats -in:spam -in:trash -from:me -to:navras.org';
 // read whatever it is. Your mail to other people is never read.
 const TO_SELF = 'from:me to:me -in:chats -in:spam -in:trash';
 export const BACKFILL_DAYS = 7;          // a new connection reads the last week; after that only new mail
+/** Bumped whenever the searches change: the phone then looks back over the start window once more. */
+export const QUERY_V = 2;
 const MAX_MAIL = 20_000_000;
 export const QUERIES = () => [gmailQuery(), gmailPdfQuery(), gmailOrdersQuery()];
 
@@ -40,7 +42,10 @@ export async function listNew(at: string, since: number, done: Set<string>): Pro
   for (const q of [...QUERIES().map(x => `${x}${ALWAYS}`), TO_SELF]) {
     let page: string | undefined;
     do {
-      const u = new URLSearchParams({ q: `${q} after:${since - 3600}`, maxResults: '100' });
+      // Mail you send yourself is rare: it is always looked for over the whole start window, so a forward
+      // that arrived while the look-back was elsewhere is never missed (already-read ids are skipped).
+      const from = q === TO_SELF ? Math.min(since, Math.floor(Date.now() / 1000) - BACKFILL_DAYS * 86400) : since;
+      const u = new URLSearchParams({ q: `${q} after:${from - 3600}`, maxResults: '100' });
       if (page) u.set('pageToken', page);
       const r = await api(at, `messages?${u}`);
       if (!r.ok) throw new GmailError('list', r.status);

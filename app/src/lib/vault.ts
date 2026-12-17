@@ -206,6 +206,14 @@ export function normalise(data: VaultData): VaultData {
     }
     done.add('quality-2026-12-17');
   }
+  if (!done.has('sender-currency-2026-12-17')) {
+    // The same repair again: the PDF layout reader itself still stamped bare figures as rupees, so new
+    // statements came in as ₹ after the first repair. That reader is fixed; this mends what it saved.
+    const fix = (x: { currency?: string; source?: { sender?: string } }) => { const c = senderCurrency(x.source?.sender); if (c && c !== 'INR' && (!x.currency || x.currency === 'INR')) x.currency = c; };
+    v.cards.forEach(fix); v.bills.forEach(fix); v.subscriptions.forEach(fix); (v.orders ?? []).forEach(fix);
+    for (const c of v.cards) if (c.institution === 'Mawarid Card Statement') c.institution = 'Mawarid Finance';
+    done.add('sender-currency-2026-12-17');
+  }
   // Dates must be text (an item with a number or object for a date broke whole screens).
   for (const t of v.trips) {
     if (t.start != null && typeof t.start !== 'string') delete (t as any).start;

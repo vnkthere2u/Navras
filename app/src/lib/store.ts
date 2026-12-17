@@ -17,7 +17,7 @@ import { applyCalendar, localParts, type CalendarChange } from './calendar';
 import { ensureEraseKeys, eraseOnServer, stopPhoneAlerts } from './erase';
 import { readWithKnowledge, merged, absorb, learnFrom, fromEntity, type Learned } from './knowledge';
 import { sharedKnowledge, shareLearned } from './knowclient';
-import { googlePass, listNew, fetchRaw, calendarRaw, BACKFILL_DAYS, diag } from './googlemail';
+import { googlePass, listNew, fetchRaw, calendarRaw, BACKFILL_DAYS, QUERY_V, diag } from './googlemail';
 import { relayEngine, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
 import { lastStats, registerAlias, listInbox, fetchItem, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
@@ -1138,7 +1138,11 @@ export const useStore = create<State>((set, get) => ({
         if (mb.connected?.via !== 'google' || !mb.relayToken || mb.status === 'revoked') continue;
         try {
           const pass = await googlePass(data.settings.relayUrl, mb.alias, mb.relayToken);
-          const st = mb.gmail ?? { since: Math.floor(Date.now() / 1000) - BACKFILL_DAYS * 86400, done: [] };
+          const back = Math.floor(Date.now() / 1000) - BACKFILL_DAYS * 86400;
+          const g0 = mb.gmail ?? { since: back, done: [] };
+          // Searches changed since this inbox was last read: look over the start window once more, so mail
+          // the old searches skipped is read now (mail already read is in `done` and skipped).
+          const st = (g0.qv ?? 1) < QUERY_V ? { ...g0, since: Math.min(g0.since, back) } : g0;
           const startedAt = Math.floor(Date.now() / 1000);
           const { ids, complete } = await listNew(pass.access_token, st.since, new Set(st.done));
           diag(data.settings.relayUrl, mb.alias, mb.relayToken, 'listed', 200, ids.length, complete ? 'complete' : 'more');
@@ -1177,7 +1181,7 @@ export const useStore = create<State>((set, get) => ({
         }
         if (q.ids.length) diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, 'done', 200, total, `failed ${failed}`);
         // Everything up to now is read: the next look starts from here.
-        if (all_ok && q.complete) await get().update(d => { const m = d.mailboxes.find(x => x.id === mbId); if (m) m.gmail = { ...(m.gmail ?? { done: [] }), since: q.startedAt - 600, done: m.gmail?.done ?? [] } as any; });
+        if (all_ok && q.complete) await get().update(d => { const m = d.mailboxes.find(x => x.id === mbId); if (m) m.gmail = { ...(m.gmail ?? { done: [] }), since: q.startedAt - 600, done: m.gmail?.done ?? [], qv: QUERY_V } as any; });
         // Calendar: the next months, every 15 minutes (only a change is read again).
         const g = get().data.mailboxes.find(x => x.id === mbId)?.gmail;
         if (q.calendar && (!g?.calAt || Date.now() - g.calAt > 15 * 60e3)) {

@@ -19,7 +19,9 @@ const LABELS: Record<keyof LayoutHints, RegExp> = {
 function cleanMoney(s: string): Money | undefined {
   const t = s.replace(/(^|[\s(:|])[C`¢](\s?)(?=\d)/g, '$1₹$2').replace(/(\d),\s+(\d{2,3}\b)/g, '$1,$2');
   if (/^\s*[₹$€£]?\s*-/.test(t) || /\bCr\b|\bCR\b/.test(t)) return undefined;     // credit balance / negative
-  const m = parseMoney(t, 'INR') ?? (/^\s*[₹]?\s*\d[\d,]*(?:\.\d{1,2})?\s*$/.test(t) ? { amount: Number(t.replace(/[^\d.]/g, '')), currency: 'INR' } : undefined);
+  // A bare figure in a box carries no currency of its own (''): the document's currency is decided by
+  // the reader from the whole statement ("Debit in AED", the bank's country), never assumed to be rupees.
+  const m = parseMoney(t, '') ?? (/^\s*[₹]?\s*\d[\d,]*(?:\.\d{1,2})?\s*$/.test(t) ? { amount: Number(t.replace(/[^\d.]/g, '')), currency: /₹/.test(t) ? 'INR' : '' } : undefined);
   return m && m.amount > 0 ? m : undefined;
 }
 

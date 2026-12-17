@@ -582,6 +582,8 @@ async function useEngine(er: EngineResult, x: {
   if (det && type === 'order') return undefined;
   const detDone = det && !(det.missing?.length);
   const merged = detDone ? { ...data, ...nonNull(det!.entity.data) } : { ...(det ? nonNull(det.entity.data) : {}), ...data };
+  // The currency the engine read, when the document itself prints it ("Debit in AED"), wins over a guess.
+  if (r.currency && merged.currency !== r.currency && new RegExp(`\\b${r.currency}\\b`).test(full)) merged.currency = r.currency;
   const need = requiredFor(kind, { ...r, total_due: merged.outstanding as number ?? r.total_due, amount: (merged.amount as number) ?? r.amount, due_date: (merged.dueDate as string) ?? r.due_date, company });
   const missing = type === 'card' ? (['outstanding', 'dueDate'] as const).filter(k => merged[k] == null && !(k === 'dueDate' && merged.outstanding === 0))
     : type === 'bill' ? (['amount', 'dueDate'] as const).filter(k => merged[k] == null && !(k === 'dueDate' && merged.paid))

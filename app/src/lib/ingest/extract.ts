@@ -435,7 +435,7 @@ const ISSUERS: [RegExp, string][] = [
   [/emiratesnbd|emirates\s*nbd|\bliv\.me\b/i, 'Emirates NBD'], [/bankfab|first\s+abu\s+dhabi\s+bank/i, 'First Abu Dhabi Bank'], [/adcb|abu\s+dhabi\s+commercial/i, 'ADCB'],
   [/mashreq/i, 'Mashreq'], [/rakbank|rak\s*bank/i, 'RAKBANK'], [/emiratesislamic|emirates\s+islamic/i, 'Emirates Islamic'], [/dib\.ae|dubai\s+islamic\s+bank/i, 'Dubai Islamic Bank'],
   [/adib|abu\s+dhabi\s+islamic/i, 'ADIB'], [/cbd\.ae|commercial\s+bank\s+of\s+dubai/i, 'Commercial Bank of Dubai'], [/deemfinance|\bdeem\b/i, 'Deem'],
-  [/wio\.io|wiobank|\bwio\s+bank/i, 'Wio Bank'], [/nbf\.ae|national\s+bank\s+of\s+fujairah/i, 'National Bank of Fujairah'], [/ajmanbank|ajman\s+bank/i, 'Ajman Bank'],
+  [/wio\.io|wiobank|\bwio\s+bank/i, 'Wio Bank'], [/mawarid/i, 'Mawarid Finance'], [/nbf\.ae|national\s+bank\s+of\s+fujairah/i, 'National Bank of Fujairah'], [/ajmanbank|ajman\s+bank/i, 'Ajman Bank'],
   [/citibank\.ae|citi\s*uae/i, 'Citibank'], [/hsbc\.ae/i, 'HSBC']
 ];
 export function institutionOf(from: string | undefined, text: string): string | undefined {
@@ -457,6 +457,9 @@ export function buildEntity(section: SectionId, from: string | undefined, subjec
   const all = `${subject}\n${text}`;
   const cur = dominantCurrency(all, from);
   const conf = 0.6;
+  // Figures read from the layout without a currency mark take the document's currency.
+  const own = (m?: Money) => (m && !m.currency ? { ...m, currency: cur } : m);
+  hints = { ...hints, totalDue: own(hints.totalDue), minDue: own(hints.minDue) };
 
   if (section === 'money') {
     const smart = scoredDue(all, cur, receivedAt);
