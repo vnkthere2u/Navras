@@ -442,7 +442,8 @@ export default {
       if (parts[2] === 'ticket' && req.method === 'POST') { const b = await req.json<any>().catch(() => ({})); return json({ url: await G.newTicket(env, alias, typeof b.hint === 'string' ? b.hint : undefined) }); }
       if (parts[2] === 'status' && req.method === 'GET') return json(await G.status(env, alias));
       if (parts[2] === 'disconnect' && req.method === 'POST') { await G.disconnect(env, alias); return json({ ok: true }); }
-      if (parts[2] === 'token' && req.method === 'POST') return G.pass(env, alias);
+      // The pass is read by the app in the browser: it needs the same CORS headers as every other reply.
+      if (parts[2] === 'token' && req.method === 'POST') { const r = await G.pass(env, alias); const out = new Response(r.body, r); Object.entries(cors).forEach(([k, v]) => out.headers.set(k, String(v))); return out; }
       return json({ error: 'not_found' }, 404);
     }
 
