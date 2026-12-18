@@ -71,10 +71,10 @@ describe('sharing a ticket PDF to Navras', () => {
     commit(d, { id: 'd', source: src, section: 'travel', summary: '', confidence: 1, entity: { type: 'ticket', data: { ...base, codes: [{ blobId: 'q4', name: 'c.png', mime: 'image/png', text: 'CODE-2' }] } } });
     expect(d.tickets![0].codes).toHaveLength(3);
   });
-  it('a photo that is not a ticket is left for the text reader (bill, receipt…)', async () => {
-    const r = await ingestFile({ name: 'receipt.jpg', type: 'image/jpeg', bytes: new Uint8Array([1, 2, 3]) }, { channel: 'share', identity: {}, senders: [], seen: new Set(), ocr: async () => 'Electricity bill\nAmount due AED 230.00\nDue date 25 Dec 2026' });
-    expect(r.autoCommit).toEqual([]);
-    expect(r.text).toMatch(/Electricity bill/);
+  it('a photo of a bill shared the same way goes to Bills (never a note)', async () => {
+    const r = await ingestFile({ name: 'IMG-20261217-WA0003.jpg', type: 'image/jpeg', bytes: new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]) }, { channel: 'share', identity: {}, senders: [], seen: new Set(), ocr: async () => 'Test Power Company\nElectricity bill\nAccount 5550012\nAmount due AED 230.00\nDue date 25 Dec 2026' });
+    expect(r.items).toEqual([]);
+    expect(r.autoCommit.map(x => [x.entity.type, x.entity.data.amount, x.entity.data.dueDate])).toEqual([['bill', 230, '2026-12-25']]);
   });
 });
 

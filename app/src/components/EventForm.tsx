@@ -27,9 +27,9 @@ export function EventForm({ t, onDone }: { t?: EventTicket; onDone: () => void }
     if (!file) return;
     setBusy(true); setNote(undefined);
     try {
-      const r = await st.readTicket(file);
-      if (!r) { setNote('That file type can’t be read — attach a PDF or a photo of the ticket.'); return; }
+      const r = await st.readAttachment(file, 'event');
       if (r.locked) { setNote('This PDF is password-protected. Open it, save an unlocked copy, and attach that.'); return; }
+      if (r.type && r.type !== 'ticket') { setNote(`${r.note ?? 'This doesn’t look like an event ticket.'} Share it to Navras instead and it goes to the right place.`); setExtra(e => ({ ...e, files: [...(e.files ?? []), ...(r.data.files ?? [])] })); return; }
       const d = r.data;
       setF(x => ({
         ...x,
@@ -43,7 +43,7 @@ export function EventForm({ t, onDone }: { t?: EventTicket; onDone: () => void }
         qr: e.qr ?? d.qr, codes: [...(e.codes ?? []), ...(d.codes ?? [])], files: [...(e.files ?? []), ...(d.files ?? [])], ticketsAt: d.qr ? 'attachment' : e.ticketsAt
       }));
       const found = [d.title && 'name', d.start && 'date', d.venue && 'venue', d.seats && 'seats', d.ref && 'booking'].filter(Boolean);
-      setNote(`${d.codes?.length ? `Entry code found${d.codes.length > 1 ? ` (${d.codes.length} tickets)` : ''}. ` : 'No entry code found on it — the ticket file is kept with the event. '}${found.length ? `Read: ${found.join(', ')}.` : 'Fill in the details below.'}`);
+      setNote(`${d.codes?.length ? `Entry code read${d.codes.length > 1 ? ` (${d.codes.length} tickets)` : ''}. ` : 'No entry code could be read on it — the ticket file is kept with the event. '}${found.length ? `Read: ${found.join(', ')}.` : 'Fill in the details below.'}${r.note ? ` ${r.note}` : ''}`);
     } catch (e: any) {
       setNote(`Couldn’t read it: ${e?.message ?? e}`);
     } finally { setBusy(false); }

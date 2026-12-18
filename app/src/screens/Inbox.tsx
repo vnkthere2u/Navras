@@ -55,7 +55,7 @@ export function Inbox() {
   );
 }
 
-const LABELS: Record<string, string> = { items: 'Item', expected: 'Delivery', amount: 'Amount', outstanding: 'Amount due', dueDate: 'Due date', validTill: 'Valid till', start: 'Date', remindAt: 'Date', title: 'Title', payee: 'Paid to', merchant: 'Service', institution: 'Bank / card', minDue: 'Minimum', last4: 'Card ••', statementDate: 'Statement', reference: 'Account no.', plan: 'Plan' };
+const LABELS: Record<string, string> = { venue: 'Venue', insurer: 'Insurer', policyNo: 'Policy no.', renewal: 'Renewal', type: 'Document', number: 'Number', validTo: 'Valid till', items: 'Item', expected: 'Delivery', amount: 'Amount', outstanding: 'Amount due', dueDate: 'Due date', validTill: 'Valid till', start: 'Date', remindAt: 'Date', title: 'Title', payee: 'Paid to', merchant: 'Service', institution: 'Bank / card', minDue: 'Minimum', last4: 'Card ••', statementDate: 'Statement', reference: 'Account no.', plan: 'Plan' };
 
 function fieldsFor(type: string): string[] {
   switch (type) {
@@ -63,6 +63,9 @@ function fieldsFor(type: string): string[] {
     case 'subscription': return ['merchant', 'plan', 'amount', 'validTill'];
     case 'card': return ['institution', 'last4', 'outstanding', 'minDue', 'dueDate', 'statementDate'];
     case 'trip': return ['title', 'start'];
+    case 'ticket': return ['title', 'start', 'venue'];
+    case 'policy': return ['insurer', 'policyNo', 'renewal'];
+    case 'iddoc': return ['type', 'number', 'validTo'];
     case 'note': return ['title', 'remindAt'];
     case 'order': return ['merchant', 'items', 'expected'];
     default: return [];
@@ -120,7 +123,7 @@ function ReviewCard({ p }: { p: PendingItem }) {
           </label>
           <div className="mt-3 space-y-2">
             {fields.map(f => {
-              const isDate = /date|till|start|remindAt|expected/i.test(f);
+              const isDate = /date|till|start|remindAt|expected|renewal|validTo/i.test(f);
               const isMoney = f === 'amount' || f === 'outstanding' || f === 'minDue';
               const need = missing.has(f) && (data[f] == null || data[f] === '');
               return (

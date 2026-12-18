@@ -126,7 +126,7 @@ const run = (cmd, cwd, env = {}) =>
   // App files go to the navras-static R2 bucket (served at static.<domain>, free and uncounted).
   // Names carry a content hash, so only new files are uploaded; old ones stay for phones mid-update.
   if (STATIC_ORIGIN) {
-    const TYPES = { '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml' };
+    const TYPES = { '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.woff2': 'font/woff2', '.png': 'image/png', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
     const have = new Set();
     let cursor;
     do { const l = await cf(`/accounts/${account.id}/r2/buckets/navras-static/objects?per_page=1000${cursor ? `&cursor=${cursor}` : ''}`).catch(() => []); for (const o of (Array.isArray(l) ? l : l.objects ?? [])) have.add(o.key); cursor = undefined; } while (cursor);
@@ -134,7 +134,8 @@ const run = (cmd, cwd, env = {}) =>
     let n = 0;
     for (const f of readdirSync(dir)) {
       const key = `assets/${f}`;
-      if (have.has(key)) continue;
+      // (.wasm files are re-sent each time so a stored copy with the wrong content type gets corrected.)
+      if (have.has(key) && !f.endsWith('.wasm')) continue;
       const type = TYPES[f.slice(f.lastIndexOf('.'))] ?? 'application/octet-stream';
       await cf(`/accounts/${account.id}/r2/buckets/navras-static/objects/${encodeURIComponent(key)}`, { method: 'PUT', body: readFileSync(join(dir, f)), headers: { 'content-type': type } });
       n++;

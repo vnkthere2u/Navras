@@ -64,19 +64,19 @@ const labelOf = (s: string): Key | undefined => {
 };
 
 /** Is this text a ticket for an event (and not a flight, train, bill or statement)? */
-export function looksLikeEventTicket(text: string): boolean {
+export function looksLikeEventTicket(text: string, min = 3): boolean {
   const t = text.slice(0, 6000);
   if (/\b(boarding\s+pass|pnr|flight\s*(?:no|number)|e-?ticket\s+(?:no|number)\s*[:\-]?\s*\d{3}-?\d{10}|baggage|departure\s+terminal|train\s+no|coach|berth|statement\s+date|minimum\s+(?:amount\s+)?due)\b/i.test(t)) return false;
   const signals = [
     /\b(electronic\s+ticket|e-?ticket|your\s+tickets?|admits?\s+(?:one|\d+)|admit\s+one|entry\s+pass)\b/i,
     /\b(doors?\s+open|show\s*(?:start|time)|showtime|event\s+date|gates?\s+open)\b/i,
-    /\b(?:row\s*[:\-]?\s*[A-Z0-9]{1,3}\b|seats?\s*[:\-]?\s*[A-Z]?\d{1,4}\b)/,
+    /\b(?:row\s*[:\-]?\s*[A-Z0-9]{1,3}\b|seats?\s*[:\-]?\s*[A-Z]?\d{1,4}\b)/i,
     /\b(screen\s*\d+|audi(?:torium)?\s*\d+|grandstand|stand\s+[A-Z0-9]|section\s+\d+|general\s+admission|fan\s+zone)\b/i,
     /\b(platinumlist|ticketmaster|bookmyshow|book\s*my\s*show|vox\s+cinemas|reel\s+cinemas|novo\s+cinemas|star\s+cinemas?|roxy|cinepolis|pvr|inox|insider\.in|district\b|eventbrite|coca-?cola\s+arena|etihad\s+arena|dubai\s+opera)\b/i,
     /\b(ticket\s*(?:#|no\.?|number)|booking\s+id|order\s+number)\b/i,
     /\b(concert|live\s+in|tour\s+20\d\d|festival|match|race\s+meeting|stand[- ]?up|comedy|theatre|musical|movie|cinema)\b/i
   ];
-  return signals.filter(s => s.test(t)).length >= 3;
+  return signals.filter(s => s.test(t)).length >= min;
 }
 
 const PROVIDERS: [RegExp, string][] = [

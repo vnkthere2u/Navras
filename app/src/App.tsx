@@ -36,6 +36,7 @@ import { More } from './screens/More';
 import { Settings, Privacy, Lab } from './screens/Settings';
 import { TabBar } from './components/TabBar';
 import { SectionPicker } from './components/SectionPicker';
+import { fileDocuments } from './lib/filedocs';
 import { QuickAdd } from './components/QuickAdd';
 import { Toasts } from './components/ui';
 import { takeSharedFiles, cleanSharedText, looksLikeInstructions, namesMissingFile } from './lib/share';
@@ -165,7 +166,6 @@ export default function App() {
       const st = useStore.getState();
       const texts = all.filter(f => f.type === 'text/x-navras-instruction');
       const rawText = (await Promise.all(texts.map(t => t.text()))).join('\n');
-      const images = all.filter(f => f.type.startsWith('image/'));
       const hasFiles = all.some(f => !texts.includes(f));
       // A file shared with text: the file is the content, the text is just the sharing app's
       // caption ("Emailing ticket.pdf", "Edit, Sign and Share PDF…") — it is not saved as notes.
@@ -175,25 +175,11 @@ export default function App() {
         else if (looksLikeInstructions(text)) setSharedText(text);
         else { await st.ingestText(text, 'Shared text'); st.toast('Shared text read on this phone'); st.go({ name: 'inbox' }); }
       }
-      // Shared photos (a bill, a receipt): read on this phone, then Review.
-      let n = 0;
-      if (images.length && st.data.settings.relayUrl) {
-        st.toast('Reading the shared picture on this phone…');
-        // A ticket (photo or screenshot) goes to Events with its entry code; anything else is read as text.
-        for (const img of images) {
-          const [r] = await st.ingestFiles([img]);
-          if (r.autoCommit.length || r.items.length) { n += r.autoCommit.length + r.items.length; continue; }
-          if (r.text?.trim()) n += await st.ingestText(r.text, img.name || 'Shared picture');
-        }
-      }
-      const files = all.filter(f => !texts.includes(f) && !images.includes(f));
-      if (files.length) await st.ingestFiles(files);
-      if (files.length || n) {
-        // Where it went: a booking read in full is already in Travel; everything else waits in Review.
-        const fresh = (useStore.getState().data.updates ?? []).filter(u => !u.seen && Date.now() - Date.parse(u.at) < 60e3 && u.kind !== 'review');
-        if (fresh.length && !useStore.getState().data.pending.some(p => Date.now() - Date.parse(p.source.receivedAt ?? '') < 60e3)) { st.toast(fresh[0].title, 'ok'); st.go({ name: (fresh[0].route ?? 'today') as any }); }
-        else { st.toast(`${files.length + images.length} shared file${files.length + images.length > 1 ? 's' : ''} read on this phone — check Review`); st.go({ name: 'inbox' }); }
-      }
+      // Shared files and photos (a ticket, boarding pass, bill, statement, policy, ID…): each is read on
+      // this phone, reviewed by Navras's engine, and filed on its card; what isn't certain waits in Review.
+      const files = all.filter(f => !texts.includes(f));
+      if (!files.length) return;
+      await fileDocuments(files);
     });
   }, [phase]);
 

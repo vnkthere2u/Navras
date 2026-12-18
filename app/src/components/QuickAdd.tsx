@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { NotebookPen, Pill, Cake, ReceiptText, Repeat, TrendingUp, Plane, Mail, FileUp, Bell, CreditCard, Ticket } from 'lucide-react';
+import { NotebookPen, Pill, Cake, ReceiptText, Repeat, TrendingUp, Plane, Mail, FileUp, Bell, CreditCard, Ticket, Paperclip, Loader2 } from 'lucide-react';
 import { useStore } from '../lib/store';
 import { randomId } from '../lib/crypto';
 import { todayIso, ampm } from '../lib/format';
@@ -8,10 +8,12 @@ import { Sheet, Field, Button, Segmented } from './ui';
 import { MedicineForm } from './MedicineForm';
 import { NoteBodyField } from './NoteBody';
 import { EventForm } from './EventForm';
+import { fileDocuments } from '../lib/filedocs';
 
 type Kind = 'note' | 'reminder' | 'medicine' | 'person' | 'bill' | 'subscription' | 'holding' | 'trip' | 'card' | 'event';
 
 const KINDS: { kind: Kind | 'file' | 'inbox'; label: string; icon: typeof Pill; color: string }[] = [
+  { kind: 'file', label: 'Upload document', icon: FileUp, color: '#EAD67F' },
   { kind: 'note', label: 'Note', icon: NotebookPen, color: '#D9E0C8' },
   { kind: 'reminder', label: 'Reminder', icon: Bell, color: '#DCD6F7' },
   { kind: 'medicine', label: 'Medicine', icon: Pill, color: '#F2DED5' },
@@ -22,7 +24,7 @@ const KINDS: { kind: Kind | 'file' | 'inbox'; label: string; icon: typeof Pill; 
   { kind: 'holding', label: 'Investment', icon: TrendingUp, color: '#CBE4DD' },
   { kind: 'trip', label: 'Trip / stay', icon: Plane, color: '#C9D9EE' },
   { kind: 'event', label: 'Event ticket', icon: Ticket, color: '#F2C6D0' },
-  { kind: 'file', label: 'Import file', icon: FileUp, color: '#EAD67F' },
+
   { kind: 'inbox', label: 'Add inbox', icon: Mail, color: '#EFE8E1' }
 ];
 
@@ -34,13 +36,7 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
   const importFiles = async (files: File[]) => {
     if (!files.length) return;
     close();
-    const st = useStore.getState();
-    const rs = await st.ingestFiles(files);
-    const n = rs.reduce((k, r) => k + r.items.length, 0);
-    const added = rs.flatMap(r => r.autoCommit);
-    if (added.length) { st.toast(`Added: ${added.map(a => a.summary.split(' · ')[0]).join(', ')}`); if (added.some(a => a.entity.type === 'ticket')) { sessionStorage.setItem('navras.travelTab', 'tickets'); st.go({ name: 'travel' }); } }
-    if (n || !added.length) st.toast(n ? `${n} item${n > 1 ? 's' : ''} found — check them in Review` : rs.flatMap(r => r.log)[0] ?? 'Nothing recognisable in that file', n ? 'ok' : 'warn');
-    if (n) st.go({ name: 'inbox' });
+    await fileDocuments(files);
   };
   return (
     <Sheet open={open} onClose={close} title={kind ? `New ${KINDS.find(k => k.kind === kind)!.label.toLowerCase()}` : 'Add to Navras'}>
@@ -66,10 +62,34 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
   );
 }
 
-function Form({ kind, done }: { kind: Kind; done: () => void }) {
+export function Form({ kind, done }: { kind: Kind; done: () => void }) {
   const update = useStore(s => s.update);
   const toast = useStore(s => s.toast);
   const [f, setF] = useState<Record<string, string>>({ date: todayIso(), times: '09:00', cycle: 'monthly', withFood: 'after', mode: 'flight', assetClass: 'mutual_fund', category: 'utility', color: 'plain' });
+  // A trip's ticket / boarding pass / hotel voucher attached here: read, reviewed, and kept with the trip.
+  const [extra, setExtra] = useState<Record<string, any>>({});
+  const [reading, setReading] = useState(false);
+  const [readNote, setReadNote] = useState<string>();
+  const tripFile = useRef<HTMLInputElement>(null);
+  const attachTrip = async (file?: File) => {
+    if (!file) return;
+    setReading(true); setReadNote(undefined);
+    try {
+      const r = await useStore.getState().readAttachment(file, 'travel');
+      if (r.locked) { setReadNote('This PDF is password-protected. Share it to Navras instead — it asks for the password in Review.'); return; }
+      const d = r.data;
+      if (r.type && r.type !== 'trip') { setReadNote(`${r.note ?? 'This isn’t a trip booking.'} Share it to Navras (or use Upload document) and it goes to the right place.`); return; }
+      const leg = d.legs?.[0], last = d.legs?.[d.legs.length - 1];
+      const start = String(d.start ?? leg?.depart ?? '');
+      setF(x => ({ ...x, mode: d.mode ?? x.mode, title: d.title ?? x.title ?? '', from: leg?.from ?? d.from ?? x.from ?? '', to: last?.to ?? d.to ?? x.to ?? '', city: d.mode === 'hotel' ? d.to ?? x.city ?? '' : x.city ?? '',
+        date: start.slice(0, 10) || x.date, time: start.slice(11, 16) || x.time || '', end: d.end ? String(d.end).slice(0, 10) : x.end ?? '', endTime: d.end ? String(d.end).slice(11, 16) : x.endTime ?? '',
+        carrier: d.carrier ?? leg?.carrier ?? x.carrier ?? '', number: d.number ?? leg?.number ?? x.number ?? '', pnr: d.pnr ?? d.bookingNo ?? x.pnr ?? '' }));
+      setExtra(e => ({ ...e, ...Object.fromEntries(Object.entries(d).filter(([k]) => ['legs', 'passengers', 'baggage', 'provider', 'amount', 'currency', 'seat', 'bookingNo', 'sourceText', 'status'].includes(k))),
+        files: [...(e.files ?? []), ...(d.files ?? [])], codes: [...(e.codes ?? []), ...(d.codes ?? [])] }));
+      const got = [d.title && 'route', (d.start || leg) && 'date', (d.pnr || d.bookingNo) && 'booking', d.legs?.length > 1 && `${d.legs.length} flights`].filter(Boolean);
+      setReadNote(`${got.length ? `Read: ${got.join(', ')}.` : 'Fill in the details below.'}${d.codes?.length ? ` Boarding pass / ticket code read${d.codes.length > 1 ? ` (${d.codes.length})` : ''}.` : ''} The file is kept with the trip.${r.note ? ` ${r.note}` : ''}`);
+    } catch (e: any) { setReadNote(`Couldn’t read it: ${e?.message ?? e}`); } finally { setReading(false); }
+  };
   const set = (k: string) => (e: { target: { value: string } }) => setF(x => ({ ...x, [k]: e.target.value }));
   const num = (k: string) => (f[k] ? Number(f[k].replace(/,/g, '')) : undefined);
   const base = () => ({ id: randomId(), createdAt: new Date().toISOString(), source: { channel: 'manual' as const } });
@@ -87,8 +107,16 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
           case 'card': need('institution', 'Bank'); d.cards.push({ ...base(), remindTime: f.rtime || undefined, kind: 'credit_card', institution: f.institution, last4: f.last4, currency: f.currency ?? 'INR', outstanding: num('amount'), minDue: num('minDue'), dueDate: f.date }); break;
           case 'holding': need('name', 'Name'); d.holdings.push({ ...base(), assetClass: f.assetClass as any, name: f.name, isin: f.isin?.toUpperCase() || undefined, platform: f.platform, units: num('units') ?? 0, invested: num('invested') ?? 0, price: num('price'), pricedAt: todayIso(), transactions: num('invested') ? [{ date: f.date, amount: -(num('invested') ?? 0) }] : [] }); break;
           case 'trip':
-            if (f.mode === 'hotel') { need('title', 'Hotel'); d.trips.push({ ...base(), mode: 'hotel', title: f.title, to: f.city?.trim() || undefined, pnr: f.pnr?.trim() || undefined, start: f.time ? `${f.date}T${f.time}:00` : f.date, end: f.end ? (f.endTime ? `${f.end}T${f.endTime}:00` : f.end) : undefined }); break; }
-            need('title', 'Title'); d.trips.push({ ...base(), mode: f.mode as any, title: f.title, pnr: f.pnr, number: f.number, carrier: f.carrier, start: f.time ? `${f.date}T${f.time}:00` : f.date, from: f.from?.toUpperCase(), to: f.to?.toUpperCase() }); break;
+            {
+              const kept: Record<string, any> = { ...extra, files: extra.files?.length ? extra.files : undefined, codes: extra.codes?.length ? extra.codes : undefined };
+              if (f.mode === 'hotel') { need('title', 'Hotel'); d.trips.push({ ...base(), ...kept, mode: 'hotel', title: f.title, to: f.city?.trim() || undefined, pnr: f.pnr?.trim() || undefined, start: f.time ? `${f.date}T${f.time}` : f.date, end: f.end ? (f.endTime ? `${f.end}T${f.endTime}` : f.end) : undefined, legs: undefined }); break; }
+              need('title', 'Title');
+              // Legs read from the ticket are kept; a date or time corrected here moves the first one.
+              const start = f.time ? `${f.date}T${f.time}` : f.date;
+              const legs = kept.legs?.length ? kept.legs.map((l: any, i: number) => (i === 0 && l.depart?.slice(0, 10) !== f.date ? { ...l, depart: start } : l)) : undefined;
+              d.trips.push({ ...base(), ...kept, legs, mode: f.mode as any, title: f.title, pnr: f.pnr, number: f.number, carrier: f.carrier, start, from: f.from?.toUpperCase(), to: f.to?.toUpperCase() });
+              break;
+            }
         }
       });
       toast('Saved');
@@ -159,6 +187,13 @@ function Form({ kind, done }: { kind: Kind; done: () => void }) {
         {date('Invested on')}
       </>}
       {kind === 'trip' && <>
+        <input ref={tripFile} type="file" className="hidden" accept="application/pdf,.pdf,image/*" onChange={e => { attachTrip(e.target.files?.[0]); e.target.value = ''; }} />
+        <button onClick={() => tripFile.current?.click()} disabled={reading} className="pressable flex w-full items-center gap-3 rounded-2xl bg-[#C9D9EE]/60 p-4 text-left ring-1 ring-[#191714]/[.06]">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-white">{reading ? <Loader2 size={18} className="animate-spin" /> : <Paperclip size={18} />}</span>
+          <span className="min-w-0 flex-1"><span className="block text-[14px] font-bold">{reading ? 'Reading it…' : extra.files?.length ? 'Attach another file' : 'Attach ticket, boarding pass or hotel booking'}</span>
+            <span className="block text-[12px] text-[#6E675D]">PDF or photo · details and the pass code are read from it</span></span>
+        </button>
+        {readNote && <p className="rounded-xl bg-[#F6F1EC] px-3 py-2 text-[12.5px]">{readNote}</p>}
         <Segmented value={f.mode as 'flight' | 'train' | 'hotel'} onChange={v => setF(x => ({ ...x, mode: v }))} options={[{ value: 'flight', label: 'Flight' }, { value: 'train', label: 'Train' }, { value: 'hotel', label: 'Hotel' }]} />
         {f.mode === 'hotel' ? <>
           <Field label="Hotel"><input className="field" value={f.title ?? ''} onChange={set('title')} autoFocus /></Field>

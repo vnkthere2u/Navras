@@ -25,8 +25,8 @@ import { fmtMoney, senderCurrency } from '../money';
 import { parseVcf } from './vcf';
 import { readXlsx, readCsv, holdingsFromSheets, asOfFromSheets } from './sheet';
 import { randomId, sha256Hex } from '../crypto';
-import { readTicketFile, isImageFile, codesFromTicketPdfs } from './ticketdoc';
-import { looksLikeEventTicket } from './eventticket';
+import { codesFromTicketPdfs } from './ticketdoc';
+import { routeDocument, isImageFile, type FileReader, type RouteCtx } from './router';
 
 export interface IngestContext {
   mailboxId?: string;
@@ -45,6 +45,8 @@ export interface IngestContext {
   learn?: (l: Learned) => void;
   /** Reads the text in a photo (on the phone). */
   ocr?: (image: Blob) => Promise<string>;
+  /** Navras's engine reviewing a shared or uploaded document (what it is, its details). */
+  readFile?: FileReader;
 }
 
 export interface IngestResult {
@@ -688,11 +690,17 @@ export async function unlockPdf(bytes: Uint8Array, password: string, identity: I
 
 /** Share-sheet / file picker entry point. */
 export async function ingestFile(file: { name: string; type: string; bytes: Uint8Array }, ctx: IngestContext): Promise<IngestResult> {
+  // What the file really is, from its first bytes: apps (WhatsApp, file managers) often share files with
+  // no extension or a generic type.
+  const head = file.bytes.subarray(0, 12);
+  const sniffed = head[0] === 0x25 && head[1] === 0x50 && head[2] === 0x44 && head[3] === 0x46 ? 'application/pdf'
+    : head[0] === 0xff && head[1] === 0xd8 ? 'image/jpeg' : head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47 ? 'image/png'
+    : head[0] === 0x52 && head[1] === 0x49 && head[8] === 0x57 && head[9] === 0x45 ? 'image/webp' : undefined;
+  if (sniffed && file.type !== sniffed) file = { ...file, type: sniffed, name: /\.[a-z0-9]{2,4}$/i.test(file.name) && !/\.(bin|tmp|dat)$/i.test(file.name) ? file.name : `${file.name || 'shared'}.${sniffed.split('/')[1].replace('jpeg', 'jpg')}` };
   const name = file.name.toLowerCase();
   if (name.endsWith('.eml') || file.type === 'message/rfc822') return ingestRawEmail(file.bytes, ctx);
   const res = empty();
-  const label = meaningfulName(file.name) || 'Shared document';
-  const source: SourceRef = { channel: ctx.channel, sender: file.name, subject: file.name, receivedAt: new Date().toISOString(), sample: ctx.sample || undefined };
+  const source: SourceRef = { channel: ctx.channel, sender: ctx.channel === 'share' ? 'Shared to Navras' : file.name, subject: file.name, receivedAt: new Date().toISOString(), sample: ctx.sample || undefined };
   const push: Push = (section, summary, confidence, type, data, extra) =>
     res.items.push({ id: randomId(), source, section, summary, confidence, entity: { type, data }, ...extra });
 
@@ -731,7 +739,7 @@ export async function ingestFile(file: { name: string; type: string; bytes: Uint
     if (!res.items.length && !cal.events.length) res.log.push(`No events found in ${file.name}`);
     return res;
   }
-  if (name.endsWith('.pdf') || file.type === 'application/pdf') {
+  if (name.endsWith('.pdf') || /pdf/i.test(file.type)) {
     const pdf = await extractPdfText(file.bytes, ctx.identity);
     if (pdf.locked) {
       res.lockedPdf = [{ sender: file.name, filename: file.name }];
@@ -740,36 +748,39 @@ export async function ingestFile(file: { name: string; type: string; bytes: Uint
       return res;
     }
     if (pdf.passwordPattern) res.learnedPassword = { sender: file.name, pattern: pdf.passwordPattern };
-    // An event ticket (concert, show, match, cinema): its details, entry code(s) and the PDF itself.
-    if (looksLikeEventTicket(pdf.text)) {
-      const t = await readTicketFile(file, { save: ctx.saveBlob, read: ctx.read, text: pdf.text, cells: pdf.cells, password: pdf.usedPassword });
-      if (t?.data.title) { pushTicket(res, source, t.data, t.complete); return res; }
+    // A fund / demat statement lists many holdings: each one is its own item.
+    const drafts = documentDrafts(pdf.text, file.name, pdf.cells);
+    if (drafts.some(d => d.entity.type === 'holding')) {
+      for (const d of drafts) res.items.push({ ...d, source });
+      return res;
     }
-    ingestDocumentText(pdf.text, file.name, label, push, undefined, undefined, pdf.cells);
-    // A shared ticket keeps the PDF with the trip (encrypted), same as one that came by email.
-    for (const it of res.items) if (it.entity.type === 'trip' && it.entity.data.legs?.length && ctx.saveBlob && file.bytes.length <= 15e6)
-      it.entity.data.files = [{ blobId: await ctx.saveBlob(file.bytes), name: file.name || 'ticket.pdf', mime: 'application/pdf' }];
-    if (!res.items.length) res.log.push(`Nothing recognisable in ${file.name}`);
-    res.autoCommit.push(...res.items.filter(confirmedBooking));
-    res.items = res.items.filter(x => !confirmedBooking(x));
+    // Anything else is one document: read, reviewed and filed on its card (router.ts).
+    const scanned = pdf.text.replace(/\s/g, '').length < 80;
+    await route(file, ctx, source, res, scanned ? undefined : { text: pdf.text, cells: pdf.cells, password: pdf.usedPassword });
     return res;
   }
-  // A photo or screenshot of a ticket: its text read on the phone, its entry code cut out.
+  // A photo or screenshot (a ticket, boarding pass, bill, receipt, policy, ID…): read on the phone.
   if (isImageFile(name, file.type)) {
-    const text = ctx.ocr ? await ctx.ocr(new Blob([file.bytes as BlobPart], { type: file.type || 'image/png' })).catch(() => '') : '';
-    const t = await readTicketFile(file, { save: ctx.saveBlob, read: ctx.read, text });
-    if (t?.data.title) { pushTicket(res, source, t.data, t.complete); return res; }
-    res.text = text;      // not a ticket: the caller reads the picture's text as a bill, receipt or note
-    res.log.push(`No ticket found in ${file.name}. To keep a ticket photo, use Add → Event ticket.`);
+    await route(file, ctx, source, res);
     return res;
   }
   res.log.push(`Unsupported file type: ${file.name}`);
   return res;
 }
 
-/** A ticket read from a file: filed straight into Events when its name and date (or booking) were read. */
-function pushTicket(res: IngestResult, source: SourceRef, data: Record<string, any>, complete: boolean) {
-  const item: PendingItem = { id: randomId(), source, section: 'travel', summary: `${data.title}${data.start ? ` · ${String(data.start).replace('T', ' ')}` : ''}${data.venue ? ` · ${String(data.venue).split(',')[0]}` : ''}`,
-    confidence: complete ? 0.92 : 0.6, entity: { type: 'ticket', data }, missing: complete ? [] : ['start'] };
-  (complete ? res.autoCommit : res.items).push(item);
+/** The built-in readers' drafts for a document's text (trips, statements, bills, funds…). */
+export function documentDrafts(text: string, name: string, cells?: PdfCell[]): PendingItem[] {
+  const out: PendingItem[] = [];
+  const src: SourceRef = { channel: 'share', sender: name, subject: name };
+  ingestDocumentText(text, name, meaningfulName(name) || name, (section, summary, confidence, type, data, extra) => out.push({ id: randomId(), source: src, section, summary, confidence, entity: { type, data }, ...extra }), undefined, undefined, cells);
+  return out;
 }
+
+async function route(file: { name: string; type: string; bytes: Uint8Array }, ctx: IngestContext, source: SourceRef, res: IngestResult, pre?: { text: string; cells?: PdfCell[]; password?: string }) {
+  const rctx: RouteCtx = { identity: ctx.identity, saveBlob: ctx.saveBlob, ocr: ctx.ocr, readFile: ctx.readFile, builtIn: documentDrafts };
+  const r = await routeDocument(file, rctx, source, pre);
+  if (r.read.locked) { res.lockedPdf = [{ sender: file.name, filename: file.name }]; return; }
+  if (r.auto) res.autoCommit.push(r.auto);
+  if (r.review) res.items.push(r.review);
+}
+

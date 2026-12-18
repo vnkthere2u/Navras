@@ -56,12 +56,12 @@ export function TicketsList({ onOpen }: { onOpen: (id: string) => void }) {
 }
 
 /** One entry code per ticket ("Ticket 2 of 6 · Row F · Seat 97"), swiped through at the gate. */
-function Codes({ codes }: { codes: NonNullable<EventTicket['codes']> }) {
+export function Codes({ codes, hint }: { codes: NonNullable<EventTicket['codes']>; hint?: string }) {
   const [i, setI] = useState(0);
   const c = codes[Math.min(i, codes.length - 1)];
   return (
     <div>
-      <QrImage key={c.blobId} file={c} label={c.label ?? `Ticket ${i + 1} of ${codes.length}`} />
+      <QrImage key={c.blobId} file={c} hint={hint} label={c.label ?? `Ticket ${i + 1} of ${codes.length}`} />
       <div className="mt-2 flex items-center justify-between">
         <button aria-label="Previous ticket" disabled={i === 0} onClick={() => setI(i - 1)} className="pressable grid h-10 w-10 place-items-center rounded-full bg-[#191714]/[.06] disabled:opacity-30"><ChevronLeft size={18} /></button>
         <span className="text-[13px] font-bold">{i + 1} / {codes.length}</span>
@@ -72,7 +72,7 @@ function Codes({ codes }: { codes: NonNullable<EventTicket['codes']> }) {
 }
 
 /** The entry QR, shown big enough to scan at the gate. */
-function QrImage({ file, label }: { file: NonNullable<EventTicket['qr']>; label?: string }) {
+export function QrImage({ file, label, hint }: { file: NonNullable<EventTicket['qr']>; label?: string; hint?: string }) {
   const [url, setUrl] = useState<string>();
   useEffect(() => {
     let u: string | undefined;
@@ -82,9 +82,9 @@ function QrImage({ file, label }: { file: NonNullable<EventTicket['qr']>; label?
   }, [file.blobId]); // eslint-disable-line
   return (
     <div className="grid place-items-center rounded-2xl bg-white p-4 ring-1 ring-[#191714]/10">
-      {url ? <img src={url} alt="Entry QR code" className="h-56 w-56 object-contain [image-rendering:pixelated]" /> : <div className="h-56 w-56 animate-pulse rounded-xl bg-[#191714]/[.05]" />}
+      {url ? <img src={url} alt="Entry code" className={clsx('object-contain [image-rendering:pixelated]', /PDF417|Code|ITF|Codabar/.test((file as { format?: string }).format ?? '') ? 'h-32 w-full' : 'h-56 w-56')} /> : <div className="h-56 w-56 animate-pulse rounded-xl bg-[#191714]/[.05]" />}
       {label && <div className="mt-2 text-[14px] font-bold">{label}</div>}
-      <div className="mt-1 text-[12px] font-semibold text-[#6E675D]">Show this at the entrance · turn your screen brightness up</div>
+      <div className="mt-1 text-[12px] font-semibold text-[#6E675D]">{hint ?? 'Show this at the entrance'} · turn your screen brightness up</div>
     </div>
   );
 }

@@ -10,7 +10,7 @@ export const MODELS = { deep: ENGINE_MODEL, fast: FAST_MODEL } as const;
 const MAX_INPUT = 16000;           // characters of mail text sent to the model
 
 export const KINDS = ['card_statement', 'bill', 'subscription', 'payment_receipt', 'order', 'event_ticket', 'travel', 'investment', 'insurance', 'loan', 'bank_statement',
-  'personal_document', 'personal', 'promotion', 'newsletter', 'security_alert', 'other'] as const;
+  'personal_document', 'personal', 'promotion', 'newsletter', 'security_alert', 'id_document', 'medical', 'other'] as const;
 
 export interface ReadInput { from?: string; subject?: string; date?: string; text: string; attachments?: { name: string; text?: string }[]; hint?: string }
 
@@ -156,4 +156,71 @@ export async function readDocument(ai: Ai, kind: 'policy' | 'id', text: string, 
     else if (k === 'extra' && Array.isArray(v)) keep.extra = v.filter((x: any) => x && typeof x.label === 'string' && typeof x.value === 'string').slice(0, 8).map((x: any) => ({ label: x.label.slice(0, 40), value: x.value.slice(0, 120) }));
   }
   return keep;
+}
+
+// ---------------------------------------------------------------- any shared document
+// A file the person shared or uploaded (PDF, or a photo's text read on the phone): what it is, and its
+// details for the card it belongs on. The phone checks every value against the text before using it.
+
+const FILE_SYSTEM = `You read one document that a person shared with their personal life-admin app (a PDF, or the text of a photo or screenshot read by text recognition, which may have small errors and stray characters from pictures). Say what it is and fill in the JSON form. Answer with JSON only.
+
+"kind" — pick one:
+- travel: flight e-ticket / itinerary, boarding pass, train ticket, bus ticket, hotel or stay booking, car rental.
+- event_ticket: ticket for a concert, show, match, race, movie, attraction or other event at a set date and time.
+- card_statement: credit card statement. bank_statement: bank account statement. loan: loan statement or schedule.
+- bill: something to pay (utility, phone, rent, school fee, tax, premium due). payment_receipt: proof of a payment made, invoice already paid.
+- subscription: a recurring plan's invoice or receipt. order: a purchase/delivery document.
+- insurance: insurance policy schedule, certificate, renewal notice, premium receipt.
+- id_document: passport, national ID, Emirates ID, Aadhaar, PAN, driving licence, visa, residence permit.
+- investment: mutual fund / demat / holdings statement, contract note.
+- medical: prescription, lab report, discharge summary. other: anything else.
+
+Copy values exactly as printed; leave out anything not in the document. Never guess. Dates YYYY-MM-DD, date-times YYYY-MM-DDTHH:MM (24-hour, local). Amounts as plain numbers. currency as ISO code.
+Text from photos and two-column layouts often splits one value over two lines, or puts the next column's value in the middle of it. Example: "Venue(s) Seats / INOX: Forum Mall, Elgin DC-N17, N18 / Road(Screen 4)" means venue "INOX: Forum Mall, Elgin Road (Screen 4)" and seats "DC-N17, N18". Give each value whole, made only of words that are in the text. A ticket count such as "1 of 2" is not a seat. Ignore stray characters from pictures and logos.
+
+Form (fill only what applies):
+{"kind":"…","confidence":0.0-1.0,"company":"issuer, airline, rail operator, hotel, organiser or merchant","title":"short title","summary":"one line",
+"currency":"","amount":0,"total_due":0,"minimum_due":0,"due_date":"","statement_date":"","credit_limit":0,"card_last4":"","reference":"","category":"utility|telecom|internet|rent|education|tax|insurance|loan|other","plan":"","cycle":"monthly|quarterly|yearly|weekly","valid_till":"","order_id":"","items":"",
+"travel_mode":"flight|train|bus|hotel|car","travel_type":"booking|boarding_pass|change|cancellation","pnr":"booking reference / PNR","passenger":"",
+"legs":[{"flight_number":"e.g. EK 512","from_airport":"IATA","to_airport":"IATA","depart":"YYYY-MM-DDTHH:MM","arrive":"YYYY-MM-DDTHH:MM","seat":""}],
+"train_number":"","from_station":"","to_station":"","depart":"YYYY-MM-DDTHH:MM","arrive":"YYYY-MM-DDTHH:MM","coach":"","seat":"",
+"hotel_name":"","address":"city or address","check_in":"YYYY-MM-DDTHH:MM or YYYY-MM-DD","check_out":"YYYY-MM-DDTHH:MM or YYYY-MM-DD",
+"event_name":"","venue":"","event_start":"YYYY-MM-DDTHH:MM","seats":"","quantity":0,"booking_ref":"","event_kind":"movie|concert|show|sports|attraction|other",
+"insurer":"","policy_kind":"health|life|term|motor|home|travel|other","policy_no":"","insured":"","sum_insured":0,"premium":0,"frequency":"yearly|half-yearly|quarterly|monthly|single","start":"YYYY-MM-DD","renewal":"YYYY-MM-DD","nominee":"",
+"id_type":"Passport | Emirates ID | Aadhaar | PAN | Driving licence | Visa | Residence permit | other","id_number":"","holder_name":"","valid_from":"","valid_to":"",
+"fund_scheme":"","folio":"","units":0,
+"evidence":{"field name":"the exact words the value came from"}}`;
+
+const dt = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(v.trim()) ? v.trim() : undefined);
+
+/** The document form, cleaned: the mail fields plus trip legs, train, hotel, policy and ID fields. */
+export function cleanFile(o: Record<string, unknown>): Record<string, unknown> {
+  const base = clean(o);
+  const str = (v: unknown, n = 120) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined);
+  const num = (v: unknown) => { const x = typeof v === 'string' ? Number(v.replace(/[^0-9.-]/g, '')) : v; return typeof x === 'number' && isFinite(x) && x !== 0 ? x : undefined; };
+  const date = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : undefined);
+  const iata = (v: unknown) => (typeof v === 'string' && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : undefined);
+  const legs = Array.isArray(o.legs) ? o.legs.slice(0, 8).map((l: any) => ({ flight_number: str(l?.flight_number, 10)?.replace(/\s+/g, '').toUpperCase(), from_airport: iata(l?.from_airport), to_airport: iata(l?.to_airport), depart: dt(l?.depart), arrive: dt(l?.arrive), seat: str(l?.seat, 8) }))
+    .map(l => Object.fromEntries(Object.entries(l).filter(([, v]) => v !== undefined))).filter(l => Object.keys(l).length >= 2) : [];
+  const extra: Record<string, unknown> = {
+    travel_mode: ['flight', 'train', 'bus', 'hotel', 'car'].includes(String(o.travel_mode)) ? String(o.travel_mode) : undefined, legs: legs.length ? legs : undefined,
+    train_number: str(o.train_number, 12), from_station: str(o.from_station, 60), to_station: str(o.to_station, 60), arrive: dt(o.arrive), depart: dt(o.depart) ?? base.depart, coach: str(o.coach, 10), seat: str(o.seat, 20),
+    hotel_name: str(o.hotel_name, 120), address: str(o.address, 200), check_in: dt(o.check_in), check_out: dt(o.check_out),
+    insurer: str(o.insurer), policy_kind: ['health', 'life', 'term', 'motor', 'home', 'travel', 'other'].includes(String(o.policy_kind)) ? String(o.policy_kind) : undefined, policy_no: str(o.policy_no, 40), insured: str(o.insured, 160),
+    sum_insured: num(o.sum_insured), premium: num(o.premium), frequency: ['yearly', 'half-yearly', 'quarterly', 'monthly', 'single'].includes(String(o.frequency)) ? String(o.frequency) : undefined, start: date(o.start), renewal: date(o.renewal), nominee: str(o.nominee, 80),
+    id_type: str(o.id_type, 40), id_number: str(o.id_number, 40), holder_name: str(o.holder_name, 100), valid_from: date(o.valid_from), valid_to: date(o.valid_to)
+  };
+  for (const k of Object.keys(extra)) if (extra[k] === undefined) delete extra[k];
+  return { ...base, ...extra };
+}
+
+export async function readFile(ai: Ai, name: string, text: string, model: string = ENGINE_MODEL): Promise<Record<string, unknown> | undefined> {
+  const user = `File: ${clip(name, 120)}\n\n${clip(text, 9000)}`;
+  const run = async (temperature: number) => {
+    const r: any = await ai.run(model as any, { messages: [{ role: 'system', content: FILE_SYSTEM }, { role: 'user', content: user }], max_tokens: 1200, temperature } as any);
+    const out = typeof r?.response === 'string' ? r.response : r?.choices?.[0]?.message?.content ?? (typeof r?.response === 'object' ? JSON.stringify(r.response) : '');
+    return parseReply(String(out ?? ''));
+  };
+  const o = (await run(0)) ?? (await run(0.2));
+  return o ? cleanFile(o) : undefined;
 }

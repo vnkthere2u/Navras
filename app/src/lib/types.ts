@@ -140,6 +140,7 @@ export interface Trip extends Base {
   status?: 'confirmed' | 'changed' | 'cancelled';
   updates?: { at: string; note: string }[];   // what later emails changed
   files?: { blobId: string; name: string; mime: string }[];   // e-tickets, itinerary, invoice from the emails (encrypted)
+  codes?: EntryCodeRef[];     // boarding-pass / ticket codes, decoded from the pass and drawn again
 }
 
 export interface FlightLeg {
@@ -189,6 +190,9 @@ export interface Person extends Base {
 }
 
 /** Tickets for a movie, concert, show, match or attraction (kept under Travel → Tickets). */
+/** An entry code (QR, Aztec, PDF417…) decoded from a ticket or pass and drawn again from its content. */
+export interface EntryCodeRef { blobId: string; name: string; mime: string; label?: string; text?: string; format?: string }
+
 export interface EventTicket extends Base {
   kind: 'movie' | 'concert' | 'show' | 'sports' | 'attraction' | 'other';
   title: string;              // the movie or event
@@ -201,7 +205,7 @@ export interface EventTicket extends Base {
   ticketsAt?: 'email' | 'attachment' | 'app' | 'later';
   ticketsApp?: string;        // e.g. "Platinumlist app"
   qr?: { blobId: string; name: string; mime: string };   // the entry QR code from the email (encrypted)
-  codes?: { blobId: string; name: string; mime: string; label?: string; text?: string }[];   // one entry code per ticket (PDF pages, photos); text = what it scans as
+  codes?: EntryCodeRef[];   // one entry code per ticket (PDF pages, photos)
   category?: string;          // "Grandstand A - Section 4", "Adult 13+"
   doors?: string;             // doors open HH:MM (when it differs from the start)
   holder?: string;            // the name printed on the ticket
@@ -342,7 +346,7 @@ export interface PendingItem {
   checked?: boolean;          // already re-read by Navras's engine (Review clean-up)
 }
 
-export type EntityType = 'card' | 'bill' | 'subscription' | 'holding' | 'trip' | 'person' | 'note' | 'order' | 'ticket' | 'locked';
+export type EntityType = 'card' | 'bill' | 'subscription' | 'holding' | 'trip' | 'person' | 'note' | 'order' | 'ticket' | 'policy' | 'iddoc' | 'locked';
 
 export type MealSlot = 'wake' | 'before_breakfast' | 'after_breakfast' | 'before_lunch' | 'after_lunch' | 'before_dinner' | 'after_dinner' | 'bedtime';
 

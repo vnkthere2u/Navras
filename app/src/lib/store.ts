@@ -2,7 +2,7 @@ import { samePayee, payeeKey } from './dues';
 import { create } from 'zustand';
 import { sameTrip, mergeTrip, parseFlightBooking, bookingToTrip, PARSER_V } from './ingest/flights';
 import { parseTrainTicket, TRAIN_V } from './ingest/trains';
-import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem, UpdateEntry, EventTicket } from './types';
+import type { VaultData, PendingItem, Mailbox, Provider, SenderProfile, Card, Bill, Subscription, Holding, Trip, Person, Note, Order, TickerItem, UpdateEntry, EventTicket, Policy, IdDoc } from './types';
 import { STATUS_RANK } from './ingest/orders';
 import { createSpace, deleteSpace, parseLink, syncOnce, rebase, primeFreshDevice, clearBase, clearPendingLink, type SyncConfig } from './sync';
 import { createVault, unlockVault, saveVault, vaultExists, emptyVault, wipeVault, saveBlob, loadBlob, deleteBlob, writeSosCard, openVaultWithKey, clearGrace, takeGrace } from './vault';
@@ -18,7 +18,7 @@ import { ensureEraseKeys, eraseOnServer, stopPhoneAlerts } from './erase';
 import { readWithKnowledge, merged, absorb, learnFrom, fromEntity, type Learned } from './knowledge';
 import { sharedKnowledge, shareLearned } from './knowclient';
 import { googlePass, listNew, fetchRaw, calendarRaw, BACKFILL_DAYS, QUERY_V, diag } from './googlemail';
-import { relayEngine, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
+import { relayEngine, relayFileReader, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
 import { lastStats, registerAlias, listInbox, fetchItem, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain, isPersonalMailDomain, addCycle } from './ingest/extract';
@@ -66,8 +66,9 @@ interface State {
   addMailbox(input: { address: string; label: string; provider: Provider; mode: Mailbox['mode'] }): Promise<Mailbox>;
   removeMailbox(id: string): Promise<void>;
   ingestEmail(raw: Uint8Array | string, mailboxId?: string, sample?: boolean): Promise<IngestResult>;
-  /** A ticket file (PDF/photo) attached in "Add event": read, its entry codes cut out, the file kept. */
-  readTicket(file: File): Promise<import('./ingest/ticketdoc').TicketRead | undefined>;
+  /** A file attached in a form ("Add event", "Add trip"): read and reviewed like any shared document;
+   *  its details, entry codes and the file itself come back to fill the form. */
+  readAttachment(file: File, expect: 'event' | 'travel'): Promise<{ type?: string; data: Record<string, any>; missing: string[]; note?: string; locked?: boolean }>;
   /** Save a ticket added or edited by hand (merged with the same booking when there is one). */
   saveTicket(data: Record<string, unknown>, id?: string): Promise<void>;
   ingestFiles(files: File[], sample?: boolean): Promise<IngestResult[]>;
@@ -136,6 +137,8 @@ export function knownItem(d: VaultData, p: PendingItem): boolean {
 }
 
 /** Pending draft → typed collection item. Returns what changed, for the Updates history. */
+const squashRef = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
 export function commit(d: VaultData, p: PendingItem): Change | undefined {
   const base = { id: randomId(), source: p.source, createdAt: new Date().toISOString() };
   const e = p.entity.data;
@@ -254,6 +257,13 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
         existing.files = [...(existing.files ?? []), ...add];
         if (add.length && !e.legs?.length && e.status !== 'cancelled') C('changed', 'travel', existing.id, `Ticket saved to ${existing.title}`, add.map((f: { name: string }) => f.name).join(', '));
       }
+      // Boarding-pass / ticket codes join the trip they belong to (the same code is kept once).
+      if (existing && e.codes?.length) {
+        const key = (c: { text?: string; blobId: string }) => c.text ?? c.blobId;
+        const have = new Set((existing.codes ?? []).map(key));
+        existing.codes = [...(existing.codes ?? []), ...e.codes.filter((c: { text?: string; blobId: string }) => !have.has(key(c)))];
+        delete e.codes;
+      }
       // A fully read booking supersedes an earlier half-read copy of it (no flights, same travel day).
       if (!existing && e.legs?.length) {
         const day = e.legs[0].depart.slice(0, 10);
@@ -294,6 +304,25 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
       const nt = { ...base, ...e } as EventTicket;
       d.tickets.push(nt);
       C('new', 'travel', nt.id, `Tickets: ${nt.title}`, [nt.start ? shortDate(nt.start) : '', nt.venue?.split(',')[0]].filter(Boolean).join(' · ') || undefined, ['navras.travelTab', 'tickets']);
+      break;
+    }
+    case 'policy': {
+      // The same policy again (a renewal, the schedule after the receipt): its details are brought up to date.
+      d.policies ??= [];
+      const same = d.policies.find(x => (e.policyNo && x.policyNo && squashRef(x.policyNo) === squashRef(e.policyNo)));
+      if (same) { for (const [k, v] of Object.entries(e)) if (v != null && v !== '') (same as any)[k] = v; C('changed', 'notes', same.id, `Policy updated: ${same.insurer}`, e.renewal ? `Renews ${shortDate(e.renewal)}` : undefined, ['navras.notesTab', 'insurance']); break; }
+      const np = { ...base, kind: 'other', insurer: 'Insurance', ...e } as Policy;
+      d.policies.push(np);
+      C('new', 'notes', np.id, `Policy saved: ${np.insurer}`, np.renewal ? `Renews ${shortDate(np.renewal)}` : undefined, ['navras.notesTab', 'insurance']);
+      break;
+    }
+    case 'iddoc': {
+      d.ids ??= [];
+      const same = d.ids.find(x => e.number && x.number && squashRef(x.number) === squashRef(e.number));
+      if (same) { for (const [k, v] of Object.entries(e)) if (v != null && v !== '') (same as any)[k] = v; C('changed', 'notes', same.id, `ID updated: ${same.type}`, e.validTo ? `Valid till ${shortDate(e.validTo)}` : undefined, ['navras.notesTab', 'ids']); break; }
+      const ni = { ...base, type: 'ID', ...e } as IdDoc;
+      d.ids.push(ni);
+      C('new', 'notes', ni.id, `ID saved: ${ni.type}`, ni.validTo ? `Valid till ${shortDate(ni.validTo)}` : undefined, ['navras.notesTab', 'ids']);
       break;
     }
     case 'person': { const np = { ...base, ...e } as Person; d.people.push(np); C('new', 'people', np.id, `Added ${np.name}`); break; }
@@ -573,6 +602,17 @@ function prepareOnUnlock(data: VaultData) {
   data.notes = data.notes.filter(n => !(n.source?.sender === 'Shared to Navras' && !n.files?.length && !n.remindAt && !cleanSharedText(`${n.title}\n${n.body ?? ''}`)));
 }
 
+/** The phone's text recognition and Navras's engine (document review, mail reading) for this vault. */
+function readersFor(d: VaultData) {
+  const mb = d.mailboxes.find(m => m.relayToken && !m.sample && m.status !== 'revoked');
+  const relay = d.settings.relayUrl;
+  const live = !d.settings.demo && mb && relay;
+  return {
+    read: live ? relayEngine(relay!, mb!.alias, mb!.relayToken!) : undefined,
+    readFile: live ? relayFileReader(relay!, mb!.alias, mb!.relayToken!) : undefined,
+    ocr: relay ? async (b: Blob) => (await import('./ocr')).ocrImage(b, relay) : undefined
+  };
+}
 const blobSaver = (dek?: CryptoKey) => dek ? async (bytes: Uint8Array) => { const id = randomId(16); await saveBlob(dek, id, bytes); return id; } : undefined;
 
 
@@ -876,16 +916,19 @@ export const useStore = create<State>((set, get) => ({
     return r;
   },
 
-  async readTicket(file) {
+  async readAttachment(file, expect) {
     const d = get().data;
-    const mb = d.mailboxes.find(m => m.relayToken && m.status !== 'revoked');
-    const relay = d.settings.relayUrl;
-    const { readTicketFile } = await import('./ingest/ticketdoc');
-    return readTicketFile({ name: file.name, type: file.type, bytes: new Uint8Array(await file.arrayBuffer()) }, {
-      force: true, save: blobSaver(get().dek), identity: d.identity,
-      read: !d.settings.demo && mb && relay ? relayEngine(relay, mb.alias, mb.relayToken!) : undefined,
-      ocr: relay ? async (b: Blob) => (await import('./ocr')).ocrImage(b, relay) : undefined
-    });
+    const { readDocument, attach } = await import('./ingest/router');
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const f = { name: file.name, type: file.type, bytes };
+    const { documentDrafts } = await import('./ingest/pipeline');
+    const read = await readDocument(f, { ...readersFor(d), identity: d.identity, saveBlob: blobSaver(get().dek), expect, builtIn: documentDrafts });
+    if (read.locked) return { data: {}, missing: [], locked: true };
+    const want = expect === 'event' ? 'ticket' : 'trip';
+    // The form says what it is: its reading is used even when another kind scored higher.
+    const chosen = read.chosen?.type === want ? read.chosen : [read.engine, ...read.readings].find(r => r?.type === want) ?? read.chosen;
+    if (!chosen) return { data: (await attach(read, { type: want, section: 'travel', data: {}, summary: '', complete: false, missing: [], by: 'navras' }, f, blobSaver(get().dek))), missing: [], note: read.note };
+    return { type: chosen.type, data: await attach(read, chosen, f, blobSaver(get().dek)), missing: chosen.missing, note: chosen.type !== want ? `This looks like ${chosen.summary}, not ${expect === 'event' ? 'an event ticket' : 'a trip'}.` : read.note };
   },
 
   async saveTicket(data, id) {
@@ -904,13 +947,8 @@ export const useStore = create<State>((set, get) => ({
     for (const f of files) {
       const d = get().data;
       const seen = new Set(d.seenMessageIds);
-      // A shared ticket photo is read on this phone; the engine (with this phone's own inbox key) helps
-      // only with a ticket whose labels it couldn't read.
-      const mb = d.mailboxes.find(m => m.relayToken && m.status !== 'revoked');
-      const relay = d.settings.relayUrl;
-      const read = !sample && !d.settings.demo && mb && relay ? relayEngine(relay, mb.alias, mb.relayToken!) : undefined;
-      const ocr = relay ? async (b: Blob) => (await import('./ocr')).ocrImage(b, relay) : undefined;
-      const r = await ingestFile({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }, { channel: 'share', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read, ocr });
+      // Read on this phone; Navras's engine (through this phone's own inbox key) reviews what it is.
+      const r = await ingestFile({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }, { channel: 'share', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), ...(sample ? {} : readersFor(d)) });
       await get().update(v => { applyResult(v, r); v.seenMessageIds = [...new Set([...v.seenMessageIds, ...seen])].slice(-5000); });
       results.push(r);
     }

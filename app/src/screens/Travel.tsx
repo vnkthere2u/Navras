@@ -8,7 +8,8 @@ import { cityOf } from '../lib/ingest/airports';
 import { fmtMinutes, legsOf, tripUpcoming, tripNextDate, journeysOf } from '../lib/ingest/flights';
 import { Screen, SectionTitle, Empty, Button, Ledger, LedgerRow, SampleTag, Segmented, Sheet } from '../components/ui';
 import { EventForm } from '../components/EventForm';
-import { TicketsList, TicketSheet, ticketUpcoming } from '../components/Tickets';
+import { TicketsList, TicketSheet, ticketUpcoming, Codes, QrImage } from '../components/Tickets';
+import { Form as QuickForm } from '../components/QuickAdd';
 import { DetailSheet } from '../components/Detail';
 import { Amt } from '../components/Amt';
 import { DocFiles } from '../components/Records';
@@ -167,6 +168,7 @@ export function Travel() {
   const [ticketId, setTicketId] = useState<string | null>(() => takeFocus(useStore.getState().data.tickets ?? [])?.id ?? null);
   const [tab, setTab] = useState<'trips' | 'tickets'>(() => { const v = sessionStorage.getItem('navras.travelTab'); sessionStorage.removeItem('navras.travelTab'); return v === 'tickets' || ticketId ? 'tickets' : 'trips'; });
   const [adding, setAdding] = useState(false);
+  const [addingTrip, setAddingTrip] = useState(false);
   const tickets = useStore(s => s.data.tickets ?? []);
   const ticket = tickets.find(x => x.id === ticketId) ?? null;
   const open = trips.find(x => x.id === openId) ?? null;
@@ -186,8 +188,10 @@ export function Travel() {
       {tab === 'tickets' ? (<>
         <button onClick={() => setAdding(true)} className="pressable flex w-full items-center justify-center gap-2 rounded-2xl bg-[#191714] py-3 text-[14px] font-bold text-white"><Plus size={17} /> Add event · attach ticket PDF or photo</button>
         <TicketsList onOpen={setTicketId} />
-      </>) : trips.length === 0 ? (
-        <Empty icon={<Plane size={26} />} title="No trips yet" body="Booking emails from any airline or travel site (with their PDF itinerary and e-ticket) show up here with every flight, PNR, e-ticket number, baggage and seats. Later emails about the same booking update it." />
+      </>) : (<>
+        <button onClick={() => setAddingTrip(true)} className="pressable flex w-full items-center justify-center gap-2 rounded-2xl bg-[#191714] py-3 text-[14px] font-bold text-white"><Plus size={17} /> Add trip or stay · attach ticket PDF or photo</button>
+        {trips.length === 0 ? (
+        <Empty icon={<Plane size={26} />} title="No trips yet" body="Flight, train, bus and hotel bookings from your email show up here with every flight, PNR, seat and boarding-pass code. You can also share a ticket or booking (PDF or photo) to Navras, or tap Add trip and attach it." />
       ) : (
         <>
           {next && <NextPass t={next.t} l={next.l} onOpen={() => setOpenId(next.t.id)} />}
@@ -200,8 +204,10 @@ export function Travel() {
             <Ledger>{past.slice(0, 8).map(x => <LedgerRow key={x.id} onClick={() => setOpenId(x.id)} name={<span className="text-[#6E675D]">{x.title}</span>} detail={[x.mode === 'hotel' ? 'hotel stay' : x.mode, x.pnr && `${refName(x.mode)} ${x.pnr}`].filter(Boolean).join(' · ')} amount={<span className="text-[#6E675D]">{shortDate(x.start)}</span>} />)}</Ledger>
           </>)}
         </>
-      )}
+        )}
+      </>)}
       {ticket && <TicketSheet t={ticket} onClose={() => setTicketId(null)} />}
+      {addingTrip && <Sheet open onClose={() => setAddingTrip(false)} title="Add trip or stay"><QuickForm kind="trip" done={() => setAddingTrip(false)} /></Sheet>}
       {adding && <Sheet open onClose={() => setAdding(false)} title="Add event"><EventForm onDone={() => setAdding(false)} /></Sheet>}
       {open && <TripSheet t={open} onClose={() => setOpenId(null)} onDelete={() => update(d => { d.trips = d.trips.filter(x => x.id !== open.id); })} />}
     </Screen>
@@ -258,6 +264,7 @@ function TripSheet({ t, onClose, onDelete }: { t: Trip; onClose: () => void; onD
             ))}
           </div>
         )}
+        {t.codes?.length ? <div className="mb-4">{t.codes.length > 1 ? <Codes codes={t.codes} hint={t.mode === 'flight' ? 'Show this at check-in, security and the gate' : 'Show this when asked for your ticket'} /> : <QrImage file={t.codes[0]} hint={t.mode === 'flight' ? 'Show this at check-in, security and the gate' : 'Show this when asked for your ticket'} label={t.codes[0].label ?? (t.mode === 'flight' ? 'Boarding pass' : 'Ticket code')} />}</div> : null}
         {t.files?.length ? <DocFiles files={t.files} title="Tickets & documents" /> : null}
         {b && (b.cabin || b.checked || b.personal) && (
           <div className="mb-4 grid grid-cols-3 gap-2">
