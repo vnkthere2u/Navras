@@ -61,11 +61,11 @@ describe('noise never reaches Review', () => {
 });
 
 describe('personal documents', () => {
-  it('are kept as a note with the files, without asking', async () => {
+  it('files that are none of the known documents are kept as a note with them, without asking', async () => {
     const r = await ingestRawEmail(mail({ from: 'Test Person <test.person@gmail.com>', subject: 'docs', body: 'Passport and visa copies for records.', attach: { name: 'passport.jpg', mime: 'image/jpeg', b64: Buffer.from('fake-jpeg').toString('base64') } }), ctx({ kind: 'personal', confidence: 0.9, title: 'Passport and visa copies', summary: 'Passport and visa copies for records' }));
     expect(r.items).toEqual([]);
     expect(r.autoCommit[0].entity.type).toBe('note');
-    expect(r.autoCommit[0].entity.data).toMatchObject({ title: 'Passport and visa copies', files: [{ blobId: 'blob1', name: 'passport.jpg' }] });
+    expect(r.autoCommit[0].entity.data).toMatchObject({ title: 'docs', body: expect.stringContaining('Passport and visa copies for records.'), files: [{ blobId: 'blob1', name: 'passport.jpg' }] });
   });
 });
 

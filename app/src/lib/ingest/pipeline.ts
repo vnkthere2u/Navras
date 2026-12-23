@@ -48,6 +48,8 @@ export interface IngestContext {
   ocr?: (image: Blob) => Promise<string>;
   /** Navras's engine reviewing a shared or uploaded document (what it is, its details). */
   readFile?: FileReader;
+  /** Progress of a long job (several attachments), for the bar on screen. */
+  progress?: (label: string, done: number, total: number) => void;
   /** The check before saving a document's reading (ingest/review.ts). */
   hooks?: import('./review').ReviewHooks;
 }
@@ -298,6 +300,42 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     }
   }
 
+  // 2c. Documents you or your family sent (from a personal address, files attached: a forward to
+  //     yourself, a family member's scans): each file is read like a document shared with Navras — the
+  //     same readers, the same check before saving, the same learning — and filed on its own card.
+  //     Pictures are read too. No engine read of the mail itself is needed.
+  {
+    const docFiles = m.attachments.filter(a => (/pdf/i.test(a.mimeType) || /\.pdf$/i.test(a.filename) || (isImageFile(a.filename, a.mimeType) && !a.contentId)) && a.content.length <= 15e6);
+    const strongDraft = drafts.some(d => (d.entity.type === 'trip' && d.entity.data.legs?.length) || d.entity.type === 'holding');
+    if (docFiles.length && !strongDraft && isPersonalMailDomain(domain.split('@').pop() ?? domain)) {
+      const locked = drafts.filter(d => d.locked);
+      drafts.length = 0; pdfNotes.length = 0;
+      drafts.push(...locked);
+      const rctx: RouteCtx = { identity: ctx.identity, saveBlob: ctx.saveBlob, ocr: ctx.ocr, readFile: ctx.readFile, builtIn: documentDrafts, hooks: ctx.hooks };
+      const leftovers: typeof docFiles = [];
+      for (const [i, a] of docFiles.entries()) {
+        if (locked.some(d => d.locked?.filename === a.filename)) continue;
+        ctx.progress?.(`Reading ${a.filename || 'attachment'}`, i, docFiles.length);
+        const pre = pdfNamed.find(p => p.name === (a.filename || 'document.pdf'));
+        const type = /pdf/i.test(a.mimeType) || /\.pdf$/i.test(a.filename) ? 'application/pdf' : a.mimeType || 'image/jpeg';
+        const r = await routeDocument({ name: a.filename || (type === 'application/pdf' ? 'document.pdf' : 'photo.jpg'), type, bytes: a.content }, rctx, source, pre ? { text: pre.text, cells: pre.cells } : undefined).catch(() => undefined);
+        if (!r || r.read.locked) { if (!r) leftovers.push(a); continue; }
+        if (r.auto) res.autoCommit.push(r.auto);
+        else if (r.review && r.read.chosen) res.items.push(r.review);
+        else leftovers.push(a);
+      }
+      ctx.progress?.('', docFiles.length, docFiles.length);
+      // Files that are none of the above (a letter, a photo of something else): kept as a note with them.
+      if (leftovers.length) {
+        const files: { blobId: string; name: string; mime: string }[] = [];
+        if (ctx.saveBlob) for (const a of leftovers) files.push({ blobId: await ctx.saveBlob(a.content), name: a.filename || 'document', mime: a.mimeType || 'application/octet-stream' });
+        res.autoCommit.push({ id: randomId(), source, section: 'notes', summary: m.subject || 'Documents', confidence: 0.9, entity: { type: 'note', data: { title: m.subject || 'Documents', body: [m.text.replace(/-{5,}\s*Forwarded message\s*-{5,}[\s\S]*$/i, '').trim().slice(0, 500), `From ${senderName(m.from)} · ${files.length} file${files.length > 1 ? 's' : ''}`].filter(Boolean).join('\n'), files: files.length ? files : undefined } } });
+      }
+      for (const d of drafts) res.items.push(d);
+      return;
+    }
+  }
+
   // 2d. Navras's engine reads the whole mail (body + unlocked PDFs) and says what it is. Its answer is
   //     checked against the text (engine.ts) before it is used. Readers that are exact for their
   //     formats (flight/train tickets, fund statements, calendar) keep the final word.
@@ -486,7 +524,7 @@ async function useEngine(er: EngineResult, x: {
         res.log.push('Insurance update filed away');
         return 'done';
       }
-      for (const p of out.policies) x.push('notes', p.summary, p.complete && !p.mustWait ? 0.92 : 0.6, 'policy', p.data, { missing: p.complete ? [] : ['policyNo'] });
+      for (const p of out.policies) x.push('notes', p.summary, p.complete && !p.mustWait ? 0.92 : 0.6, 'policy', p.data, { missing: p.complete ? [] : ['policyNo'], note: p.mustWait ? p.note : undefined, docText: p.docText });
       return out.policies.every(p => p.complete && !p.mustWait) ? 'auto' : 'review';
     }
   }

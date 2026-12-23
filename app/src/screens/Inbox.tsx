@@ -55,7 +55,10 @@ export function Inbox() {
   );
 }
 
-const LABELS: Record<string, string> = { venue: 'Venue', insurer: 'Insurer', policyNo: 'Policy no.', renewal: 'Renewal', type: 'Document', number: 'Number', validTo: 'Valid till', items: 'Item', expected: 'Delivery', amount: 'Amount', outstanding: 'Amount due', dueDate: 'Due date', validTill: 'Valid till', start: 'Date', remindAt: 'Date', title: 'Title', payee: 'Paid to', merchant: 'Service', institution: 'Bank / card', minDue: 'Minimum', last4: 'Card ••', statementDate: 'Statement', reference: 'Account no.', plan: 'Plan' };
+const LABELS: Record<string, string> = { venue: 'Venue', insurer: 'Insurer', policyNo: 'Policy no.', renewal: 'Renewal', type: 'Document', number: 'Number', validTo: 'Valid till', items: 'Item', expected: 'Delivery', amount: 'Amount', outstanding: 'Amount due', dueDate: 'Due date', validTill: 'Valid till', start: 'Date', remindAt: 'Date', title: 'Title', payee: 'Paid to', merchant: 'Service', institution: 'Bank / card', minDue: 'Minimum', last4: 'Card ••', statementDate: 'Statement', reference: 'Account no.', plan: 'Plan', kind: 'Type', insured: 'Insured', sumInsured: 'Cover', premium: 'Premium', nominee: 'Nominee', name: 'Name', validFrom: 'Valid from' };
+const POLICY_KINDS = ['health', 'life', 'term', 'motor', 'home', 'travel', 'other'];
+/** Kept for the long term: checked by you, field by field, before saving. */
+const SENSITIVE = new Set(['policy', 'iddoc']);
 
 function fieldsFor(type: string): string[] {
   switch (type) {
@@ -64,8 +67,8 @@ function fieldsFor(type: string): string[] {
     case 'card': return ['institution', 'last4', 'outstanding', 'minDue', 'dueDate', 'statementDate'];
     case 'trip': return ['title', 'start'];
     case 'ticket': return ['title', 'start', 'venue'];
-    case 'policy': return ['insurer', 'policyNo', 'renewal'];
-    case 'iddoc': return ['type', 'number', 'validTo'];
+    case 'policy': return ['insurer', 'kind', 'policyNo', 'insured', 'sumInsured', 'premium', 'start', 'renewal', 'nominee'];
+    case 'iddoc': return ['type', 'number', 'name', 'validFrom', 'validTo'];
     case 'note': return ['title', 'remindAt'];
     case 'order': return ['merchant', 'items', 'expected'];
     default: return [];
@@ -101,7 +104,7 @@ function ReviewCard({ p }: { p: PendingItem }) {
       <div className="mt-3 flex gap-2 rounded-2xl bg-[#F6F1EC] p-3 text-[12.5px] leading-snug text-[#3d352f]"><Info size={15} className="mt-0.5 shrink-0" /><span><b>Why it’s here: </b>{p.note ?? (missing.size ? 'Some details weren’t in the email. Add them below.' : 'A sender Navras hasn’t filed before. Check the details once.')}</span></div>
       {p.docText && (
         <details className="mt-2 rounded-2xl bg-[#191714]/[.03] px-3 py-2">
-          <summary className="cursor-pointer text-[12.5px] font-semibold text-[#6E675D]">See the email and statement text</summary>
+          <summary className="cursor-pointer text-[12.5px] font-semibold text-[#6E675D]">{SENSITIVE.has(view.type) ? 'See the document text' : 'See the email and statement text'}</summary>
           <pre className="mt-2 max-h-[40vh] overflow-auto rounded-xl bg-white p-2 text-[10.5px] leading-snug whitespace-pre-wrap">{p.docText}</pre>
           <div className="mt-2"><CopyButton text={p.docText} label="Copy the text" /></div>
         </details>
@@ -123,25 +126,33 @@ function ReviewCard({ p }: { p: PendingItem }) {
           </label>
           <div className="mt-3 space-y-2">
             {fields.map(f => {
-              const isDate = /date|till|start|remindAt|expected|renewal|validTo/i.test(f);
-              const isMoney = f === 'amount' || f === 'outstanding' || f === 'minDue';
+              const isDate = /date|till|start|remindAt|expected|renewal|validTo|validFrom/i.test(f);
+              const isMoney = f === 'amount' || f === 'outstanding' || f === 'minDue' || f === 'sumInsured' || f === 'premium';
+              const curKey = f === 'sumInsured' && data.sumInsuredCurrency ? 'sumInsuredCurrency' : 'currency';
+              const sensitive = SENSITIVE.has(view.type);
+              const empty = data[f] == null || data[f] === '';
               const need = missing.has(f) && (data[f] == null || data[f] === '');
               return (
                 <label key={f} className={clsx('flex items-center gap-2 rounded-xl px-3 py-1.5', need ? 'bg-amber-50 ring-1 ring-amber-300' : 'bg-slate-50')}>
-                  <span className="w-20 shrink-0 text-[11.5px] font-semibold text-slate-500">{LABELS[f] ?? f}</span>
-                  {isMoney && hasMoney && (
-                    <select className="rounded-lg bg-white px-1.5 py-1 text-[12px] font-semibold" value={data.currency ?? 'INR'} onChange={e => setEdits(x => ({ ...x, currency: e.target.value }))}>
+                  <span className="w-20 shrink-0 text-[11.5px] font-semibold text-slate-500">{(view.type === 'policy' && f === 'start' ? 'Valid from' : view.type === 'policy' && f === 'renewal' ? 'Valid till' : null) ?? LABELS[f] ?? f}</span>
+                  {isMoney && (hasMoney || sensitive) && (
+                    <select className="rounded-lg bg-white px-1.5 py-1 text-[12px] font-semibold" value={data[curKey] ?? data.currency ?? 'INR'} onChange={e => setEdits(x => ({ ...x, [curKey]: e.target.value }))}>
                       {CURRENCIES.map(c => <option key={c}>{c}</option>)}
                     </select>
                   )}
-                  <input
+                  {f === 'kind' && view.type === 'policy' ? (
+                    <select className="min-w-0 flex-1 bg-transparent py-1 text-[13.5px] font-semibold capitalize outline-none" value={data.kind ?? 'other'} onChange={e => setEdits(x => ({ ...x, kind: e.target.value }))}>
+                      {POLICY_KINDS.map(k => <option key={k} value={k}>{k}</option>)}
+                    </select>
+                  ) : <input
                     className="min-w-0 flex-1 bg-transparent py-1 text-[13.5px] font-semibold outline-none"
                     type={isDate ? 'date' : isMoney ? 'text' : 'text'}
                     inputMode={isMoney ? 'decimal' : undefined}
                     placeholder={need ? 'Add it here' : ''}
-                    value={isDate ? String(data[f] ?? '').slice(0, 10) : data[f] ?? ''}
-                    onChange={e => setEdits(x => ({ ...x, [f]: isMoney ? (e.target.value === '' ? undefined : Number(e.target.value.replace(/,/g, ''))) : e.target.value }))}
-                  />
+                    value={isDate ? String(data[f] ?? '').slice(0, 10) : isMoney && sensitive && typeof data[f] === 'number' ? data[f].toLocaleString((data[curKey] ?? data.currency ?? 'INR') === 'INR' ? 'en-IN' : 'en') : data[f] ?? ''}
+                    onChange={e => setEdits(x => ({ ...x, [f]: isMoney ? (e.target.value === '' ? '' : Number(e.target.value.replace(/,/g, ''))) : e.target.value }))}
+                  />}
+                  {sensitive && !empty && f !== 'kind' && <button type="button" onClick={e => { e.preventDefault(); setEdits(x => ({ ...x, [f]: '' })); }} aria-label={`Leave out ${LABELS[f] ?? f}`} className="grid h-6 w-6 shrink-0 place-items-center rounded-full text-slate-400 hover:bg-slate-200"><X size={13} /></button>}
                   {isMoney && approx(Number(data[f]) || undefined, data.currency) && <span className="shrink-0 text-[11.5px] font-semibold text-slate-500">{approx(Number(data[f]) || undefined, data.currency)}</span>}
                 </label>
               );
@@ -150,11 +161,16 @@ function ReviewCard({ p }: { p: PendingItem }) {
         </>
       )}
 
-      <div className="mt-3 grid grid-cols-3 gap-2">
+      {SENSITIVE.has(view.type) ? (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button onClick={() => act('ignore')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl bg-slate-100 text-[13px] font-semibold text-slate-600"><X size={15} /> Don’t save</button>
+          <button onClick={() => act('once')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#191714] text-[13px] font-semibold text-white"><Check size={15} /> Save</button>
+        </div>
+      ) : <div className="mt-3 grid grid-cols-3 gap-2">
         <button onClick={() => act('ignore')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl bg-slate-100 text-[13px] font-semibold text-slate-600"><X size={15} /> Ignore</button>
         <button onClick={() => act('once')} className="pressable h-10 rounded-xl bg-slate-100 text-[13px] font-semibold text-slate-700">Just this</button>
         <button onClick={() => act('track')} className="pressable flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#191714] text-[13px] font-semibold text-white"><Check size={15} /> Track</button>
-      </div>
+      </div>}
     </Card>
   );
 }
@@ -275,7 +291,8 @@ function GroupActions({ items }: { items: PendingItem[] }) {
   return (
     <span className="flex shrink-0 gap-1.5">
       <button onClick={() => all('ignore')} className="pressable rounded-lg bg-slate-100 px-2 py-1 text-[11.5px] font-semibold text-slate-600">Ignore all</button>
-      <button onClick={() => all('track')} className="pressable rounded-lg bg-[#191714] px-2 py-1 text-[11.5px] font-semibold text-white">Track all</button>
+      {/* Policies and IDs are saved one by one, after a look at each. */}
+      {!items.some(p => SENSITIVE.has(p.entity.type)) && <button onClick={() => all('track')} className="pressable rounded-lg bg-[#191714] px-2 py-1 text-[11.5px] font-semibold text-white">Track all</button>}
     </span>
   );
 }

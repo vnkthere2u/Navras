@@ -40,7 +40,6 @@ export function Today() {
   const approx = useApproxInr();
   const syncAll = useStore(s => s.syncAll);
   const syncing = useStore(s => s.syncing);
-  const prog = useStore(s => s.syncProgress);
   const waiting = useStore(s => s.mailWaiting);
   const askAlerts = useStore(s => s.needsAlertPermission);
   const festive = useFestive();
@@ -203,12 +202,6 @@ export function Today() {
           </div>
         )}
 
-        {prog && prog.total > 3 && (
-          <div className="rise rounded-[22px] bg-white px-4 py-3 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">
-            <div className="flex items-center gap-2 text-[13px] font-semibold"><RefreshCw size={14} className="spin" /> Reading your mail on this phone · {prog.done} of {prog.total}</div>
-            <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#191714]/[.07]"><div className="h-full rounded-full bg-[#2F6B2A] transition-all" style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
-          </div>
-        )}
         {askAlerts && (
           <button onClick={async () => { const m = await useStore.getState().enableAlerts(); useStore.getState().toast(m ?? 'Reminders on', m?.startsWith('Reminders on') ? 'ok' : 'warn'); }}
             className="pressable rise flex w-full items-center gap-3 rounded-[22px] bg-[#191714] px-4 py-3.5 text-left text-white shadow-[0_10px_28px_-20px_rgba(80,50,30,.5)]">
@@ -217,7 +210,7 @@ export function Today() {
             <span className="rounded-full bg-white px-3 py-1 text-[12px] font-bold text-[#191714]">Allow</span>
           </button>
         )}
-        {!prog && waiting ? (
+        {waiting ? (
           <div className="rise rounded-[22px] bg-white px-4 py-3 text-[13px] font-semibold shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">{waiting} email{waiting > 1 ? 's' : ''} waiting to be read · Navras reads {waiting > 1 ? 'them' : 'it'} shortly</div>
         ) : null}
 

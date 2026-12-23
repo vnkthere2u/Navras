@@ -89,17 +89,19 @@ describe('the engine as reviewer', () => {
 });
 
 describe('policies and IDs shared or uploaded anywhere', () => {
-  it('an insurance policy goes to Insurance', async () => {
+  it('an insurance policy waits in Review, pre-filled, for Insurance (checked before it is saved)', async () => {
     const text = 'TEST GENERAL INSURANCE\nMotor Insurance Policy Schedule\nPolicy Number: TGI/MOT/5550012\nInsured: Test Person\nPeriod of insurance: 01/03/2027 to 28/02/2028\nTotal premium AED 1,450.00\nSum insured AED 60,000';
     const r = await share('policy.pdf.jpg', photo('no_code'), ctx(text, { kind: 'insurance', confidence: 0.9, insurer: 'Test General Insurance', policy_kind: 'motor', policy_no: 'TGI/MOT/5550012', insured: 'Test Person', premium: 1450, sum_insured: 60000, start: '2027-03-01', renewal: '2028-02-28', currency: 'AED' } as FileResult));
-    expect(r.autoCommit[0].section).toBe('notes');
-    expect(r.autoCommit[0].entity).toMatchObject({ type: 'policy', data: { policyNo: 'TGI/MOT/5550012', premium: 1450, renewal: '2028-02-28' } });
-    expect(r.autoCommit[0].entity.data.file).toBeTruthy();
+    expect(r.autoCommit).toEqual([]);
+    expect(r.items[0].section).toBe('notes');
+    expect(r.items[0].entity).toMatchObject({ type: 'policy', data: { policyNo: 'TGI/MOT/5550012', premium: 1450, renewal: '2028-02-28' } });
+    expect(r.items[0].entity.data.file).toBeTruthy();
+    expect(r.items[0].note).toMatch(/check each detail/i);
   });
-  it('an ID goes to IDs', async () => {
+  it('an ID waits in Review, pre-filled, for IDs', async () => {
     const text = 'PASSPORT\nType P  Code TST\nSurname TESTER  Given names SAMPLE\nPassport No. Z1234567\nDate of issue 01 MAR 2020\nDate of expiry 28 FEB 2030';
     const r = await share('passport.jpg', photo('no_code'), ctx(text, { kind: 'id_document', confidence: 0.95, id_type: 'Passport', id_number: 'Z1234567', holder_name: 'Sample Tester', valid_from: '2020-03-01', valid_to: '2030-02-28' } as FileResult));
-    expect(r.autoCommit[0].entity).toMatchObject({ type: 'iddoc', data: { type: 'Passport', number: 'Z1234567', validTo: '2030-02-28' } });
+    expect(r.items[0].entity).toMatchObject({ type: 'iddoc', data: { type: 'Passport', number: 'Z1234567', validTo: '2030-02-28' } });
   });
   it('the same policy shared again updates it instead of adding a second one', () => {
     const d = emptyVault();

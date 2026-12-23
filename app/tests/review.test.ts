@@ -2,7 +2,7 @@
 // only when the document shows them), the format is learned (labels only), and the next document like
 // it is read on the phone without the engine. Names and numbers are made up.
 import { describe, it, expect, vi } from 'vitest';
-import { applyReview, learnFormat, readByFormat, reviewReading, issuerDomain, insurerName, type ReviewResult } from '../src/lib/ingest/review';
+import { applyReview, learnFormat, learnConfirmed, readByFormat, reviewReading, issuerDomain, insurerName, type ReviewResult } from '../src/lib/ingest/review';
 import { absorb, type DomainKnowledge } from '../src/lib/knowledge';
 
 const DOC = [
@@ -54,19 +54,31 @@ describe('the review before saving', () => {
     const next = DOC.replace('SAMPLE PERSON', 'OTHER SAMPLE').replace('10,00,000', '25,00,000').replace('52,328.00', '13,926.00').replace('7000111111-02', '7000222222-00');
     expect(readByFormat('policy', k['tataaig.com'], next)).toEqual({ complete: true, data: expect.objectContaining({ insured: 'OTHER SAMPLE', sumInsured: 2500000, premium: 13926, policyNo: '7000222222-00', insurer: 'Tata AIG' }) });
   });
-  it('a known format is read on the phone (no engine); a new one is reviewed and learned; no engine → policies wait', async () => {
-    const learned: any[] = [];
+  it('policies never go to the engine: always to you, pre-filled; what you save teaches the next one', async () => {
     const review = vi.fn(async () => REVIEW);
     const k: Record<string, DomainKnowledge> = {};
-    const hooks = { review, knowledge: async (d: string) => k[d], learn: (l: any) => { learned.push(l); absorb(k, l); } };
+    const hooks = { review, knowledge: async (d: string) => k[d], learn: (l: any) => absorb(k, l) };
     const first = await reviewReading('policy', WRONG, DOC, undefined, hooks);
-    expect(first).toMatchObject({ status: 'reviewed', mustWait: false, data: { insurer: 'Tata AIG', sumInsured: 1000000 } });
-    expect(learned).toHaveLength(1);
-    const second = await reviewReading('policy', WRONG, DOC, undefined, hooks);
-    expect(second.status).toBe('known');
-    expect(second.data).toMatchObject({ insured: 'SAMPLE PERSON', sumInsured: 1000000 });
+    expect(review).not.toHaveBeenCalled();
+    expect(first).toMatchObject({ mustWait: true });
+    expect(first.data.sumInsured).toBeUndefined();               // ₹10,000 against a ₹52,328 premium: left out, not saved wrong
+    // You check it, correct it and save: the format is learned from your values.
+    const saved = { ...WRONG, insurer: 'Tata AIG', insured: 'SAMPLE PERSON', sumInsured: 1000000 };
+    const l = learnConfirmed('policy', saved, DOC)!;
+    expect(l.anchors).toMatchObject({ insured: 'policy holder s name', sumInsured: 'sum insured rs', premium: 'gross premium rs' });
+    expect(JSON.stringify(l.anchors)).not.toMatch(/sample|person|\d/i);
+    absorb(k, l);
+    const next = DOC.replace('SAMPLE PERSON', 'OTHER SAMPLE').replace('10,00,000', '25,00,000').replace('7000111111-02', '7000222222-00');
+    const second = await reviewReading('policy', { ...WRONG, policyNo: '7000222222-00' }, next, undefined, hooks);
+    expect(second).toMatchObject({ status: 'known', mustWait: true, data: { insured: 'OTHER SAMPLE', sumInsured: 2500000 } });
+    expect(review).not.toHaveBeenCalled();
+  });
+  it('other documents use the engine only when something essential is missing or wrong', async () => {
+    const review = vi.fn(async () => ({ ok: false, fields: {} }));
+    const bill = 'Test Power\nAmount due AED 230.00\nDue date 05/01/2027\nwww.testpower.example';
+    await reviewReading('bill', { payee: 'Test Power', amount: 230, currency: 'AED', dueDate: '2027-01-05' }, bill, undefined, { review });
+    expect(review).not.toHaveBeenCalled();
+    await reviewReading('bill', { payee: 'Test Power', amount: 230, currency: 'AED' }, bill, undefined, { review });
     expect(review).toHaveBeenCalledTimes(1);
-    const offline = await reviewReading('policy', WRONG, DOC.replace(/tataaig/g, 'example-insurer'), undefined, { review: async () => undefined });
-    expect(offline).toMatchObject({ status: 'unchecked', mustWait: true });
   });
 });

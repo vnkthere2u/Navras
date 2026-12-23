@@ -15,6 +15,7 @@ captureShareFromUrl();
 if (new URLSearchParams(location.search).get('open') === 'updates') { sessionStorage.setItem('navras.open', 'updates'); history.replaceState(null, '', '/'); }
 captureLinkFromUrl();
 import { QuickTell } from './components/QuickTell';
+import { WorkBar } from './components/WorkBar';
 import { Backdrop } from './components/Backdrop';
 import { Tour } from './components/Tour';
 import { SetupSuccess, type SetupSuccessInfo } from './components/SetupSuccess';
@@ -229,6 +230,7 @@ export default function App() {
       {!success && data.settings.sectionsPicked !== false && !data.settings.tourDone && !['mailbox', 'addMailbox'].includes(route.name) && (data.settings.tourReplay || (setupState(data).done && !data.settings.demo)) && <Tour />}
       <QuickAdd open={adding} onClose={() => setAdding(false)} />
       {sharedText != null && <QuickTell initial={sharedText} shared={!!sharedText} onClose={() => setSharedText(null)} />}
+      <WorkBar />
       <Toasts />
     </div>
   );

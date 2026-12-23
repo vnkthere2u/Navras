@@ -25,9 +25,9 @@ describe('when the larger model re-reads', () => {
 });
 
 describe('the daily budget', () => {
-  it('the larger model costs about four times the smaller; long mail costs more, short mail less', () => {
+  it('the larger model costs about six times the smaller (calibrated); long mail costs more, short mail less', () => {
     expect(cost('fast', 5000)).toBe(25);
-    expect(cost('deep', 5000)).toBe(111);
+    expect(cost('deep', 5000)).toBe(150);
     expect(cost('deep', 20000)).toBeGreaterThan(cost('deep', 5000));
     expect(cost('fast', 500)).toBeLessThan(cost('fast', 5000));
   });

@@ -237,8 +237,8 @@ export async function readFile(ai: Ai, name: string, text: string, model: string
 // check every correction against the document, and learn the format).
 
 const REVIEW_SYSTEM = `You check the values another reader took from a document, before they are saved in a personal life-admin app. For every field listed, give the correct value exactly as printed in the document, the label printed with it, and the exact words it came from. Answer with JSON only:
-{"fields":{"<field>":{"value":"<correct value as printed, or empty if the document doesn't show it>","label":"<the label or column heading printed with it>","evidence":"<the exact words of the document the value is in, copied>"}},"ok":true|false}
-"ok" is true only when every proposed value was already right.
+{"type_ok":true|false,"fields":{"<field>":{"value":"<correct value as printed, or empty if the document doesn't show it>","label":"<the label or column heading printed with it>","evidence":"<up to 12 words of the document the value is in, copied>"}},"ok":true|false}
+"type_ok" is false when the document is not of the stated type at all. "ok" is true only when every proposed value was already right.
 Rules:
 - Copy values exactly; never guess or combine. Dates as YYYY-MM-DD. Amounts as plain numbers. Currency as an ISO code (AED, INR, USD...): from the symbol or code printed with the amounts, or the country the document is from (an Emirates / UAE insurer or PJSC company with amounts in dirhams is AED; ₹, Rs. or INR is INR).
 - A person's name comes after its label (Policy holder's name, Proposer, Insured, Name of insured, Passenger, Name); words of a sentence ("herein", "owner of the vehicle", "details") are never a name.
@@ -246,17 +246,18 @@ Rules:
 - Tickets and travel: the date and time printed for the event or departure, never the booking date.`;
 
 /** Review a reading: corrected fields with the label and words each comes from. */
-export async function reviewDoc(ai: Ai, type: string, fields: Record<string, unknown>, text: string, model: string = ENGINE_MODEL): Promise<{ ok: boolean; fields: Record<string, { value: string; label?: string; evidence?: string }> } | undefined> {
+export async function reviewDoc(ai: Ai, type: string, fields: Record<string, unknown>, text: string, model: string = ENGINE_MODEL): Promise<{ ok: boolean; typeOk?: boolean; fields: Record<string, { value: string; label?: string; evidence?: string }> } | undefined> {
   const names = Object.keys(fields).filter(k => /^[a-zA-Z_]{2,30}$/.test(k)).slice(0, 20);
   if (!names.length) return undefined;
   const proposed = Object.fromEntries(names.map(k => [k, typeof fields[k] === 'object' ? JSON.stringify(fields[k]).slice(0, 200) : String(fields[k] ?? '').slice(0, 200)]));
-  const user = `Document type: ${clip(type, 30)}\nProposed values: ${JSON.stringify(proposed)}\n\nDocument:\n${clip(text, 12000)}`;
+  const user = `Document type: ${clip(type, 30)}\nProposed values: ${JSON.stringify(proposed)}\n\nDocument:\n${clip(text, 8000)}`;
   const run = async (temperature: number) => {
-    const r: any = await ai.run(model as any, { messages: [{ role: 'system', content: REVIEW_SYSTEM }, { role: 'user', content: user }], max_tokens: 1400, temperature } as any);
+    const r: any = await ai.run(model as any, { messages: [{ role: 'system', content: REVIEW_SYSTEM }, { role: 'user', content: user }], max_tokens: 900, temperature } as any);
     const out = typeof r?.response === 'string' ? r.response : r?.choices?.[0]?.message?.content ?? (typeof r?.response === 'object' ? JSON.stringify(r.response) : '');
     return parseReply(String(out ?? ''));
   };
   const o: any = (await run(0)) ?? (await run(0.2));
+  if (o && o.type_ok === false) return { ok: false, typeOk: false, fields: {} };
   if (!o || typeof o.fields !== 'object') return undefined;
   const out: Record<string, { value: string; label?: string; evidence?: string }> = {};
   for (const k of names) {

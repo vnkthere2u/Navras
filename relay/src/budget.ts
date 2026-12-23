@@ -8,7 +8,9 @@
 
 export interface BudgetEnv { BLOBS: R2Bucket; ENGINE_DAILY_TOTAL?: string; ENGINE_DAILY_PER_ADDRESS?: string }
 
-const BASE = { fast: 25, deep: 111 } as const;
+// Calibrated against Cloudflare's own neuron counts (Dec 2026): the 24B model with its answer costs
+// about 150 per 5,000 characters read.
+const BASE = { fast: 25, deep: 150 } as const;
 const AVG_CHARS = 5000;
 
 /** Estimated neurons for one read of `chars` characters with this model. */

@@ -17,7 +17,7 @@ export { insurerName };
 import { allDates, isPersonalMailDomain, parseAmount } from './extract';
 
 export interface ReviewField { value: string; label?: string; evidence?: string }
-export interface ReviewResult { ok: boolean; fields: Record<string, ReviewField> }
+export interface ReviewResult { ok: boolean; typeOk?: boolean; fields: Record<string, ReviewField> }
 export type Reviewer = (type: string, fields: Record<string, unknown>, text: string) => Promise<ReviewResult | undefined>;
 export interface ReviewHooks {
   review?: Reviewer;
@@ -39,7 +39,9 @@ export const REVIEW_FIELDS: Record<string, Record<string, Shape>> = {
   card: { institution: 'text', outstanding: 'money', minDue: 'money', dueDate: 'date', statementDate: 'date', currency: 'currency' },
   order: { merchant: 'text', orderId: 'code', items: 'text', amount: 'money', currency: 'currency' }
 };
-/** Documents that are not saved unchecked. */
+/** What a reading needs before it can be filed without a question. */
+const REQUIRED: Record<string, string[]> = { ticket: ['title', 'start'], trip: ['start'], bill: ['amount', 'dueDate'], card: ['outstanding', 'dueDate'], subscription: ['amount'], order: ['merchant'] };
+/** Documents that are not saved before you've checked them. */
 const MUST_REVIEW = new Set(['policy', 'iddoc']);
 const KINDS = ['health', 'life', 'term', 'motor', 'home', 'travel', 'other'];
 
@@ -159,6 +161,32 @@ export function learnFormat(type: string, data: Record<string, any>, r: ReviewRe
   return { v: 2, domain, sender: `documents@${domain}`, kind: `doc_${type}` as any, company: typeof data.insurer === 'string' ? data.insurer : undefined, anchors };
 }
 
+/** Learns a format from values you checked and saved: each value is found in the document and the
+ *  words printed just before it (on its line, or alone on the line above) become its label — then
+ *  kept only if they read this same document back to your value (learnFormat). */
+export function learnConfirmed(type: string, data: Record<string, any>, text: string): Learned | undefined {
+  const domain = issuerDomain(text);
+  if (!domain) return undefined;
+  const spec = REVIEW_FIELDS[type] ?? {};
+  const fields: Record<string, ReviewField> = {};
+  const lower = text.toLowerCase();
+  for (const [k, shape] of Object.entries(spec)) {
+    const v = data[k];
+    if (v == null || shape === 'currency' || shape === 'kind' || shape === 'insurer') continue;
+    let at = -1;
+    if (shape === 'money' && typeof v === 'number') { for (const m of text.matchAll(/\d[\d,]*(?:\.\d+)?/g)) if (Math.abs(Number(m[0].replace(/,/g, '')) - v) < 0.005) { at = m.index!; break; } }
+    else if (shape === 'date') at = allDates(text).find(x => x.date === String(v).slice(0, 10))?.index ?? -1;
+    else at = lower.indexOf(String(v).toLowerCase());
+    if (at < 0) continue;
+    const lineStart = text.lastIndexOf('\n', at - 1) + 1;
+    let before = text.slice(lineStart, at).split(/\s{3,}|\t/).filter(x => /[a-z]/i.test(x)).pop() ?? '';
+    if (!before.trim()) { const prevStart = text.lastIndexOf('\n', lineStart - 2) + 1; before = text.slice(prevStart, lineStart - 1).split(/\s{3,}|\t/).filter(x => /[a-z]/i.test(x)).pop() ?? ''; }
+    const label = before.replace(/[^A-Za-z’' ()#]/g, ' ').trim().split(/\s+/).slice(-5).join(' ');
+    if (label) fields[k] = { value: String(v), label };
+  }
+  return learnFormat(type, data, { ok: true, fields }, text, undefined, domain);
+}
+
 /** Reads a document by a learned format. Complete only when every learned field was found. */
 export function readByFormat(type: string, k: DomainKnowledge | undefined, text: string, cells?: PdfCell[]): { data: Record<string, any>; complete: boolean } | undefined {
   const tpl = k?.tpl?.[`doc_${type}`];
@@ -177,7 +205,20 @@ export function readByFormat(type: string, k: DomainKnowledge | undefined, text:
   return { data, complete };
 }
 
-export type ReviewStatus = 'known' | 'reviewed' | 'unchecked';
+export type ReviewStatus = 'known' | 'reviewed' | 'unchecked' | 'wrong-type';
+
+/** What the review needs of a long document: its first pages (where schedules are) and every line that
+ *  carries a key label, with the line after it — not pages of terms and conditions. Keeps it cheap. */
+const KEY = /policy\s*(?:no|number)|sum\s+(?:insured|assured)|\bidv\b|insured\s+declared|premium|period|valid|from|expiry|insured|proposer|holder|nominee|name|date|amount|total|due|booking|pnr|ticket|venue|seat|passport|licen[cs]e|number/i;
+export function reviewText(text: string, max = 7000): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, 3500);
+  const lines = text.slice(3500).split('\n');
+  const keep: string[] = [];
+  let size = head.length;
+  for (let i = 0; i < lines.length && size < max; i++) if (KEY.test(lines[i]) && lines[i].length < 300) { const chunk = [lines[i], lines[i + 1] ?? ''].join('\n'); keep.push(chunk); size += chunk.length + 1; i++; }
+  return `${head}\n…\n${keep.join('\n')}`.slice(0, max);
+}
 
 /** Values that can't be right whoever read them: a cover smaller than twice its premium, or a health /
  *  motor / life cover under ₹25,000 (a benefit's limit taken for the cover); an end before its start. */
@@ -197,17 +238,26 @@ export function implausible(type: string, d: Record<string, any>): string[] {
 const drop = (d: Record<string, any>, ks: string[]) => { const o = { ...d }; for (const k of ks) delete o[k]; return o; };
 
 /** Checks a reading before it is saved: by a learned format, else by the engine (then learned). */
-export async function reviewReading(type: string, data: Record<string, any>, text: string, cells: PdfCell[] | undefined, hooks?: ReviewHooks): Promise<{ data: Record<string, any>; status: ReviewStatus; changed: string[]; mustWait: boolean }> {
+export async function reviewReading(type: string, data: Record<string, any>, text: string, cells: PdfCell[] | undefined, hooks?: ReviewHooks, engineRead = false): Promise<{ data: Record<string, any>; status: ReviewStatus; changed: string[]; mustWait: boolean }> {
   const spec = REVIEW_FIELDS[type];
-  if (!spec || !hooks || text.replace(/\s/g, '').length < 40) { const bad = spec ? implausible(type, data) : []; return { data: drop(data, bad), status: 'unchecked', changed: bad, mustWait: bad.length > 0 }; }
+  if (!spec || !hooks || text.replace(/\s/g, '').length < 40) { const bad = spec ? implausible(type, data) : []; return { data: drop(data, bad), status: 'unchecked', changed: bad, mustWait: MUST_REVIEW.has(type) || bad.length > 0 }; }
   const domain = issuerDomain(text);
   const known = domain && hooks.knowledge ? readByFormat(type, await hooks.knowledge(domain).catch(() => undefined), text, cells) : undefined;
   // A learned format is trusted only when what it reads makes sense.
   if (known?.complete && !implausible(type, { ...data, ...known.data }).length) {
     const changed = Object.keys(known.data).filter(k => !same(known.data[k], data[k]));
-    return { data: { ...data, ...known.data }, status: 'known', changed, mustWait: false };
+    return { data: { ...data, ...known.data }, status: 'known', changed, mustWait: MUST_REVIEW.has(type) };
   }
-  const r = hooks.review ? await hooks.review(type, Object.fromEntries(Object.keys(spec).map(k => [k, data[k] ?? ''])), text.slice(0, 12000)).catch(() => undefined) : undefined;
+  // Read by the engine just now (under the same rules) and nothing in it looks wrong: already checked.
+  if (engineRead && !implausible(type, data).length) return { data, status: 'reviewed', changed: [], mustWait: false };
+  // Policies and IDs are checked by you before they are saved (Review, pre-filled): no engine needed.
+  // Other documents go to the engine only when something essential is missing or doesn't make sense.
+  if (MUST_REVIEW.has(type) || (!implausible(type, data).length && !REQUIRED[type]?.some(k => data[k] == null || data[k] === ''))) {
+    const bad = implausible(type, data);
+    return { data: drop(data, bad), status: 'unchecked', changed: bad, mustWait: MUST_REVIEW.has(type) || bad.length > 0 };
+  }
+  const r = hooks.review ? await hooks.review(type, Object.fromEntries(Object.keys(spec).map(k => [k, data[k] ?? ''])), reviewText(text)).catch(() => undefined) : undefined;
+  if (r?.typeOk === false) return { data, status: 'wrong-type', changed: [], mustWait: false };
   if (!r) { const bad = implausible(type, data); return { data: drop(data, bad), status: 'unchecked', changed: bad, mustWait: MUST_REVIEW.has(type) || bad.length > 0 }; }
   const applied = applyReview(type, data, r, text);
   // Still impossible after the review: left blank (and shown for a look) rather than saved wrong.

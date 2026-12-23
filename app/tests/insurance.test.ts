@@ -30,11 +30,12 @@ describe('a travel-insurance purchase', () => {
     expect(p).toMatchObject({ kind: 'travel', insurer: 'TEST ERGO', policyNo: '5501 2093 2222 0900 000', premium: 729, currency: 'INR', sumInsured: 50000, sumInsuredCurrency: 'USD', start: '2027-01-08', renewal: '2027-01-22', frequency: 'single' });
   });
 
-  it('ends as three policies in Insurance, each paid, with its PDF — and no bills', async () => {
+  it('ends as three policies in Insurance (each checked in Review, then saved), each paid, with its PDF — and no bills', async () => {
     const d = emptyVault();
     const file = async (raw: string, answer: EngineResult) => {
       const r = await ingestRawEmail(raw, ctx(answer));
-      for (const p of r.autoCommit) commit(d, p);
+      // Policy schedules wait for a look; here the person saves each one as suggested.
+      for (const p of [...r.autoCommit, ...r.items.filter(i => i.entity.type === 'policy')]) commit(d, p);
       return r;
     };
     const proposal = await file(mail({ id: 'p1', subject: 'Travel Insurance Proposal Form', body: 'Your Travel Insurance proposal form has been saved successfully\nPlan Name: TEST ERGO Travel Explorer Gold\nTransaction Id: 1100000001\nSum Insured: $50000\nTotal Premium: ₹2456' }), { kind: 'insurance', confidence: 0.8, company: 'Test Broker' });

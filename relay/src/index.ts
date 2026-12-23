@@ -592,7 +592,7 @@ async function handle(req: Request, env: Env): Promise<Response> {
       if (!env.AI) return json({ error: 'engine_unavailable' }, 503);
       const b = await req.json<any>().catch(() => null);
       if (!b || typeof b.text !== 'string' || b.text.trim().length < 20 || !b.fields || typeof b.fields !== 'object') return json({ error: 'bad_request' }, 400);
-      const bud = await budget(env, alias), units = cost('deep', Math.min(b.text.length, 12000));
+      const bud = await budget(env, alias), units = cost('deep', Math.min(b.text.length, 8000));
       if (!room(bud, units)) return json({ error: 'engine_busy' }, 503);
       try {
         const result = await reviewDoc(env.AI, String(b.type ?? 'document'), b.fields, b.text, MODELS.deep);

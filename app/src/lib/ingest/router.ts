@@ -128,7 +128,10 @@ export function builtInReadings(text: string, name: string, cells: PdfCell[] | u
     const p = readPolicy(text, cells);
     if (p.insurer || p.policyNo) out.push(reading('policy', p, `${p.insurer ?? 'Insurance'} policy${p.policyNo ? ` · ${p.policyNo}` : ''}`, 'navras'));
   }
-  if (ID_HINT.test(text)) {
+  // An ID document is a short card or page. A policy schedule, statement or letter mentions IDs
+  // (Aadhaar, date of birth, residence permit) without being one.
+  const isPolicy = out.some(r => r.type === 'policy' && r.data.policyNo && r.data.insurer);
+  if (ID_HINT.test(text) && !isPolicy && text.length < 8000) {
     const i = readIdFields(text);
     if (i.type && (i.number || i.validTo)) out.push(reading('iddoc', i, `${i.type}${i.number ? ` · ${i.number}` : ''}`, 'navras'));
   }
@@ -300,10 +303,11 @@ export async function readDocument(file: { name: string; type: string; bytes: Ui
   const text = t.text ?? '';
   const pdf = isPdfFile(file.name, file.type);
   const codesP = (pdf ? codesFromPdf(file.bytes, t.password) : isImageFile(file.name, file.type) ? codesFromImage(new Blob([file.bytes as BlobPart], { type: file.type || 'image/jpeg' })) : Promise.resolve([] as EntryCode[])).catch(() => [] as EntryCode[]);
-  // The engine's review runs while the codes are being read.
-  const engineP = ctx.readFile && text.replace(/\s/g, '').length >= 20 ? ctx.readFile(file.name, text).catch(() => undefined) : Promise.resolve(undefined);
   const allCodes = await codesP;
   const readings = [...boardingPassReadings(allCodes, text), ...builtInReadings(text, file.name, t.cells, ctx.builtIn)];
+  // One engine call per document: when Navras's own readers made something of it, the review checks
+  // (and completes) that reading; only a document they couldn't place is read by the engine.
+  const engineP = ctx.readFile && text.replace(/\s/g, '').length >= 20 && !(readings.length && ctx.hooks?.review) ? ctx.readFile(file.name, text).catch(() => undefined) : Promise.resolve(undefined);
   let engine: Reading | undefined, engineKind: string | undefined, sure = false;
   const r = await engineP;
   if (r) { engineKind = r.kind; sure = (r.confidence ?? 0) >= 0.7; engine = engineReading(r, text, file.name); }
@@ -314,7 +318,13 @@ export async function readDocument(file: { name: string; type: string; bytes: Ui
   // Checked before it is saved: by a format learned earlier (on any phone), else by the engine's review.
   let checked: ReviewStatus | undefined, corrected: string[] | undefined, mustWait = false;
   if (chosen) {
-    const rv = await reviewReading(chosen.type, chosen.data, text, t.cells, ctx.hooks);
+    let rv = await reviewReading(chosen.type, chosen.data, text, t.cells, ctx.hooks, chosen.by === 'engine');
+    // The review says it isn't that kind of document at all: the engine reads it afresh.
+    if (rv.status === 'wrong-type' && ctx.readFile) {
+      const r2 = await ctx.readFile(file.name, text).catch(() => undefined);
+      const e2 = r2 ? engineReading(r2, text, file.name) : undefined;
+      if (e2) { engine = e2; engineKind = r2!.kind; chosen = e2; rv = await reviewReading(e2.type, e2.data, text, t.cells, ctx.hooks, true); }
+    }
     checked = rv.status; corrected = rv.changed; mustWait = rv.mustWait;
     if (rv.changed.length) {
       const data = rv.data;
@@ -361,7 +371,7 @@ export async function routeDocument(file: { name: string; type: string; bytes: U
   const data = await attach(read, chosen, file, ctx.saveBlob);
   const item: PendingItem = { id: randomId(), source, section: chosen.section, summary: chosen.summary, confidence: chosen.complete ? 0.92 : 0.6, entity: { type: chosen.type as EntityType, data }, missing: chosen.missing, docText: read.text.slice(0, 8000), note: read.note };
   // Not checked (engine unreachable) and a kind that must be: it waits in Review for a look.
-  if (read.mustWait) item.note = 'Navras couldn’t double-check this one yet. Look over the details, then save.';
+  if (read.mustWait) item.note = chosen.type === 'policy' || chosen.type === 'iddoc' ? 'Navras filled in what it read from the document. Check each detail, clear anything you don’t want kept, then save.' : 'Something in this didn’t look right. Check the details, then save.';
   return chosen.complete && !read.mustWait && !read.note?.startsWith('Navras\'s check read') ? { read, auto: item } : { read, review: item };
 }
 

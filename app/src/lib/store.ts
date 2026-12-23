@@ -16,6 +16,7 @@ import { shortDate } from './format';
 import { applyCalendar, localParts, type CalendarChange } from './calendar';
 import { ensureEraseKeys, eraseOnServer, stopPhoneAlerts } from './erase';
 import { readWithKnowledge, merged, absorb, learnFrom, fromEntity, type Learned } from './knowledge';
+import { learnConfirmed } from './ingest/review';
 import { sharedKnowledge, shareLearned } from './knowclient';
 import { googlePass, listNew, fetchRaw, calendarRaw, listQuery, messageIdOf, BACKFILL_DAYS, QUERY_V, diag } from './googlemail';
 import { relayEngine, relayFileReader, relayReviewer, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
@@ -54,6 +55,8 @@ interface State {
   mailChecked?: number;        // when Gmail was last looked at (this session; not saved)        // emails on the relay waiting for the engine (at capacity)
   /** Mail being read right now: how many of how many (shown on the inbox page and Today). */
   syncProgress?: { done: number; total: number };
+  /** A longer job in progress (documents being read, policies checked), shown in a bar on every screen. */
+  work?: { label: string; done: number; total: number; detail?: string };
   boot(): Promise<void>;
   createVault(passcode: string, demo: boolean): Promise<void>;
   unlock(passcode: string): Promise<boolean>;
@@ -133,6 +136,15 @@ export function knownItem(d: VaultData, p: PendingItem): boolean {
       if (till) { e.validTill = till; e.renewsOn = e.active === false ? undefined : till; e.validEstimated = true; e.cycle = cycle; }
     }
     return e.validTill != null;
+  }
+  // A policy or ID is saved only after you've looked at it — unless it's one already saved with exactly
+  // these details (the same document shared again): then nothing needs asking.
+  if (p.entity.type === 'policy' || p.entity.type === 'iddoc') {
+    const sq = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const key = p.entity.type === 'policy' ? 'policyNo' : 'number';
+    const list: any[] = p.entity.type === 'policy' ? d.policies ?? [] : d.ids ?? [];
+    const old = e[key] ? list.find(x => sq(x[key]) === sq(e[key])) : undefined;
+    return !!old && Object.entries(e).every(([k, v]) => v == null || v === '' || typeof v === 'object' || sq(old[k]) === sq(v));
   }
   if (p.missing?.length) return false;
   if (p.entity.type === 'bill') return d.bills.some(b => samePayee(b, { payee: String(e.payee ?? ''), reference: e.reference }));
@@ -936,7 +948,8 @@ export const useStore = create<State>((set, get) => ({
       get().update(v => { absorb((v.learned ??= {}), l); }).catch(() => {});
       shareLearned(relay, mbx.alias, mbx.relayToken!, l);
     } : undefined;
-    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read, knowledge, learn, readFile: read ? readersFor(d).readFile : undefined, hooks: read ? readersFor(d).hooks : undefined };
+    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read, knowledge, learn, readFile: read ? readersFor(d).readFile : undefined, hooks: read ? readersFor(d).hooks : undefined, ocr: readersFor(d).ocr,
+      progress: (label, done, total) => set({ work: label && done < total ? { label: `Reading attachments · ${done + 1} of ${total}`, done, total, detail: label.replace(/^Reading\s+/, '') } : undefined }) };
     const mine = session;
     const r = await ingestRawEmail(raw, ctx);
     if (mine !== session) return r;
@@ -988,7 +1001,8 @@ export const useStore = create<State>((set, get) => ({
 
   async ingestFiles(files, sample) {
     const results: IngestResult[] = [];
-    for (const f of files) {
+    for (const [i, f] of files.entries()) {
+      set({ work: { label: files.length > 1 ? `Reading document ${i + 1} of ${files.length}` : 'Reading your document', done: i, total: files.length, detail: f.name } });
       const d = get().data;
       const seen = new Set(d.seenMessageIds);
       // Read on this phone; Navras's engine (through this phone's own inbox key) reviews what it is.
@@ -996,6 +1010,7 @@ export const useStore = create<State>((set, get) => ({
       await get().update(v => { applyResult(v, r); v.seenMessageIds = [...new Set([...v.seenMessageIds, ...seen])].slice(-5000); });
       results.push(r);
     }
+    set({ work: undefined });
     return results;
   },
 
@@ -1012,7 +1027,10 @@ export const useStore = create<State>((set, get) => ({
         p.entity = { type: re.type, data: { ...re.data, ...Object.fromEntries(Object.entries(edits.data ?? {}).filter(([, v]) => v !== '' && v != null)) } };
         p.section = edits.section;
       } else if (edits?.data) {
-        p.entity = { ...p.entity, data: { ...p.entity.data, ...Object.fromEntries(Object.entries(edits.data).filter(([, v]) => v !== '' && v != null)) } };
+        // A field you cleared is left out (you don't want it kept); the rest take your values.
+        const data = { ...p.entity.data };
+        for (const [k, v] of Object.entries(edits.data)) { if (v === '' || v == null) delete data[k]; else data[k] = v; }
+        p.entity = { ...p.entity, data };
       }
       const dom = senderDomain(p.source.sender);
       if (decision !== 'ignore' && p.entity.type !== 'locked') commit(d, p);
@@ -1023,6 +1041,13 @@ export const useStore = create<State>((set, get) => ({
         const l = er ? learnFrom(er, p.docText, p.source.sender, p.source.subject ?? '') : undefined;
         const mb = d.mailboxes.find(m => m.id === p.source.mailboxId);
         if (l?.anchors) { absorb((d.learned ??= {}), l); if (mb?.relayToken && d.settings.relayUrl) shareLearned(d.settings.relayUrl, mb.alias, mb.relayToken, l); }
+      }
+      // A policy or ID you checked and saved teaches its company's format (labels only, read back from
+      // this very document to your values), so the next one like it comes pre-filled — no engine needed.
+      if (decision !== 'ignore' && p.docText && (p.entity.type === 'policy' || p.entity.type === 'iddoc')) {
+        const l = learnConfirmed(p.entity.type, p.entity.data, p.docText);
+        const mb = d.mailboxes.find(m => m.relayToken && !m.sample && m.status !== 'revoked');
+        if (l) { absorb((d.learned ??= {}), l); if (mb?.relayToken && d.settings.relayUrl) shareLearned(d.settings.relayUrl, mb.alias, mb.relayToken, l); }
       }
       if (decision === 'ignore') parkIgnored(d, [p]);
       // Personal mailboxes (your own Gmail forwarding a ticket, a friend's mail) never get a
@@ -1455,10 +1480,11 @@ export const useStore = create<State>((set, get) => ({
       const { readPolicyChecked, POLICY_V } = await import('./ingest/policy');
       const { reviewReading } = await import('./ingest/review');
       const hooks = readersFor(get().data).hooks;
-      for (const p of get().data.policies ?? []) {
-        if ((p.readV ?? 0) >= POLICY_V || !p.file || !/pdf/i.test(p.file.mime)) continue;
+      const todo = (get().data.policies ?? []).filter(p => (p.readV ?? 0) < POLICY_V && p.file && /pdf/i.test(p.file.mime));
+      for (const [i, p] of todo.entries()) {
+        set({ work: { label: `Checking saved policies · ${i + 1} of ${todo.length}`, done: i, total: todo.length, detail: p.insurer } });
         let text = '', cells: import('./ingest/pdf').PdfCell[] | undefined;
-        try { const bytes = await loadBlob(dek, p.file.blobId); const pdf = bytes ? await extractPdfText(bytes, get().data.identity) : undefined; if (pdf && !pdf.locked) { text = normalizeGlyphs(pdf.text); cells = pdf.cells; } } catch { /* missing file */ }
+        try { const bytes = await loadBlob(dek, p.file!.blobId); const pdf = bytes ? await extractPdfText(bytes, get().data.identity) : undefined; if (pdf && !pdf.locked) { text = normalizeGlyphs(pdf.text); cells = pdf.cells; } } catch { /* missing file */ }
         if (!text) { await get().update(d => { const x = (d.policies ?? []).find(y => y.id === p.id); if (x) x.readV = POLICY_V; }); continue; }
         // The schedule read again, then checked like a new one (a learned format, else the engine's review).
         const fix = readPolicyChecked(text, cells);
@@ -1468,13 +1494,13 @@ export const useStore = create<State>((set, get) => ({
         for (const [k, v] of Object.entries(fix.policy)) if (draft[k] == null && v != null) draft[k] = v;
         if (!p.currency && fix.policy.currency) draft.currency = fix.policy.currency;
         const rv = await reviewReading('policy', draft, text, cells, hooks);
-        // Engine unreachable: tried again next time (the file stays as it is meanwhile).
-        if (rv.status === 'unchecked' && hooks?.review) continue;
+        // Engine unreachable: what the reader found is applied now; the review is tried again next time.
+        const reviewed = true;   // policies are re-read on the phone only (no engine): done in one go
         const n = rv.data;
         await get().update(d => {
           const x = (d.policies ?? []).find(y => y.id === p.id);
           if (!x) return;
-          x.readV = POLICY_V;
+          if (reviewed) x.readV = POLICY_V;
           const was = { insurer: x.insurer, sumInsured: x.sumInsured, currency: x.currency, insured: x.insured };
           for (const k of ['insurer', 'kind', 'policyNo', 'insured', 'sumInsured', 'sumInsuredCurrency', 'premium', 'currency', 'start', 'renewal', 'nominee', 'agent'] as const) if (n[k] !== undefined || k === 'sumInsuredCurrency') (x as any)[k] = n[k] ?? (k === 'sumInsuredCurrency' ? undefined : (x as any)[k]);
           if (typeof n.insured !== 'string' && was.insured && /details|persons?\b|^s\s|herein|owner of/i.test(was.insured)) x.insured = undefined;
@@ -1484,6 +1510,7 @@ export const useStore = create<State>((set, get) => ({
         });
       }
     }
+    set({ work: undefined });
     for (const t of get().data.trips) {
       if (t.mode === 'train') {
         if ((t.parsedV ?? 0) >= TRAIN_V || !t.sourceText) continue;

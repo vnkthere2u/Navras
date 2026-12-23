@@ -6,7 +6,7 @@ import { section } from './sections';
 export async function fileDocuments(files: File[]): Promise<void> {
   const st = useStore.getState();
   if (!files.length) return;
-  st.toast(files.length > 1 ? `Reading ${files.length} files on this phone…` : 'Reading it on this phone…');
+  // Progress shows in the bar at the top (WorkBar) while the files are read.
   const rs = await st.ingestFiles(files);
   const filed = rs.flatMap(r => r.autoCommit), waiting = rs.flatMap(r => r.items.filter(i => !i.locked)), locked = rs.some(r => r.lockedPdf?.length || r.items.some(i => i.locked));
   const where = (p: { entity: { type: string }; section: string }) => p.entity.type === 'ticket' ? 'Events' : p.entity.type === 'policy' ? 'Insurance' : p.entity.type === 'iddoc' ? 'IDs' : section(p.section as any).label;

@@ -53,7 +53,7 @@ export function combinePolicy(builtIn: Partial<Policy>, engine: Partial<Policy>,
 }
 
 export interface InsuranceOutcome {
-  policies: { data: Partial<Policy> & Record<string, any>; summary: string; complete: boolean; mustWait?: boolean }[];
+  policies: { data: Partial<Policy> & Record<string, any>; summary: string; complete: boolean; mustWait?: boolean; note?: string; docText?: string }[];
   /** A premium still to pay: kept as a bill (the caller's normal bill reading). */
   dueNotice?: boolean;
 }
@@ -72,7 +72,8 @@ export async function readInsuranceMail(o: {
   for (const pdf of o.pdfs) {
     if (NOT_SCHEDULE.test(pdf.name) || !SCHEDULE.test(pdf.text) || /policy\s+wording/i.test(pdf.text.slice(0, 1500))) continue;
     const { policy: builtIn, sure } = readPolicyChecked(pdf.text, pdf.cells);
-    const engine = o.readFile ? policyFromFile(await o.readFile(pdf.name, pdf.text).catch(() => undefined), pdf.text) : {};
+    // One engine call: the review (when available) checks and completes the built-in reading.
+    const engine = o.readFile && !o.hooks?.review ? policyFromFile(await o.readFile(pdf.name, pdf.text).catch(() => undefined), pdf.text) : {};
     let data: Record<string, any> = combinePolicy(builtIn, engine, sure);
     if (!data.insurer && !data.policyNo) continue;
     // Checked before it is saved (a learned format, else the engine's review against the schedule).
@@ -81,7 +82,7 @@ export async function readInsuranceMail(o: {
     data.ref = pdf.text.match(/\bbooking\s*id\s*[:\-]?\s*\n?\s*(\d{6,})/i)?.[1] ?? ref;
     if (paid) data.paidOn = o.date?.slice(0, 10);
     if (o.save && pdf.bytes && pdf.bytes.length <= 15e6) data.file = { blobId: await o.save(pdf.bytes), name: pdf.name, mime: 'application/pdf' };
-    policies.push({ data, summary: policySummary(data), complete: !!(data.insurer && (data.policyNo || data.renewal)), mustWait: rv.mustWait });
+    policies.push({ data, summary: policySummary(data), complete: !!(data.insurer && (data.policyNo || data.renewal)), mustWait: rv.mustWait, docText: pdf.text.slice(0, 8000), note: 'Navras filled in what it read from the policy. Check each detail, clear anything you don’t want kept, then save.' });
   }
   if (policies.length) return { policies };
   // No schedule attached: a payment confirmation or a "policy issued" mail still records the policy from
