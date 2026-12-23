@@ -2,7 +2,7 @@
 // in a previous-policy table), the cover from the Sum Insured column (not a benefit's limit, the
 // deductible or the accidental-death sum). Names and numbers here are made up.
 import { describe, it, expect } from 'vitest';
-import { issuerOf, sumFromTable, deductibleFromTable, readPolicyChecked } from '../src/lib/ingest/policy';
+import { issuerOf, sumFromTable, deductibleFromTable, readPolicyChecked, printedAsFigure } from '../src/lib/ingest/policy';
 import { combinePolicy } from '../src/lib/ingest/insurance';
 import type { PdfCell } from '../src/lib/ingest/pdf';
 
@@ -68,5 +68,19 @@ describe('reading a policy schedule', () => {
     const { policy, sure } = readPolicyChecked(SCHEDULE, FLOATER);
     const out = combinePolicy(policy, { insurer: 'HDFC ERGO', sumInsured: 10000, nominee: 'SAMPLE NOMINEE' }, sure);
     expect(out).toMatchObject({ insurer: 'Tata AIG', sumInsured: 1000000, nominee: 'SAMPLE NOMINEE' });
+  });
+  it('a travel schedule: the passport number under "…Details & Sum Insured" is never the cover', () => {
+    const TRAVEL: PdfCell[] = [
+      cell(199, 344, 581, "Insured Person's Details & Sum Insured"),
+      cell(30, 80, 570, 'Insured’s Name'), cell(260, 330, 570, 'Passport No. Relationship With'), cell(388, 403, 570, 'Sum'), cell(374, 420, 562, 'Insured(USD)'),
+      cell(9, 90, 549, 'Sample Traveller'), cell(265, 305, 549, 'Z1234567'), cell(333, 350, 549, 'Self'), cell(386, 410, 549, '50000')
+    ];
+    expect(sumFromTable(TRAVEL)).toEqual({ amount: 50000, currency: 'USD' });
+  });
+  it('a figure that only exists inside a code (a passport number) is recognised as not printed', () => {
+    const text = 'Passport No. Z1234567\nSum Insured (USD) 50000\nPremium ₹ 1,184.00';
+    expect(printedAsFigure(text, 1234567)).toBe(false);
+    expect(printedAsFigure(text, 50000)).toBe(true);
+    expect(printedAsFigure(text, 1184)).toBe(true);
   });
 });

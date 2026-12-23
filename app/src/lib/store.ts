@@ -1484,9 +1484,8 @@ export const useStore = create<State>((set, get) => ({
     // (not one named in a previous-policy table) and the cover from the Sum Insured column (not a
     // benefit's limit) replace what was read before; gaps are filled; nothing else is touched.
     {
-      const { readPolicyChecked, POLICY_V } = await import('./ingest/policy');
-      const { reviewReading } = await import('./ingest/review');
-      const hooks = readersFor(get().data).hooks;
+      const { readPolicyChecked, POLICY_V, printedAsFigure } = await import('./ingest/policy');
+      const { reviewReading, implausible } = await import('./ingest/review');
       const todo = (get().data.policies ?? []).filter(p => (p.readV ?? 0) < POLICY_V && p.file && /pdf/i.test(p.file.mime));
       for (const [i, p] of todo.entries()) {
         set({ work: { label: `Checking saved policies · ${i + 1} of ${todo.length}`, done: i, total: todo.length, detail: p.insurer } });
@@ -1496,11 +1495,20 @@ export const useStore = create<State>((set, get) => ({
         // The schedule read again, then checked like a new one (a learned format, else the engine's review).
         const fix = readPolicyChecked(text, cells);
         const draft: Record<string, any> = { ...p };
-        for (const k of fix.sure) if (fix.policy[k] != null) draft[k] = fix.policy[k];
-        if (fix.sure.includes('sumInsured')) draft.sumInsuredCurrency = fix.policy.sumInsuredCurrency;
+        // A saved value is replaced only when it is missing or plainly wrong: a cover that is impossible
+        // for its premium, or a "figure" that only exists inside a code (a passport number); an insurer
+        // the document doesn't name. A sensible saved value is never overwritten by a re-read.
+        const words = (v: string) => v.toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+        const wrong = {
+          insurer: !p.insurer || !words(p.insurer).every(w => text.toLowerCase().includes(w)),
+          sumInsured: p.sumInsured == null || !printedAsFigure(text, p.sumInsured) || implausible('policy', p as any).includes('sumInsured')
+        };
+        for (const k of fix.sure) if (fix.policy[k] != null && wrong[k]) draft[k] = fix.policy[k];
+        if (fix.sure.includes('sumInsured') && (wrong.sumInsured || draft.sumInsured === fix.policy.sumInsured)) draft.sumInsuredCurrency = fix.policy.sumInsuredCurrency;
         for (const [k, v] of Object.entries(fix.policy)) if (draft[k] == null && v != null) draft[k] = v;
         if (!p.currency && fix.policy.currency) draft.currency = fix.policy.currency;
-        const rv = await reviewReading('policy', draft, text, cells, hooks);
+        // Re-read on the phone only: learned formats pre-fill Review, they never overwrite what is saved.
+        const rv = await reviewReading('policy', draft, text, cells, undefined);
         // Engine unreachable: what the reader found is applied now; the review is tried again next time.
         const reviewed = true;   // policies are re-read on the phone only (no engine): done in one go
         const n = rv.data;

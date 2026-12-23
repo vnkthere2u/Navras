@@ -54,15 +54,17 @@ export function columnFigure(cells: PdfCell[] | undefined, word: RegExp, want: R
   if (!cells?.length) return undefined;
   const near = (c: PdfCell, d: PdfCell, dy: number) => c.page === d.page && Math.abs(c.y - d.y) <= dy && c.x0 <= d.x1 + 4 && c.x1 >= d.x0 - 4;
   for (const h of cells) {
-    if (!word.test(h.s) || h.s.length > 40) continue;
+    // A section title ("Insured Person's Details & Sum Insured") is not a column heading.
+    if (!word.test(h.s) || h.s.length > 40 || /details|&|\band\b/i.test(h.s)) continue;
     // A table about earlier policies (previous insurer, portability history) is never this policy's.
     if (cells.some(c => c.page === h.page && Math.abs(c.y - h.y) <= 14 && /previous|prior|earlier/i.test(c.s))) continue;
     const row = cells.filter(c => c.page === h.page && Math.abs(c.y - h.y) <= 7 && c.x0 > h.x1 + 4).sort((a, b) => a.x0 - b.x0);
-    const rowFigure = () => { for (const c of row) { const m = c.s.match(/^\s*(?:₹|rs\.?|inr|aed|usd)?\s*(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{4,9}(?:\.\d+)?)\b/i); if (m && Number(m[1].replace(/,/g, '')) >= 1000) return Number(m[1].replace(/,/g, '')); if (/[a-z]{3}/i.test(c.s)) return undefined; } return undefined; };
+    const rowFigure = () => { for (const c of row) { if (/[a-z]/i.test(c.s.replace(/\b(?:rs|inr|aed|usd|us\$)\b\.?|₹|\$/gi, '')) && /\d/.test(c.s) && !/^\s*(?:₹|rs\.?|inr|aed|usd)\s*[\d,.]+\s*$/i.test(c.s)) { if (/[a-z]{3}/i.test(c.s)) return undefined; continue; } const m = c.s.match(/^\s*(?:₹|rs\.?|inr|aed|usd)?\s*(\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{4,9}(?:\.\d+)?)\b/i); if (m && Number(m[1].replace(/,/g, '')) >= 1000) return Number(m[1].replace(/,/g, '')); if (/[a-z]{3}/i.test(c.s)) return undefined; } return undefined; };
     // A sideways table ("Sum Insured (₹)#   1000000"): the label alone says what the row is.
     if (want.test(h.s) && !reject.test(h.s)) { const v = rowFigure(); if (v != null) return { amount: v, currency: currencyNear(h.s) }; }
     // The header stack: the words just above and below in the same column ("Sum / Insured / (Rs.)#").
-    const stack = cells.filter(c => c !== h && c.s.length < 40 && near(c, h, 30) && c.y <= h.y + 16).sort((a, b) => b.y - a.y);
+    // The heading's own words (figures in the rows below are not part of it).
+    const stack = cells.filter(c => c !== h && c.s.length < 40 && /[a-z]{2}/i.test(c.s) && !/\d{3}/.test(c.s) && near(c, h, 30) && c.y <= h.y + 16).sort((a, b) => b.y - a.y);
     const head = [h, ...stack].sort((a, b) => b.y - a.y).map(c => c.s).join(' ');
     if (!want.test(head) || reject.test(head)) continue;
     { const v = rowFigure(); if (v != null) return { amount: v, currency: currencyNear(head) }; }
@@ -72,8 +74,9 @@ export function columnFigure(cells: PdfCell[] | undefined, word: RegExp, want: R
     const below = cells.filter(c => c.page === h.page && c.y < bottom - 2 && c.y > bottom - 220).sort((a, b) => b.y - a.y);
     for (const c of below) {
       if (c.x1 - c.x0 > 300 && /[a-z]{4}/i.test(c.s)) break;
-      // Only figures standing alone in their cell: "Upto ₹ 5000 per Hospitalization" is a limit in a sentence.
-      if (/[a-z]{3}/i.test(c.s.replace(/\b(?:rs|inr|aed|usd)\b/gi, ''))) continue;
+      // Only figures standing alone in their cell: "Upto ₹ 5000 per Hospitalization" is a limit in a
+      // sentence, and a code of letters and digits (a passport or member number) is not a figure at all.
+      if (/[a-z]/i.test(c.s.replace(/\b(?:rs|inr|aed|usd|us\$)\b\.?|₹|\$/gi, ''))) continue;
       // A cell can hold more than one figure ("2500000 1000000"): place each by its share of the width.
       for (const m of c.s.matchAll(/\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{4,9}(?:\.\d+)?/g)) {
         const mid = c.x0 + ((m.index! + m[0].length / 2) / c.s.length) * (c.x1 - c.x0);
@@ -121,7 +124,14 @@ const NOT_A_NAME = /^(details?|name|relationship|of|the|and|to|as|per|n\.?a\.?|n
 const cleanName = (v?: string) => { if (v && !/^[A-Z(]/.test(v.trim())) return undefined; const n = v?.replace(/[^A-Za-z .,'()]/g, ' ').replace(/\s+/g, ' ').trim(); return n && n.length > 2 && n.length < 60 && !NOT_A_NAME.test(n) && !n.split(' ').every(w => NOT_A_NAME.test(w)) ? n : undefined; };
 
 /** Bumped when the reader improves: saved policies are checked again against their files. */
-export const POLICY_V = 4;
+export const POLICY_V = 5;
+
+/** Is this amount printed in the document as a figure of its own (not only inside a code such as a
+ *  passport "Z2246893" or a member ID)? */
+export function printedAsFigure(text: string, v: number): boolean {
+  const forms = new Set([String(v), v.toLocaleString('en-IN'), v.toLocaleString('en-US'), v.toFixed(2), v.toLocaleString('en-IN', { minimumFractionDigits: 2 }), v.toLocaleString('en-US', { minimumFractionDigits: 2 })]);
+  return [...forms].some(f => new RegExp(`(?<![A-Za-z0-9.,])${f.replace(/[.,]/g, m => `\\${m}`)}(?![0-9]|[.,][0-9])`).test(text));
+}
 
 export function readPolicy(text: string, cells?: PdfCell[]): Partial<Policy> { return readPolicyChecked(text, cells).policy; }
 

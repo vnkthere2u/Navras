@@ -120,7 +120,7 @@ function ReviewCard({ p }: { p: PendingItem }) {
           <label className="mt-3 flex items-center gap-3 rounded-2xl px-3 py-2" style={{ background: meta.pastel }}>
             <span className="kicker shrink-0 !text-[#191714]/60">Category</span>
             <select value={sec} onChange={e => setSec(e.target.value as SectionId)} className="display min-w-0 flex-1 appearance-none bg-transparent text-[16px] font-bold outline-none" aria-label="Category">
-              {CHOICES.map(c => <option key={c} value={c}>{section(c).label}</option>)}
+              {CHOICES.map(c => <option key={c} value={c}>{c === 'notes' && view.type === 'policy' ? 'Insurance' : c === 'notes' && view.type === 'iddoc' ? 'IDs' : section(c).label}</option>)}
             </select>
             <ChevronDown size={18} className="shrink-0" />
           </label>
