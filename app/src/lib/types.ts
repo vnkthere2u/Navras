@@ -235,6 +235,7 @@ export interface CalEvent extends Base {
   origin: 'google' | 'invite';
   notes?: string;
   hidden?: boolean;           // removed from Navras by the user (kept so a later sync doesn't bring it back)
+  series?: string;            // Google's id of the repeating event this is one occurrence of
 }
 
 /** A card/document someone shared with you (read-only). Files are stored encrypted. */
@@ -469,6 +470,8 @@ export interface VaultData {
   migrations?: string[];
   learned?: Record<string, import('./knowledge').DomainKnowledge>;   // company formats this phone learned (labels only)
   closedHoldings?: Holding[];  // sold out / not yet bought (units ≤ 0) but with transactions: kept, not shown
+  calendarHiddenSeries?: string[];   // repeating calendar events removed from Navras (every repeat stays removed)
+  calendarKeepSeries?: string[];     // repeating events where only one occurrence was removed
   recheck?: { q: string; days: number }[];   // Gmail searches to read again once (mail filed wrongly by an older version; already-read mail is skipped)
   recollect?: number;         // days of mail to collect again from Google (set when items were forgotten for a re-read)      // one-time data repairs already applied
   sync?: { id: string; token: string; key: string; rev?: string; lastSync?: string; error?: string };   // linked devices (this device's copy of the link)

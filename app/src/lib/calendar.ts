@@ -31,6 +31,9 @@ export interface IcsDraft {
   rrule?: string;
   exdates: string[];
   kind?: string;              // X-NAVRAS-TYPE (Google eventType: birthday, outOfOffice…)
+  series?: string;            // X-NAVRAS-SERIES: the repeating event this occurrence belongs to
+  created?: string;           // X-NAVRAS-CREATED / UPDATED: when it was made / last changed in Google
+  updated?: string;
 }
 export interface ParsedCalendar { method?: string; sync?: { from: string; to: string; origin: string }; events: IcsDraft[] }
 
@@ -204,7 +207,7 @@ export function parseCalendar(text: string): ParsedCalendar {
         out.events.push({
           uid: ev.uid, recurrenceId: recur, key: ev.key, title: ev.title || 'Event', start: s.iso, end, allDay: s.allDay,
           location: ev.location, description: ev.description, link, organizer: ev.organizer, attendees: ev.attendees ?? [],
-          response: ev.response, status: ev.status ?? 'confirmed', seq: ev.seq ?? 0, alarmMins: ev.alarmMins, rrule: ev.rrule, exdates, kind: ev.kind
+          response: ev.response, status: ev.status ?? 'confirmed', seq: ev.seq ?? 0, alarmMins: ev.alarmMins, rrule: ev.rrule, exdates, kind: ev.kind, series: ev.series, created: ev.created, updated: ev.updated
         });
       }
       ev = undefined;
@@ -239,6 +242,9 @@ export function parseCalendar(text: string): ParsedCalendar {
       case 'ORGANIZER': ev.organizer = p.params.CN ?? email(p.value); break;
       case 'ATTENDEE': ev.attendees!.push({ email: email(p.value) ?? '', status: p.params.PARTSTAT?.toLowerCase() }); break;
       case 'X-NAVRAS-KEY': ev.key = p.value.trim(); break;
+      case 'X-NAVRAS-SERIES': ev.series = p.value.trim(); break;
+      case 'X-NAVRAS-CREATED': ev.created = p.value.trim(); break;
+      case 'X-NAVRAS-UPDATED': ev.updated = p.value.trim(); break;
       case 'X-NAVRAS-TYPE': ev.kind = p.value.trim(); break;
       case 'X-NAVRAS-RESPONSE': ev.response = respOf(p.value); break;
     }
@@ -329,7 +335,8 @@ export interface CalendarChange { kind: 'new' | 'changed' | 'cancelled'; title: 
 
 /** Apply a parsed calendar to the vault. `trusted` = a Google sync from this user's own connected
  *  Gmail (it may replace and remove events in its window). Returns what changed, for the Updates feed. */
-export function applyCalendar(v: VaultData, cal: ParsedCalendar, source: SourceRef, myEmails: string[], trusted: boolean): CalendarChange[] {
+/** `since`: when this calendar was last read — only events made or changed in Google after it are announced. */
+export function applyCalendar(v: VaultData, cal: ParsedCalendar, source: SourceRef, myEmails: string[], trusted: boolean, since?: string): CalendarChange[] {
   const list = (v.events ??= []);
   const changes: CalendarChange[] = [];
   const now = new Date().toISOString();
@@ -347,6 +354,9 @@ export function applyCalendar(v: VaultData, cal: ParsedCalendar, source: SourceR
     }
     const key = keyOf(d);
     seen.add(key);
+    // Removed from Navras by you (that occurrence, or every repeat of it): never brought back by a sync.
+    const hiddenSeries = new Set(v.calendarHiddenSeries ?? []);
+    if (d.series && hiddenSeries.has(d.series)) { const o = list.find(e => e.key === key); if (o) o.hidden = true; continue; }
     const cancel = cal.method === 'CANCEL' || d.status === 'cancelled';
     // The same meeting already synced from Google Calendar: Google's copy is the one kept.
     if (origin === 'invite' && list.some(e => e.origin === 'google' && e.uid === d.uid)) continue;
@@ -363,21 +373,28 @@ export function applyCalendar(v: VaultData, cal: ParsedCalendar, source: SourceR
     const data: Omit<CalEvent, 'id' | 'createdAt' | 'source'> = {
       key, uid: d.uid, title: d.title, start: d.start, end: d.end, allDay: d.allDay, location: d.location, link: d.link,
       organizer: d.organizer, response: d.response ?? respOf(me?.status), status: d.status, seq: d.seq, alarmMins: d.alarmMins,
-      rrule: d.rrule, exdates: d.exdates.length ? d.exdates : undefined, origin, notes: cleanNotes(d.description)
+      rrule: d.rrule, exdates: d.exdates.length ? d.exdates : undefined, origin, notes: cleanNotes(d.description), series: d.series
     };
+    // Announced only when it really is news: made or changed in Google since the last read. A repeat of
+    // a known series, or an old event coming into the 4-month window, is added quietly.
+    const fresh = (t?: string) => !since || !t || t > since;
     if (old) {
       const moved = old.start !== data.start || old.title !== data.title || old.location !== data.location || old.status !== data.status;
+      // An occurrence you removed before its series was known: the whole series stays removed (you
+      // removed a repeating reminder; its next repeats shouldn't come back).
+      if (old.hidden && d.series && !(v.calendarKeepSeries ?? []).includes(d.series)) v.calendarHiddenSeries = [...new Set([...(v.calendarHiddenSeries ?? []), d.series])];
       Object.assign(old, data, { source });
-      if (moved) changes.push({ kind: 'changed', title: data.title, start: data.start });
+      if (moved && !old.hidden && fresh(d.updated)) changes.push({ kind: 'changed', title: data.title, start: data.start });
     } else {
+      const knownSeries = !!d.series && list.some(e => e.series === d.series);
       list.push({ id: randomId(), createdAt: now, source, ...data });
-      changes.push({ kind: 'new', title: data.title, start: data.start });
+      if (!knownSeries && (origin !== 'google' || fresh(d.created))) changes.push({ kind: 'new', title: data.title, start: data.start });
     }
   }
   // A Google sync lists everything in its window: what is no longer there was deleted (or declined).
   if (sync) {
     const inWindow = (e: CalEvent) => { const d = localParts(e.start).date; return d >= sync.from && d <= sync.to; };
-    for (const e of list) if (e.origin === 'google' && inWindow(e) && !seen.has(e.key) && e.status !== 'cancelled') { e.status = 'cancelled'; changes.push({ kind: 'cancelled', title: e.title, start: e.start }); }
+    for (const e of list) if (e.origin === 'google' && inWindow(e) && !seen.has(e.key) && e.status !== 'cancelled') { e.status = 'cancelled'; if (!e.hidden && !(e.series && (v.calendarHiddenSeries ?? []).includes(e.series))) changes.push({ kind: 'cancelled', title: e.title, start: e.start }); }
   }
   // Keep the list small: drop events (and cancelled ones) that ended over 60 days ago.
   const cutoff = new Date(Date.now() - 60 * DAY).toISOString();

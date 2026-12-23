@@ -10,7 +10,8 @@
 
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { senderKey, ALWAYS_PING } from './sender';
-import { MODELS, readWithEngine, readDocument, readFile } from './engine';
+import { MODELS, readWithEngine, readDocument, readFile, needsDeep, buildPrompt } from './engine';
+import { budget, room, charge, cost } from './budget';
 import * as G from './google';
 import * as K from './knowledge';
 import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
@@ -453,26 +454,32 @@ export default {
       const alias = parts[2].toLowerCase();
       if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
       if (!env.AI) return json({ error: 'engine_unavailable' }, 503);
-      const day = new Date().toISOString().slice(0, 10);
-      // Counted in R2 (KV allows few writes a day). Each address gets a fair share of the day's capacity.
-      const perKey = `engine/${day}/${alias}`;
-      const mine = Number((await (await env.BLOBS.get(perKey))?.text().catch(() => '0')) ?? 0) || 0;
-      if (mine >= Number(env.ENGINE_DAILY_PER_ADDRESS ?? 150)) return json({ error: 'engine_busy' }, 503);
       const body = await req.json<any>().catch(() => null);
       if (!body || typeof body.text !== 'string') return json({ error: 'bad_request' }, 400);
       const attachments = Array.isArray(body.attachments) ? body.attachments.slice(0, 6).map((a: any) => ({ name: String(a?.name ?? ''), text: typeof a?.text === 'string' ? a.text : '' })) : [];
-      let result;
-      // Which model reads: ENGINE_DEFAULT ('deep' until the side-by-side test says 'fast' reads as well);
-      // a request may ask for one by name (used by that test).
-      const pick: keyof typeof MODELS = body.model === 'fast' || body.model === 'deep' ? body.model : (env.ENGINE_DEFAULT === 'fast' ? 'fast' : 'deep');
-      try { result = await readWithEngine(env.AI, { from: body.from, subject: body.subject, date: body.date, text: body.text, attachments, hint: typeof body.hint === 'string' ? body.hint : undefined }, MODELS[pick]); }
-      catch (e: any) {
-        const msg = String(e?.message ?? e);
-        // Out of today's capacity (or overloaded): the phone keeps the mail waiting and asks again later.
-        if (/4006|daily free allocation|capacity|rate limit|429|overloaded/i.test(msg)) return json({ error: 'engine_busy' }, 503);
-        return json({ error: 'engine_failed', detail: msg.slice(0, 200) }, 502);
+      const inp = { from: body.from, subject: body.subject, date: body.date, text: body.text, attachments, hint: typeof body.hint === 'string' ? body.hint : undefined };
+      const prompt = buildPrompt(inp);
+      // The smaller model reads first; the larger re-reads only what doesn't hold up against the mail
+      // (budget.ts keeps the day inside the free allowance; past it the mail waits for tomorrow).
+      const b = await budget(env, alias);
+      const mode = body.model === 'fast' || body.model === 'deep' ? body.model : (env.ENGINE_DEFAULT ?? 'hybrid');
+      const first: keyof typeof MODELS = mode === 'deep' ? 'deep' : 'fast';
+      if (!room(b, cost(first, prompt.length))) return json({ error: 'engine_busy' }, 503);
+      const busy = (e: any) => /4006|daily free allocation|capacity|rate limit|429|overloaded/i.test(String(e?.message ?? e));
+      let result: Record<string, unknown> | undefined;
+      try { result = await readWithEngine(env.AI, inp, MODELS[first]); }
+      catch (e: any) { return busy(e) ? json({ error: 'engine_busy' }, 503) : json({ error: 'engine_failed', detail: String(e?.message ?? e).slice(0, 200) }, 502); }
+      await charge(env, alias, b, cost(first, prompt.length));
+      let used: keyof typeof MODELS = first;
+      const why = mode === 'hybrid' ? needsDeep(result, prompt, inp.subject) : undefined;
+      if (why) {
+        // Doubtful and no room for the larger model today: the mail waits rather than being filed on a weak reading.
+        if (!room(b, cost('deep', prompt.length))) return json({ error: 'engine_busy' }, 503);
+        try { result = (await readWithEngine(env.AI, inp, MODELS.deep)) ?? result; used = 'deep'; }
+        catch (e: any) { if (busy(e)) return json({ error: 'engine_busy' }, 503); }
+        await charge(env, alias, b, cost('deep', prompt.length));
       }
-      await env.BLOBS.put(perKey, String(mine + 1));
+      if (result) result = { ...result, model: used, recheck: why };
       return result ? json({ result }) : json({ error: 'unreadable' }, 422);
     }
 
@@ -482,14 +489,13 @@ export default {
       const alias = parts[2].toLowerCase();
       if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
       if (!env.AI) return json({ error: 'engine_unavailable' }, 503);
-      const day = new Date().toISOString().slice(0, 10), perKey = `engine/${day}/${alias}`;
-      const mine = Number((await (await env.BLOBS.get(perKey))?.text().catch(() => '0')) ?? 0) || 0;
-      if (mine >= Number(env.ENGINE_DAILY_PER_ADDRESS ?? 150)) return json({ error: 'engine_busy' }, 503);
       const b = await req.json<any>().catch(() => null);
       if (!b || (b.kind !== 'policy' && b.kind !== 'id') || typeof b.text !== 'string' || b.text.trim().length < 20) return json({ error: 'bad_request' }, 400);
+      const bud = await budget(env, alias), units = cost('deep', Math.min(b.text.length, 9000));
+      if (!room(bud, units)) return json({ error: 'engine_busy' }, 503);
       try {
         const result = await readDocument(env.AI, b.kind, b.text);
-        await env.BLOBS.put(perKey, String(mine + 1));
+        await charge(env, alias, bud, units);
         return result ? json({ result }) : json({ error: 'unreadable' }, 422);
       } catch (e: any) {
         const msg = String(e?.message ?? e);
@@ -503,14 +509,13 @@ export default {
       const alias = parts[2].toLowerCase();
       if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
       if (!env.AI) return json({ error: 'engine_unavailable' }, 503);
-      const day = new Date().toISOString().slice(0, 10), perKey = `engine/${day}/${alias}`;
-      const mine = Number((await (await env.BLOBS.get(perKey))?.text().catch(() => '0')) ?? 0) || 0;
-      if (mine >= Number(env.ENGINE_DAILY_PER_ADDRESS ?? 150)) return json({ error: 'engine_busy' }, 503);
       const b = await req.json<any>().catch(() => null);
       if (!b || typeof b.text !== 'string' || b.text.trim().length < 20) return json({ error: 'bad_request' }, 400);
+      const bud = await budget(env, alias), units = cost('deep', Math.min(b.text.length, 9000));
+      if (!room(bud, units)) return json({ error: 'engine_busy' }, 503);
       try {
         const result = await readFile(env.AI, typeof b.name === 'string' ? b.name : 'document', b.text, MODELS.deep);
-        await env.BLOBS.put(perKey, String(mine + 1));
+        await charge(env, alias, bud, units);
         return result ? json({ result }) : json({ error: 'unreadable' }, 422);
       } catch (e: any) {
         const msg = String(e?.message ?? e);

@@ -15,5 +15,5 @@
     "types": ["vite/client", "vite-plugin-pwa/client", "node"]
   },
   "include": ["src", "tests"],
-  "exclude": ["tests/relayknowledge.test.ts"]   // imports relay code, which relay/tsconfig.json type-checks
+  "exclude": ["tests/relayknowledge.test.ts", "tests/hybrid.test.ts"]   // imports relay code, which relay/tsconfig.json type-checks
 }

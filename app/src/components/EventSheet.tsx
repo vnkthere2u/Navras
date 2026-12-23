@@ -39,8 +39,17 @@ export function EventSheet({ id, occurrence, onClose }: { id: string; occurrence
         )}
         <div className="flex items-center justify-between pt-1 text-[11.5px] text-[#6E675D]">
           <span>{e.origin === 'google' ? 'From your Google Calendar' : 'From an invite email'}</span>
-          <button onClick={() => update(d => { const x = d.events?.find(y => y.id === id); if (x) x.hidden = true; }).then(onClose)} className="inline-flex items-center gap-1 font-semibold text-[#B4441C]"><Trash2 size={13} /> Remove from Navras</button>
+          {!(e.series || e.rrule) && <button onClick={() => update(d => { const x = d.events?.find(y => y.id === id); if (x) x.hidden = true; }).then(onClose)} className="inline-flex items-center gap-1 font-semibold text-[#B4441C]"><Trash2 size={13} /> Remove from Navras</button>}
         </div>
+        {(e.series || e.rrule) && (
+          // A repeating event: just this time, or every repeat (and they never come back with a sync).
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button onClick={() => update(d => { const x = d.events?.find(y => y.id === id); if (!x) return; x.hidden = true; if (x.series) d.calendarKeepSeries = [...new Set([...(d.calendarKeepSeries ?? []), x.series])]; }).then(onClose)}
+              className="pressable rounded-2xl bg-[#191714]/[.05] py-2.5 text-[12.5px] font-semibold text-[#B4441C]">Remove this one</button>
+            <button onClick={() => update(d => { const x = d.events?.find(y => y.id === id); if (!x) return; const sid = x.series ?? x.key; d.calendarHiddenSeries = [...new Set([...(d.calendarHiddenSeries ?? []), sid])]; d.calendarKeepSeries = (d.calendarKeepSeries ?? []).filter(k => k !== sid); for (const y of d.events ?? []) if ((x.series && y.series === x.series) || y.id === x.id) y.hidden = true; }).then(onClose)}
+              className="pressable rounded-2xl bg-[#B4441C] py-2.5 text-[12.5px] font-semibold text-white">Remove all repeats</button>
+          </div>
+        )}
       </div>
     </Sheet>
   );

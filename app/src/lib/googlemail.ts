@@ -137,6 +137,11 @@ export function calendarIcs(items: any[], fromDay: string, toDay: string, defaul
     const self = (e.attendees ?? []).find((a: any) => a.self);
     if (self?.responseStatus === 'declined') continue;
     out.push('BEGIN:VEVENT', `UID:${e.iCalUID ?? e.id}`, `X-NAVRAS-KEY:${e.id}`, `SUMMARY:${icsText(e.summary ?? '(No title)')}`);
+    // Which repeating event an occurrence belongs to, and when it was made / last changed in Google
+    // (so an old event entering the window isn't announced as new).
+    if (e.recurringEventId) out.push(`X-NAVRAS-SERIES:${e.recurringEventId}`);
+    if (e.created) out.push(`X-NAVRAS-CREATED:${e.created}`);
+    if (e.updated) out.push(`X-NAVRAS-UPDATED:${e.updated}`);
     if (e.start?.date) { out.push(`DTSTART;VALUE=DATE:${e.start.date.replace(/-/g, '')}`); if (e.end?.date) out.push(`DTEND;VALUE=DATE:${e.end.date.replace(/-/g, '')}`); }
     else if (e.start?.dateTime) { out.push(`DTSTART:${icsUtc(e.start.dateTime)}`); if (e.end?.dateTime) out.push(`DTEND:${icsUtc(e.end.dateTime)}`); }
     if (e.location) out.push(`LOCATION:${icsText(e.location)}`);

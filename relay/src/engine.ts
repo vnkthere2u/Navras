@@ -224,3 +224,58 @@ export async function readFile(ai: Ai, name: string, text: string, model: string
   const o = (await run(0)) ?? (await run(0.2));
   return o ? cleanFile(o) : undefined;
 }
+
+// ---------------------------------------------------------------- the smaller model first
+// The 8B model reads every mail first. Its answer is checked here against the mail itself; anything
+// doubtful goes to the 24B model. The phone then checks the final answer again before filing.
+
+const TRANSACTIONAL_HINT = /\b(receipt|invoice|statement|e-?ticket|ticket|booking|boarding|itinerary|pnr|order\s+(?:confirmed|placed|shipped|delivered)|payment\s+(?:received|successful|due|failed)|due\s+date|amount\s+due|premium|policy\s+(?:no|number|issued)|renew(?:al|s)|subscription|folio|units\s+allotted|nav\b|contract\s+note)\b/i;
+
+/** Every number printed in the text, as cents (so 254.10 and 254 are different). */
+function numbersIn(text: string): Set<number> {
+  const out = new Set<number>();
+  for (const m of text.matchAll(/\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d+(?:\.\d+)?/g)) {
+    const v = Number(m[0].replace(/,/g, ''));
+    if (Number.isFinite(v)) out.add(Math.round(v * 100));
+  }
+  return out;
+}
+const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+/** Is this date (YYYY-MM-DD…) printed in the text in any usual way? */
+function datePrinted(text: string, iso: string): boolean {
+  const y = iso.slice(0, 4), m = Number(iso.slice(5, 7)), d = Number(iso.slice(8, 10));
+  if (!m || !d) return false;
+  const mm = String(m).padStart(2, '0'), dd = String(d).padStart(2, '0'), mon = MON[m - 1];
+  const t = text.toLowerCase();
+  return t.includes(iso.slice(0, 10)) || new RegExp(`\\b0?${d}[\\/.\\-]0?${m}[\\/.\\-](?:${y}|${y.slice(2)})\\b|\\b0?${m}[\\/.\\-]0?${d}[\\/.\\-](?:${y}|${y.slice(2)})\\b|\\b0?${d}(?:st|nd|rd|th)?[\\s\\-]*${mon}|${mon}[a-z]*\\.?\\s+0?${d}\\b|${y}${mm}${dd}`).test(t);
+}
+const squash = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/** Why the smaller model's answer needs the larger model, or undefined when it holds up. */
+export function needsDeep(r: Record<string, any> | undefined, text: string, subject = ''): string | undefined {
+  if (!r) return 'no answer';
+  const kind = String(r.kind);
+  const head = `${subject}\n${text.slice(0, 4000)}`;
+  if ((r.confidence ?? 0) < 0.75) return 'low confidence';
+  if (['other', 'promotion', 'newsletter', 'personal'].includes(kind) && TRANSACTIONAL_HINT.test(head)) return `"${kind}" for a mail that looks transactional`;
+  const nums = numbersIn(text);
+  for (const f of ['total_due', 'minimum_due', 'amount', 'credit_limit', 'available_limit', 'units', 'nav', 'quantity']) {
+    const v = r[f];
+    if (typeof v === 'number' && v !== 0 && !nums.has(Math.round(v * 100))) return `${f} not in the mail`;
+  }
+  for (const f of ['due_date', 'statement_date', 'valid_till', 'txn_date', 'expected_delivery', 'event_start', 'depart']) {
+    const v = r[f];
+    if (typeof v === 'string' && v && !datePrinted(text, v)) return `${f} not in the mail`;
+  }
+  const flat = squash(text);
+  for (const f of ['flight_number', 'pnr', 'booking_ref', 'order_id', 'card_last4', 'folio']) {
+    const v = r[f];
+    if (typeof v === 'string' && v && !flat.includes(squash(v))) return `${f} not in the mail`;
+  }
+  const need: Record<string, string[][]> = {
+    card_statement: [['total_due'], ['due_date']], bill: [['amount', 'total_due']], subscription: [['amount']], payment_receipt: [['amount']],
+    event_ticket: [['event_name'], ['event_start', 'booking_ref']], travel: [['flight_number', 'pnr', 'from_airport']], investment: [['fund_scheme']], order: [['items', 'order_id']]
+  };
+  for (const alts of need[kind] ?? []) if (!alts.some(f => r[f] != null && r[f] !== '')) return `${alts.join(' / ')} missing`;
+  return undefined;
+}

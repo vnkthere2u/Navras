@@ -415,8 +415,10 @@ export function applyCalendars(d: VaultData, r: IngestResult) {
     const trusted = !!cal.sync && mine.includes(from);
     if (cal.sync && !trusted) continue;
     const first = trusted && !(d.events ?? []).some(e => e.origin === 'google');
-    const changes = applyCalendar(d, cal, source, mine, trusted);
-    if (trusted) { const mb = d.mailboxes.find(m => m.address.toLowerCase() === from || m.connected?.account?.toLowerCase() === from); if (mb) { mb.calendarAt = new Date().toISOString(); mb.status = 'live'; } }
+    const mb = trusted ? d.mailboxes.find(m => m.address.toLowerCase() === from || m.connected?.account?.toLowerCase() === from) : undefined;
+    // Only what was made or changed in Google since this calendar was last read is announced.
+    const changes = applyCalendar(d, cal, source, mine, trusted, mb?.calendarAt);
+    if (mb) { mb.calendarAt = new Date().toISOString(); mb.status = 'live'; }
     noteCalendarChanges(d, changes, first, source.sender);
   }
 }
