@@ -79,10 +79,11 @@ body {
 .no-scrollbar::-webkit-scrollbar { display: none; }
 .no-scrollbar { scrollbar-width: none; }
 
-@keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-.rise { animation: rise .5s var(--ease-spring) both; }
-.rise-1 { animation-delay: .04s; } .rise-2 { animation-delay: .08s; } .rise-3 { animation-delay: .12s; }
-.rise-4 { animation-delay: .16s; } .rise-5 { animation-delay: .2s; } .rise-6 { animation-delay: .24s; }
+@keyframes rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+/* Content settles in quietly: a short fade with a few pixels of travel, no bounce. */
+.rise { animation: rise .32s cubic-bezier(.2,.7,.2,1) both; }
+.rise-1 { animation-delay: .02s; } .rise-2 { animation-delay: .04s; } .rise-3 { animation-delay: .06s; }
+.rise-4 { animation-delay: .08s; } .rise-5 { animation-delay: .1s; } .rise-6 { animation-delay: .12s; }
 
 @keyframes sheet-in { from { transform: translateY(100%); } to { transform: none; } }
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
@@ -140,20 +141,3 @@ input, textarea, select { font: inherit; }
 @keyframes nv-spin-slow { to { transform: rotate(360deg); } }
 .nv-spin-slow { animation: nv-spin-slow 14s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .nv-card, .nv-word, .nv-orbit, .nv-bob, .nv-ping, .nv-spin-slow { animation: none; } }
-
-/* Seasonal touches (Festive.tsx): slow snowfall, a swaying sprig, twinkling lights. */
-@keyframes nv-fall { from { transform: translate3d(0, -24px, 0); } to { transform: translate3d(0, 105vh, 0); } }
-@keyframes nv-drift { 0%, 100% { margin-left: 0; } 50% { margin-left: var(--sway, 20px); } }
-@keyframes nv-turn { to { transform: rotate(360deg); } }
-@keyframes nv-sway { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-1.6deg); } }
-@keyframes nv-twinkle { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.88); opacity: .82; } }
-@keyframes nv-bulb { 0%, 100% { opacity: 1; } 45% { opacity: .45; } }
-.nv-flake { animation-name: nv-fall, nv-drift; animation-timing-function: linear, ease-in-out; animation-iteration-count: infinite; will-change: transform; }
-.nv-crystal { animation: nv-turn 14s linear infinite; }
-.nv-sway { animation: nv-sway 7s ease-in-out infinite; }
-.nv-twinkle { animation: nv-twinkle 3.2s ease-in-out infinite; }
-.nv-bulb { animation: nv-bulb 2.4s ease-in-out infinite; filter: drop-shadow(0 0 3px rgba(231, 200, 119, .7)); }
-@media (prefers-reduced-motion: reduce) {
-  .nv-flake { animation: none; top: var(--top, 30%); }
-  .nv-crystal, .nv-sway, .nv-twinkle, .nv-bulb { animation: none; }
-}
