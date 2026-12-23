@@ -122,7 +122,7 @@ export function Settings() {
       <Group title="Appearance" hint={data.settings.festiveOff ? 'Seasonal touches off' : 'Seasonal touches on'}>
         <Card className="p-5">
           <label className="flex items-center justify-between gap-3">
-            <span><span className="block text-[14.5px] font-bold">Seasonal touches</span><span className="block text-[12px] text-slate-500">Gentle snowfall, a holly sprig and twinkling lights in December and the first week of January</span></span>
+            <span><span className="block text-[14.5px] font-bold">Seasonal touches</span><span className="block text-[12px] text-slate-500">A holly sprig and twinkling lights in December and the first week of January</span></span>
             <input type="checkbox" className="h-5 w-5 accent-[#191714]" checked={!data.settings.festiveOff} onChange={e => update(d => { d.settings.festiveOff = e.target.checked ? undefined : true; })} />
           </label>
         </Card>

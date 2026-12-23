@@ -1,4 +1,4 @@
-import { useFestive, FestiveSprig, Snowfall, SnowBank } from './Festive';
+import { useFestive, FestiveSprig, SnowBank } from './Festive';
 
 /** Soft living background: abstract water at the bottom, leaves at the edges. Sits behind
  *  everything, never takes taps, and stays pale so text keeps full contrast. */
@@ -32,7 +32,6 @@ export function Backdrop() {
         <path d="M40 112 C70 104 96 112 120 106 M250 140 C278 132 300 140 326 134 M150 172 C176 166 196 172 220 166" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" opacity=".7" />
       </svg>
       {festive && <SnowBank />}
-      {festive && <Snowfall />}
       {/* Water drops, top left */}
       <svg className="absolute top-[62%] right-3 h-[70px] w-[60px] opacity-50" viewBox="0 0 60 70">
         <path d="M18 6 C24 18 30 26 30 34 A12 12 0 0 1 6 34 C6 26 12 18 18 6Z" fill="#C9D9EE" />
