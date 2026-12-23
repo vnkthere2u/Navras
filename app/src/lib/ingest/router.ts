@@ -313,7 +313,7 @@ export async function readDocument(file: { name: string; type: string; bytes: Ui
   if (!chosen && codes.length && ctx.expect !== 'travel') chosen = reading('ticket', { title: providerOf(`${text}\n${file.name}`) ? `${providerOf(`${text}\n${file.name}`)} ticket` : undefined, provider: providerOf(`${text}\n${file.name}`) }, 'Ticket', 'navras');
   // Checked before it is saved: by a format learned earlier (on any phone), else by the engine's review.
   let checked: ReviewStatus | undefined, corrected: string[] | undefined, mustWait = false;
-  if (chosen && ctx.hooks) {
+  if (chosen) {
     const rv = await reviewReading(chosen.type, chosen.data, text, t.cells, ctx.hooks);
     checked = rv.status; corrected = rv.changed; mustWait = rv.mustWait;
     if (rv.changed.length) {

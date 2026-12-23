@@ -179,19 +179,40 @@ export function readByFormat(type: string, k: DomainKnowledge | undefined, text:
 
 export type ReviewStatus = 'known' | 'reviewed' | 'unchecked';
 
+/** Values that can't be right whoever read them: a cover smaller than twice its premium, or a health /
+ *  motor / life cover under ₹25,000 (a benefit's limit taken for the cover); an end before its start. */
+export function implausible(type: string, d: Record<string, any>): string[] {
+  const out: string[] = [];
+  if (type === 'policy') {
+    const cov = typeof d.sumInsured === 'number' ? d.sumInsured : undefined;
+    const sameCur = !d.sumInsuredCurrency || d.sumInsuredCurrency === d.currency;
+    if (cov != null && sameCur && typeof d.premium === 'number' && cov < d.premium * 2) out.push('sumInsured');
+    else if (cov != null && (d.sumInsuredCurrency ?? d.currency ?? 'INR') === 'INR' && ['health', 'motor', 'life', 'term'].includes(d.kind) && cov < 25000) out.push('sumInsured');
+    if (d.start && d.renewal && d.renewal <= d.start) out.push('renewal');
+  }
+  if ((type === 'trip' || type === 'ticket') && d.start && d.end && d.end < d.start) out.push('end');
+  if (type === 'iddoc' && d.validFrom && d.validTo && d.validTo <= d.validFrom) out.push('validTo');
+  return [...new Set(out)];
+}
+const drop = (d: Record<string, any>, ks: string[]) => { const o = { ...d }; for (const k of ks) delete o[k]; return o; };
+
 /** Checks a reading before it is saved: by a learned format, else by the engine (then learned). */
 export async function reviewReading(type: string, data: Record<string, any>, text: string, cells: PdfCell[] | undefined, hooks?: ReviewHooks): Promise<{ data: Record<string, any>; status: ReviewStatus; changed: string[]; mustWait: boolean }> {
   const spec = REVIEW_FIELDS[type];
-  if (!spec || !hooks || text.replace(/\s/g, '').length < 40) return { data, status: 'unchecked', changed: [], mustWait: false };
+  if (!spec || !hooks || text.replace(/\s/g, '').length < 40) { const bad = spec ? implausible(type, data) : []; return { data: drop(data, bad), status: 'unchecked', changed: bad, mustWait: bad.length > 0 }; }
   const domain = issuerDomain(text);
   const known = domain && hooks.knowledge ? readByFormat(type, await hooks.knowledge(domain).catch(() => undefined), text, cells) : undefined;
-  if (known?.complete) {
+  // A learned format is trusted only when what it reads makes sense.
+  if (known?.complete && !implausible(type, { ...data, ...known.data }).length) {
     const changed = Object.keys(known.data).filter(k => !same(known.data[k], data[k]));
     return { data: { ...data, ...known.data }, status: 'known', changed, mustWait: false };
   }
   const r = hooks.review ? await hooks.review(type, Object.fromEntries(Object.keys(spec).map(k => [k, data[k] ?? ''])), text.slice(0, 12000)).catch(() => undefined) : undefined;
-  if (!r) return { data, status: 'unchecked', changed: [], mustWait: MUST_REVIEW.has(type) };
+  if (!r) { const bad = implausible(type, data); return { data: drop(data, bad), status: 'unchecked', changed: bad, mustWait: MUST_REVIEW.has(type) || bad.length > 0 }; }
   const applied = applyReview(type, data, r, text);
-  if (domain && hooks.learn) { const l = learnFormat(type, applied.data, r, text, cells, domain); if (l) hooks.learn(l); }
-  return { data: applied.data, status: 'reviewed', changed: applied.changed, mustWait: false };
+  // Still impossible after the review: left blank (and shown for a look) rather than saved wrong.
+  const bad = implausible(type, applied.data);
+  const final = drop(applied.data, bad);
+  if (domain && hooks.learn && !bad.length) { const l = learnFormat(type, final, r, text, cells, domain); if (l) hooks.learn(l); }
+  return { data: final, status: 'reviewed', changed: [...new Set([...applied.changed, ...bad])], mustWait: bad.length > 0 };
 }
