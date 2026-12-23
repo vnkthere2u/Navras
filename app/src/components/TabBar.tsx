@@ -39,7 +39,7 @@ export function TabBar({ onAdd }: { onAdd: () => void }) {
     <nav className="fixed inset-x-0 bottom-0 z-40 flex justify-center px-3" style={{ paddingBottom: 'calc(12px + max(var(--safe-bottom), 6px))' }}>
       <div className="glass flex w-full max-w-[340px] items-center justify-between gap-1 rounded-[28px] p-2 shadow-[0_18px_40px_-18px_rgba(60,30,20,.45)] ring-1 ring-[#191714]/5">
         {left.map(tab)}
-        <button onClick={onAdd} aria-label="Add" className="pressable grid aspect-square h-[54px] max-h-[54px] min-w-0 flex-1 max-w-[54px] place-items-center rounded-full bg-[#191714] text-white">
+        <button onClick={onAdd} aria-label="Add" className="pressable grid aspect-square h-[54px] max-h-[54px] min-w-0 flex-1 max-w-[54px] place-items-center rounded-full bg-[#F3D9A4] text-[#191714] ring-1 ring-[#191714]/10">
           <Plus size={24} strokeWidth={2} />
         </button>
         {right.map(tab)}

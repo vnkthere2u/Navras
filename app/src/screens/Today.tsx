@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import clsx from 'clsx';
-import { RefreshCw, Check, UserRound, ArrowUpRight, ShieldCheck, CalendarDays, Bell } from 'lucide-react';
+import { RefreshCw, Inbox, Check, UserRound, ArrowUpRight, ShieldCheck, CalendarDays, Bell } from 'lucide-react';
 import { useStore, type Route } from '../lib/store';
 import { buildTimeline, snapshot, focusItem } from '../lib/timeline';
 import { billDues } from '../lib/dues';
 import { todayIso, relDay, daysUntil, shortDate, nextAnnual, ageOn, addDays, ampm, ticketTime } from '../lib/format';
-import { isShown } from '../lib/sections';
+import { section, SUBTEXT, shownSections, isShown } from '../lib/sections';
 import { Card, SectionTitle, SampleTag, LedgerRow, Ledger, Sparkline } from '../components/ui';
-import { NavrasMark, type ArtName } from '../components/Art';
+import { Art, NavrasMark, type ArtName } from '../components/Art';
 import { fmtMoney } from '../lib/money';
 import { medDueOn } from '../lib/notify';
 import { upcomingEmis, loanStatus, maturityOf } from '../lib/finance';
@@ -24,6 +24,7 @@ import { arrivingToday } from './Orders';
 import { setupState, inboxStatus, learningPhase } from '../lib/setup';
 import { GMAIL_CONNECT_URL } from '../lib/connect';
 import { InstallSheet } from '../components/InstallApp';
+import { DidYouKnow } from '../components/DidYouKnow';
 import { MarketStrip } from '../components/MarketStrip';
 import { QuickTell, TellBar } from '../components/QuickTell';
 import { Amt, TotalAmt, useApproxInr } from '../components/Amt';
@@ -37,6 +38,7 @@ export function Today() {
   const data = useStore(s => s.data);
   const go = useStore(s => s.go);
   const approx = useApproxInr();
+  const syncAll = useStore(s => s.syncAll);
   const syncing = useStore(s => s.syncing);
   const prog = useStore(s => s.syncProgress);
   const waiting = useStore(s => s.mailWaiting);
@@ -53,7 +55,7 @@ export function Today() {
   const setup = setupState(data);
   const ret = useMemo(() => portfolioReturns(data.holdings), [data.holdings]);
   const timeline = useMemo(() => buildTimeline(data, 14), [data]);
-  const week = useMemo(() => timeline.filter(it => it.date <= addDays(todayIso(), 6)), [timeline]);
+  const next5 = useMemo(() => timeline.filter(it => it.date <= addDays(todayIso(), 4)), [timeline]);
   const name = data.identity.fullName?.split(' ')[0];
   const hour = new Date().getHours();
   const hello = hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : 'Evening';
@@ -108,14 +110,14 @@ export function Today() {
       const verb = tr.mode === 'train' ? 'Train' : tr.mode === 'flight' || (!tr.mode && legsOf(tr).length) ? 'Fly' : '';
       out.push({ when: when.slice(0, 10), key: `t${tr.id}${when}`, section: 'travel', art: 'plane', title: tr.sharedBy ? `${tr.sharedBy} ${tr.mode === 'train' ? 'travels' : 'flies'} ${leg ? `${cityOf(leg.from)} → ${cityOf(leg.to)}` : what.replace(`${tr.sharedBy}'s `, '')}` : `${verb ? `${verb} ` : ''}${what}`, sub: `${relDay(when).toLowerCase()}${ticketTime(when) ? ' · ' + ticketTime(when) : ''}`, onTap: () => { sessionStorage.setItem('navras.focus', tr.id); go({ name: 'travel' }); } });
     }
-    for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ when: u, key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions', s.id) }); }
+    for (const s of data.subscriptions) { const u = s.validTill ?? s.renewsOn; if (s.active && soon(u, 3) && u! >= t) out.push({ key: `s${s.id}`, section: 'subscriptions', art: 'loop', title: `${s.merchant} ${s.autoRenew === false ? 'expires' : 'renews'}`, sub: `${relDay(u).toLowerCase()} · ${fmtMoney(s.amount, s.currency)}${approx(s.amount, s.currency) ? ` (${approx(s.amount, s.currency)})` : ''}`, onTap: goS('subscriptions', s.id) }); }
     const tab = (s: SectionId, key: string, val: string, id?: string) => () => { sessionStorage.setItem(key, val); if (id) sessionStorage.setItem('navras.focus', id); go({ name: s } as Route); };
     const money = (a?: number, cur = 'INR') => (a ? ` · ${fmtMoney(a, cur)}${approx(a, cur) ? ` (${approx(a, cur)})` : ''}` : '');
     const when = (d: string) => ((daysUntil(d) ?? 0) < 0 ? `overdue since ${shortDate(d)}` : relDay(d).toLowerCase());
     for (const l of data.loans ?? []) {
       if (l.closed) continue;
       const due = upcomingEmis(l, 1, t)[0];
-      if (due && soon(due, 3)) out.push({ when: due, key: `emi${l.id}`, section: 'investments', art: 'coins', title: `${l.lender} EMI`, sub: `${when(due)}${money(Math.round(loanStatus(l, t).emi), l.currency ?? 'INR')}`, onTap: tab('investments', 'navras.investTab', 'loans', l.id), urgent: due <= t });
+      if (due && soon(due, 3)) out.push({ key: `emi${l.id}`, section: 'investments', art: 'coins', title: `${l.lender} EMI`, sub: `${when(due)}${money(Math.round(loanStatus(l, t).emi), l.currency ?? 'INR')}`, onTap: tab('investments', 'navras.investTab', 'loans', l.id), urgent: due <= t });
     }
     for (const d of data.deposits ?? []) if (!d.closed && soon(d.maturity, 7))
       out.push({ key: `dep${d.id}`, section: 'investments', art: 'plant', title: `${d.bank} ${d.kind.toUpperCase()} ${d.maturity < t ? 'matured' : 'matures'}`, sub: `${d.maturity < t ? `matured ${shortDate(d.maturity)}` : when(d.maturity)}${money(Math.round(maturityOf(d)), d.currency ?? 'INR')} · renew or withdraw`, onTap: tab('investments', 'navras.investTab', 'deposits', d.id), urgent: d.maturity <= t });
@@ -152,14 +154,9 @@ export function Today() {
   }, [data, t, timeline]); // eslint-disable-line
 
   const stats = (['due', 'inv', 'subs'] as const).filter(x => (x === 'due' ? isShown(data, 'bills') || isShown(data, 'money') : isShown(data, x === 'inv' ? 'investments' : 'subscriptions')));
-  // A figure shows only when it has something to say (no "₹0" or "no prices yet" placeholders).
-  const statsShown = stats.filter(x => (x === 'due' ? Object.keys(snap.dueWeekBy ?? {}).length > 0 : x === 'inv' ? data.holdings.length > 0 && ret.day != null : data.subscriptions.some(s => s.active)));
   const [allTiles, setAllTiles] = useState(false);
   const shown = allTiles ? actions : actions.slice(0, 6);
   const unseen = (data.updates ?? []).filter(u => !u.seen).length;
-  // The week, without what the list above already shows (each thing appears once on Today).
-  const above = new Set(actions.flatMap(a => [a.key, `${a.section}|${a.when?.slice(0, 10)}`]));
-  const later = week.filter(it => !above.has(it.key) && !above.has(`${it.section}|${it.date}`));
   const empty = !data.mailboxes.length && !data.cards.length && !data.holdings.length && !data.notes.length;
 
   return (
@@ -173,12 +170,16 @@ export function Today() {
         </div>
         <div className="flex shrink-0 gap-2">
           {sos.visible && !sos.senior && <SosButton compact />}
-          {/* Two quiet buttons. Items to review appear in the list below; refreshing is automatic. */}
-          <button onClick={() => go({ name: 'updates' })} className="pressable relative grid h-10 w-10 place-items-center rounded-full text-[#191714]/75" aria-label="Updates">
-            <Bell size={19} strokeWidth={1.7} className={clsx(syncing && 'opacity-50')} />
-            {unseen > 0 && <span className="absolute top-2 right-2 h-2 w-2 rounded-full bg-[#B4441C] ring-2 ring-[#F6F1EC]" />}
+          <button onClick={() => go({ name: 'profile' })} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Profile"><UserRound size={18} /></button>
+          <button onClick={() => go({ name: 'updates' })} className="pressable relative grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Updates">
+            <Bell size={18} />
+            {unseen > 0 && <span className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-[#B4441C] px-1 text-[10.5px] font-bold text-white ring-2 ring-[#F6F1EC]">{unseen}</span>}
           </button>
-          <button onClick={() => go({ name: 'profile' })} className="pressable grid h-10 w-10 place-items-center rounded-full text-[#191714]/75" aria-label="Profile"><UserRound size={19} strokeWidth={1.7} /></button>
+          <button onClick={() => go({ name: 'inbox' })} className="pressable relative grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="New sources">
+            <Inbox size={18} />
+            {data.pending.length > 0 && <span className="absolute -top-0.5 -right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-[#B4441C] px-1 text-[10.5px] font-bold text-white ring-2 ring-[#F6F1EC]">{data.pending.length}</span>}
+          </button>
+          <button onClick={() => syncAll()} className="pressable grid h-10 w-10 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]" aria-label="Sync"><RefreshCw size={18} className={clsx(syncing && 'spin')} /></button>
         </div>
       </div>
 
@@ -188,11 +189,6 @@ export function Today() {
           <span className="font-light">{hello}{name ? `, ${name}` : ''}.</span><br />
           <span className="font-extrabold">{shown.length ? `${actions.length} thing${actions.length > 1 ? 's' : ''} today.` : 'All clear today.'}</span>
         </h1>
-        {!setup.done && !data.settings.demo && (
-          <button onClick={() => (!setup.install ? setInstall(true) : !setup.profile ? go({ name: 'profile' }) : setup.pendingInbox ? go({ name: 'mailbox', id: setup.pendingInbox.id }) : go({ name: 'addMailbox' }))} className="pressable mt-3 inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[#191714]/60">
-            Setup · {[setup.install, setup.profile, setup.inbox].filter(Boolean).length} of 3 done · next: {!setup.install ? 'install the app' : !setup.profile ? 'your profile' : setup.pendingInbox ? 'finish linking your inbox' : 'link your email'} <ArrowUpRight size={13} />
-          </button>
-        )}
       </div>
 
       <div className="mt-5 space-y-4 px-3">
@@ -230,7 +226,8 @@ export function Today() {
         {medsLeft.length > 0 && (
           <div className="rise space-y-2">
             {medsLeft.map(({ m, time, label }) => (
-              <div key={m.id + time} className="flex items-center gap-3 rounded-[20px] bg-white p-3.5 shadow-[0_8px_24px_-18px_rgba(80,50,30,.25)]">
+              <div key={m.id + time} className="flex items-center gap-3 rounded-[22px] bg-[#FFD9C8] p-3.5">
+                <Art name="pill" size={34} className="shrink-0" />
                 <div className="min-w-0 flex-1"><div className="truncate text-[14.5px] font-bold">Take {m.name}</div><div className="num text-[12px] text-[#6E675D]">due {ampm(time)}{label !== ampm(time) ? ` · ${label.toLowerCase()}` : ''}</div></div>
                 <button onClick={() => toggleMed(m.id, time)} className="pressable inline-flex h-10 shrink-0 items-center gap-1.5 rounded-2xl bg-[#191714] px-3.5 text-[13px] font-semibold text-white"><Check size={15} strokeWidth={3} /> Taken</button>
               </div>
@@ -238,35 +235,38 @@ export function Today() {
           </div>
         )}
 
-        {/* What needs you: one list, most pressing first */}
+        {/* Action tiles */}
         {shown.length > 0 ? (
-          <div className="rise overflow-hidden rounded-[22px] bg-white shadow-[0_1px_0_rgba(25,23,20,.04),0_8px_24px_-18px_rgba(80,50,30,.25)]">
+          <div className="grid grid-cols-2 gap-2">
             {shown.map((a, i) => {
-              const late = /overdue|passed|lapsed|expired|matured/.test(`${a.title} ${a.sub}`);
+              const m = section(a.section);
               return (
-                <button key={a.key} onClick={a.onTap} className={clsx('pressable flex w-full min-w-0 items-center gap-3 px-4 py-3.5 text-left', i > 0 && 'border-t border-[#EFE8DE]')}>
-                  <span className={clsx('h-2 w-2 shrink-0 rounded-full', late ? 'bg-[#B4441C]' : a.urgent ? 'bg-[#C98A2E]' : 'bg-[#191714]/15')} />
-                  <span className="min-w-0 flex-1">
-                    <span className="display block truncate text-[15px] font-bold leading-tight">{a.title}</span>
-                    <span className={clsx('mt-0.5 block truncate text-[12.5px]', late ? 'text-[#B4441C]' : 'text-[#6E675D]')}>{a.sub}</span>
-                  </span>
-                  <ArrowUpRight size={15} className="shrink-0 text-[#191714]/30" />
+                <button key={a.key} onClick={a.onTap} className={clsx('pressable rise relative flex min-h-[152px] min-w-0 flex-col overflow-hidden rounded-[28px] p-4 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: m.pastel }}>
+                  {a.urgent && <span className="kicker absolute top-3 right-3.5 !text-[#B4441C]">●</span>}
+                  <div className="display line-clamp-3 pr-3 text-[15px] leading-tight font-bold break-words">{a.title}</div>
+                  <div className="display mt-0.5 line-clamp-2 text-[13px] leading-snug font-light break-words">{a.sub}</div>
+                  {/* Picture and arrow sit below the text, so long text grows the card instead of overlapping. */}
+                  <div className="mt-auto flex items-end justify-between pt-2">
+                    <Art name={a.art} size={42} />
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full" style={{ background: m.deep }}><ArrowUpRight size={16} /></span>
+                  </div>
                 </button>
               );
             })}
           </div>
         ) : !empty && (
-          <div className="rise rounded-[22px] bg-white px-4 py-4 shadow-[0_8px_24px_-18px_rgba(80,50,30,.25)]">
-            <div className="display text-[15.5px] font-bold">Nothing needs you right now</div>
-            <div className="text-[12.5px] text-[#6E675D]">Navras keeps watching.</div>
+          <div className="rise flex items-center gap-3 overflow-hidden rounded-[28px] bg-[#D9E0C8] p-5">
+            <div className="min-w-0 flex-1"><div className="display text-[17px] font-bold">Nothing needs you right now</div>
+            <div className="display text-[13.5px] font-light">Enjoy your day. Navras keeps watching.</div></div>
+            <Art name="sun" size={60} className="shrink-0" />
           </div>
         )}
         {actions.length > 6 && <button onClick={() => setAllTiles(v => !v)} className="kicker pressable block w-full text-center">{allTiles ? 'Show fewer' : `+ ${actions.length - 6} more · show all`}</button>}
 
         {/* Key numbers strip */}
-        {statsShown.length > 0 && (
-          <div className="rise grid rounded-[22px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]" style={{ gridTemplateColumns: `repeat(${statsShown.length}, minmax(0, 1fr))` }}>
-            {statsShown.map((x, k) => <div key={x} className={clsx('min-w-0 overflow-hidden', k > 0 && 'border-l border-[#E6DED2] pl-3')}>{
+        {stats.length > 0 && (
+          <div className="rise grid rounded-[26px] bg-white px-4 py-3.5 shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]" style={{ gridTemplateColumns: `repeat(${stats.length}, minmax(0, 1fr))` }}>
+            {stats.map((x, k) => <div key={x} className={clsx('min-w-0 overflow-hidden', k > 0 && 'border-l border-[#E6DED2] pl-3')}>{
               x === 'due' ? <button onClick={() => go({ name: isShown(data, 'bills') ? 'bills' : 'money' })} className="w-full text-left"><div className="kicker">Due 7d</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.dueWeekBy} compact /></div></button>
               : x === 'inv' ? <button onClick={() => go({ name: 'investments' })} className="w-full text-left"><div className="kicker">Day’s change</div><div className="serif num text-[20px] leading-tight"><DayTotal day={ret.day} compact /></div><div className="mt-0.5 truncate text-[11.5px] font-semibold text-[#6E675D]">{dayPeriod(ret.day, true)}</div></button>
               : <button onClick={() => go({ name: 'subscriptions' })} className="w-full text-left"><div className="kicker">Subs / mo</div><div className="serif num text-[20px] leading-tight"><TotalAmt totals={snap.subsMonthlyBy} /></div></button>
@@ -276,16 +276,35 @@ export function Today() {
 
         <MarketStrip />
 
+        {!setup.done && !data.settings.demo && (
+          <Card className="p-5">
+            <div className="display text-[18px] font-extrabold">Finish setting up</div>
+            <p className="mt-0.5 text-[13px] text-[#6E675D]">Three steps, then a 1-minute tour. Pick up where you left off.</p>
+            <div className="mt-3 space-y-2">
+              {[
+                { ok: setup.install, label: 'Install the app', sub: 'On your home screen, about 30 seconds', go: () => setInstall(true) },
+                { ok: setup.profile, label: 'Your profile', sub: 'Name, date of birth: used to open locked statements', go: () => go({ name: 'profile' }) },
+                { ok: setup.inbox, label: setup.pendingInbox ? 'Finish linking your inbox' : 'Link your email', sub: setup.pendingInbox ? setup.pendingInbox.address : 'About 3 minutes, no passwords', go: () => (setup.pendingInbox ? go({ name: 'mailbox', id: setup.pendingInbox.id }) : go({ name: 'addMailbox' })) }
+              ].map((s, k) => (
+                <button key={k} onClick={s.go} disabled={s.ok} className="pressable flex w-full items-center gap-3 rounded-2xl bg-[#191714]/[.04] p-3 text-left disabled:opacity-60">
+                  <span className={clsx('grid h-7 w-7 shrink-0 place-items-center rounded-full border-[1.6px] border-[#191714]', s.ok && 'bg-[#191714] text-white')}>{s.ok ? <Check size={15} strokeWidth={3} /> : <span className="text-[12px] font-bold">{k + 1}</span>}</span>
+                  <span className="min-w-0 flex-1"><span className={clsx('block text-[14.5px] font-bold', s.ok && 'line-through')}>{s.label}</span><span className="block truncate text-[12px] text-[#6E675D]">{s.ok ? 'Done' : s.sub}</span></span>
+                  {!s.ok && <ArrowUpRight size={17} />}
+                </button>
+              ))}
+            </div>
+          </Card>
+        )}
         <InstallSheet open={install} onClose={() => setInstall(false)} />
 
         {/* This week — ledger */}
         <SectionTitle action={<span className="flex items-center gap-3">
           <button onClick={() => go({ name: 'calendar' } as Route)} aria-label="Calendar" className="pressable grid h-8 w-8 place-items-center rounded-full bg-white shadow-[0_4px_14px_-8px_rgba(80,50,30,.4)]"><CalendarDays size={16} /></button>
           <button onClick={() => go({ name: 'timeline' } as Route)}>See all days →</button>
-        </span>}>{actions.length ? 'Later this week' : 'This week'}</SectionTitle>
-        {later.length === 0 ? <div className="px-3 text-[13px] text-[#6E675D]">Nothing else this week.</div> : (
+        </span>}>Next 5 days</SectionTitle>
+        {next5.length === 0 ? <div className="px-3 text-[13px] text-[#6E675D]">Nothing in the next 5 days.</div> : (
           <Ledger>
-            {later.map(it => {
+            {next5.map(it => {
               const d = daysUntil(it.date) ?? 0;
               return (
                 <LedgerRow sans key={it.key}
@@ -301,12 +320,26 @@ export function Today() {
           </Ledger>
         )}
 
+        {/* All sections */}
+        <SectionTitle>Everything</SectionTitle>
+        <div className="grid grid-cols-3 gap-2">
+          {shownSections(data).filter(s => s.id !== 'today').map((s, i) => (
+            <button key={s.id} onClick={() => go({ name: s.id } as Route)} className={clsx('pressable rise relative flex min-h-[96px] min-w-0 flex-col overflow-hidden rounded-[24px] p-3 text-left', `rise-${Math.min(6, i + 1)}`)} style={{ background: s.pastel }}>
+              <span className="display line-clamp-2 text-[13.5px] leading-tight font-bold break-words">{s.label}</span>
+              {SUBTEXT[s.id] && <span className="text-[10.5px] leading-tight font-semibold text-[#191714]/70">{SUBTEXT[s.id]}</span>}
+              <span className="mt-auto flex justify-end"><Art name={s.art} size={36} /></span>
+            </button>
+          ))}
+        </div>
+
         {isShown(data, 'investments') && data.holdings.length > 0 && (data.history?.length ?? 0) > 1 && (
           <Card onClick={() => go({ name: 'investments' })} className="flex items-center justify-between p-4">
             <div className="min-w-0 flex-1"><div className="kicker">Investments · day’s change</div><div className="serif num text-[24px] leading-tight"><DayTotal day={ret.day} /></div><div className="num text-[12px] font-semibold text-[#6E675D]">{dayPeriod(ret.day)}</div></div>
             <Sparkline points={data.history.map(x => x.value)} color="#191714" width={110} height={44} />
           </Card>
         )}
+
+        <DidYouKnow />
 
         <div className="flex items-center justify-center gap-1.5 pt-2 text-[11.5px] text-[#6E675D]">
           <ShieldCheck size={13} /> Kept on this phone · {data.mailboxes.length} inbox{data.mailboxes.length === 1 ? '' : 'es'} linked

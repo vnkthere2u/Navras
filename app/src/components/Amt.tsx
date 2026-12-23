@@ -37,14 +37,14 @@ export function MoneyText({ amount, currency = 'INR', decimals, compact }: { amo
   );
 }
 
-/** An amount in its own currency. In lists it stands alone (the converted total sits at the top of the
- *  screen); inline — in a detail sheet — the display-currency equivalent follows in brackets. */
+/** An amount in its own currency, with its display-currency equivalent underneath when different. */
 export function Amt({ amount, currency, suffix, inline, className }: { amount?: number; currency?: string; suffix?: ReactNode; inline?: boolean; className?: string }) {
   const approx = useApproxInr()(amount, currency);
   if (inline) return <span className={className}><MoneyText amount={amount} currency={currency} />{suffix}{approx && <span className="ml-1.5 text-[12px] font-medium text-[#6E675D]">({approx})</span>}</span>;
   return (
     <span className={`inline-flex flex-col items-end leading-tight ${className ?? ''}`}>
       <span><MoneyText amount={amount} currency={currency} />{suffix}</span>
+      {approx && <span className="mt-0.5 font-sans text-[11.5px] font-semibold tracking-normal text-[#6E675D]">{approx}</span>}
     </span>
   );
 }
