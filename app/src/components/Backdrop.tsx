@@ -1,27 +1,43 @@
-import { useFestive } from './Festive';
+import { useFestive, FestiveSprig, Snowfall, SnowBank } from './Festive';
 
-/** A quiet backdrop: warm paper with a barely-there grain and a soft light from the top. Nothing moves,
- *  nothing is illustrated — the content is the design. In December a faint gold glow and a few fine
- *  gold stars are the only seasonal touch. Behind everything, never takes taps. */
+/** Soft living background: abstract water at the bottom, leaves at the edges. Sits behind
+ *  everything, never takes taps, and stays pale so text keeps full contrast. */
 export function Backdrop() {
   const festive = useFestive();
   return (
     <div aria-hidden className="pointer-events-none fixed inset-0 z-0 mx-auto max-w-lg overflow-hidden">
-      {/* soft light from the top, deeper paper towards the bottom */}
-      <div className="absolute inset-0" style={{ background: 'radial-gradient(120% 55% at 50% -10%, #FBF8F4 0%, rgba(251,248,244,0) 60%), linear-gradient(180deg, #F6F1EC 0%, #F3EDE6 100%)' }} />
-      {/* paper grain */}
-      <svg className="absolute inset-0 h-full w-full opacity-[.035] mix-blend-multiply">
-        <filter id="nv-grain"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2" stitchTiles="stitch" /><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" /></filter>
-        <rect width="100%" height="100%" filter="url(#nv-grain)" />
+      {/* Leaves, top right (in December: an evergreen sprig with holly and a gold star) */}
+      {festive ? <FestiveSprig /> : <svg className="absolute -top-6 -right-10 h-[230px] w-[210px] opacity-[.55]" viewBox="0 0 210 230">
+        <g fill="none" strokeLinecap="round">
+          <path d="M175 10 C120 60 110 130 150 220" stroke="#A9C9A0" strokeWidth="2.5" />
+          <path d="M162 55 C120 40 92 55 80 88 C112 98 142 86 162 55Z" fill="#CFE3C4" />
+          <path d="M156 92 C196 70 212 84 214 112 C190 124 168 116 156 92Z" fill="#D9E8CF" />
+          <path d="M150 132 C110 122 86 140 80 170 C110 176 138 162 150 132Z" fill="#C3DCB6" />
+          <path d="M160 175 C196 160 210 176 210 200 C186 208 166 198 160 175Z" fill="#D2E5C6" />
+          <path d="M162 55 L110 80 M156 92 L198 104 M150 132 L100 160 M160 175 L200 194" stroke="#B5D2A8" strokeWidth="1.2" />
+        </g>
+      </svg>}
+      {/* Small sprig, left middle */}
+      <svg className="absolute top-[44%] -left-8 h-[150px] w-[110px] opacity-[.45]" viewBox="0 0 110 150">
+        <path d="M18 150 C40 110 42 60 26 8" fill="none" stroke="#A9C9A0" strokeWidth="2" strokeLinecap="round" />
+        <path d="M36 100 C64 84 86 92 92 116 C66 124 46 118 36 100Z" fill="#D2E5C6" />
+        <path d="M38 62 C62 40 84 44 94 66 C70 78 50 76 38 62Z" fill="#CFE3C4" />
+        <path d="M30 30 C46 10 64 10 74 26 C58 40 42 40 30 30Z" fill="#DCEAD2" />
       </svg>
-      {festive && <>
-        <div className="absolute -top-24 -right-24 h-72 w-72 rounded-full" style={{ background: 'radial-gradient(circle, rgba(214,180,110,.16) 0%, rgba(214,180,110,0) 70%)' }} />
-        <svg className="absolute top-7 right-7 h-24 w-28 opacity-70" viewBox="0 0 112 96" fill="#C9A45C">
-          {[[96, 14, 4.2], [70, 30, 2.4], [88, 52, 1.8], [52, 12, 1.6], [104, 76, 1.4]].map(([x, y, r], i) => (
-            <path key={i} d={`M${x} ${y - r * 2.2} L${x + r * .55} ${y - r * .55} L${x + r * 2.2} ${y} L${x + r * .55} ${y + r * .55} L${x} ${y + r * 2.2} L${x - r * .55} ${y + r * .55} L${x - r * 2.2} ${y} L${x - r * .55} ${y - r * .55}Z`} />
-          ))}
-        </svg>
-      </>}
+      {/* Water, bottom */}
+      <svg className="absolute right-0 bottom-0 left-0 h-[200px] w-full" viewBox="0 0 400 200" preserveAspectRatio="none">
+        <path d="M0 96 C60 70 120 120 200 96 C280 72 340 112 400 90 L400 200 L0 200Z" fill="#DCE8F5" opacity=".75" />
+        <path d="M0 128 C70 104 130 150 210 126 C290 102 340 140 400 122 L400 200 L0 200Z" fill="#C9D9EE" opacity=".7" />
+        <path d="M0 160 C80 140 140 178 220 158 C300 138 350 170 400 156 L400 200 L0 200Z" fill="#B7CDE8" opacity=".6" />
+        <path d="M40 112 C70 104 96 112 120 106 M250 140 C278 132 300 140 326 134 M150 172 C176 166 196 172 220 166" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" opacity=".7" />
+      </svg>
+      {festive && <SnowBank />}
+      {festive && <Snowfall />}
+      {/* Water drops, top left */}
+      <svg className="absolute top-[62%] right-3 h-[70px] w-[60px] opacity-50" viewBox="0 0 60 70">
+        <path d="M18 6 C24 18 30 26 30 34 A12 12 0 0 1 6 34 C6 26 12 18 18 6Z" fill="#C9D9EE" />
+        <path d="M44 34 C48 42 52 47 52 52 A8 8 0 0 1 36 52 C36 47 40 42 44 34Z" fill="#DCE8F5" />
+      </svg>
     </div>
   );
 }

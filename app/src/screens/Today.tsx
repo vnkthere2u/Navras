@@ -18,7 +18,7 @@ import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
 import { needsPan } from './Inbox';
 import { EventSheet } from '../components/EventSheet';
-import { useFestive, festiveGreeting } from '../components/Festive';
+import { useFestive, festiveGreeting, Garland } from '../components/Festive';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
 import { setupState, inboxStatus, learningPhase } from '../lib/setup';
@@ -184,7 +184,8 @@ export function Today() {
       </div>
 
       <div className="rise px-6 pt-7">
-        <div className="kicker">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}{festive && festiveGreeting() ? <span className="ml-1.5 text-[#A8843F]">· {festiveGreeting()}</span> : null}</div>
+        {festive && <Garland />}
+        <div className="kicker">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}{festive && festiveGreeting() ? <span className="ml-1.5 text-[#B94A44]">· {festiveGreeting()} ✦</span> : null}</div>
         <h1 className="display mt-1.5 text-[34px] leading-[1.06]">
           <span className="font-light">{hello}{name ? `, ${name}` : ''}.</span><br />
           <span className="font-extrabold">{shown.length ? `${actions.length} thing${actions.length > 1 ? 's' : ''} today.` : 'All clear today.'}</span>
