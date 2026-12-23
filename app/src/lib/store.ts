@@ -17,7 +17,7 @@ import { applyCalendar, localParts, type CalendarChange } from './calendar';
 import { ensureEraseKeys, eraseOnServer, stopPhoneAlerts } from './erase';
 import { readWithKnowledge, merged, absorb, learnFrom, fromEntity, type Learned } from './knowledge';
 import { sharedKnowledge, shareLearned } from './knowclient';
-import { googlePass, listNew, fetchRaw, calendarRaw, BACKFILL_DAYS, QUERY_V, diag } from './googlemail';
+import { googlePass, listNew, fetchRaw, calendarRaw, listQuery, messageIdOf, BACKFILL_DAYS, QUERY_V, diag } from './googlemail';
 import { relayEngine, relayFileReader, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
 import { lastStats, registerAlias, listInbox, fetchItem, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
@@ -47,6 +47,10 @@ interface State {
   toasts: Toast[];
   syncing: boolean;
   mailWaiting?: number;
+  /** Reminders can't reach this phone until the person allows notifications (one tap on Today). */
+  needsAlertPermission?: boolean;
+  /** Turn on locked-phone reminders and new-mail alerts for this phone (asks the browser for permission). */
+  enableAlerts(): Promise<string | undefined>;
   mailChecked?: number;        // when Gmail was last looked at (this session; not saved)        // emails on the relay waiting for the engine (at capacity)
   /** Mail being read right now: how many of how many (shown on the inbox page and Today). */
   syncProgress?: { done: number; total: number };
@@ -307,13 +311,37 @@ export function commit(d: VaultData, p: PendingItem): Change | undefined {
       break;
     }
     case 'policy': {
-      // The same policy again (a renewal, the schedule after the receipt): its details are brought up to date.
       d.policies ??= [];
-      const same = d.policies.find(x => (e.policyNo && x.policyNo && squashRef(x.policyNo) === squashRef(e.policyNo)));
-      if (same) { for (const [k, v] of Object.entries(e)) if (v != null && v !== '') (same as any)[k] = v; C('changed', 'notes', same.id, `Policy updated: ${same.insurer}`, e.renewal ? `Renews ${shortDate(e.renewal)}` : undefined, ['navras.notesTab', 'insurance']); break; }
+      const q = (v?: string) => (v ? squashRef(v) : '');
+      const sameInsurer = (a?: string, b?: string) => !!a && !!b && (a.toLowerCase().includes(b.toLowerCase().split(' ')[0]) || b.toLowerCase().includes(a.toLowerCase().split(' ')[0]));
+      const samePeriod = (x: Policy) => !!e.start && x.start === e.start && (!e.renewal || !x.renewal || x.renewal === e.renewal);
+      const tab: [string, string] = ['navras.notesTab', 'insurance'];
+      // 1. The same policy (its number), or the same booking reference: brought up to date.
+      let same = d.policies.find(x => (e.policyNo && x.policyNo && q(x.policyNo) === q(e.policyNo)) || (e.ref && x.ref && q(x.ref) === q(e.ref) && (!e.policyNo || !x.policyNo)));
+      // 2. A mail with no policy number (payment confirmation) for policies already filed from their
+      //    schedules: it marks them paid; it is not another policy.
+      if (!same && !e.policyNo) {
+        const group = d.policies.filter(x => x.policyNo && sameInsurer(x.insurer, e.insurer) && samePeriod(x));
+        if (group.length) {
+          for (const x of group) if (e.paidOn && !x.paidOn) x.paidOn = e.paidOn;
+          C('changed', 'notes', group[0].id, `Premium paid: ${group[0].insurer}`, group.length > 1 ? `${group.length} policies` : undefined, tab);
+          break;
+        }
+      }
+      // 3. A schedule (with its number) for a policy first recorded from a payment mail: that record becomes this policy.
+      if (!same && e.policyNo) same = d.policies.find(x => !x.policyNo && sameInsurer(x.insurer, e.insurer) && samePeriod(x));
+      if (same) {
+        const keepPaid = same.paidOn;
+        for (const [k, v] of Object.entries(e)) if (v != null && v !== '' && (e.policyNo || (same as any)[k] == null)) (same as any)[k] = v;
+        if (keepPaid && !same.paidOn) same.paidOn = keepPaid;
+        C('changed', 'notes', same.id, `Policy updated: ${same.insurer}`, same.renewal ? `Valid till ${shortDate(same.renewal)}` : undefined, tab);
+        break;
+      }
       const np = { ...base, kind: 'other', insurer: 'Insurance', ...e } as Policy;
+      // Bought together (same insurer, same cover dates) and the payment already recorded: paid too.
+      if (!np.paidOn) np.paidOn = d.policies.find(x => x.paidOn && sameInsurer(x.insurer, np.insurer) && !!np.start && x.start === np.start && (!np.renewal || !x.renewal || x.renewal === np.renewal))?.paidOn;
       d.policies.push(np);
-      C('new', 'notes', np.id, `Policy saved: ${np.insurer}`, np.renewal ? `Renews ${shortDate(np.renewal)}` : undefined, ['navras.notesTab', 'insurance']);
+      C('new', 'notes', np.id, `Policy saved: ${np.insurer}${np.insured ? ` · ${np.insured.split(',')[0]}` : ''}`, np.renewal ? `Valid till ${shortDate(np.renewal)}` : undefined, tab);
       break;
     }
     case 'iddoc': {
@@ -892,7 +920,7 @@ export const useStore = create<State>((set, get) => ({
       get().update(v => { absorb((v.learned ??= {}), l); }).catch(() => {});
       shareLearned(relay, mbx.alias, mbx.relayToken!, l);
     } : undefined;
-    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read, knowledge, learn };
+    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read, knowledge, learn, readFile: read ? readersFor(d).readFile : undefined };
     const mine = session;
     const r = await ingestRawEmail(raw, ctx);
     if (mine !== session) return r;
@@ -1263,6 +1291,25 @@ export const useStore = create<State>((set, get) => ({
         if (q.ids.length) diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, 'done', 200, total, `failed ${failed}`);
         // Everything up to now is read: the next look starts from here.
         if (all_ok && q.complete) await get().update(d => { const m = d.mailboxes.find(x => x.id === mbId); if (m) m.gmail = { ...(m.gmail ?? { done: [] }), since: q.startedAt - 600, done: m.gmail?.done ?? [], qv: QUERY_V } as any; });
+        // One-time re-reads (mail an older version filed wrongly, now read again): only mail not already
+        // read is downloaded (its Message-ID is checked first).
+        const re = get().data.recheck;
+        if (re?.length && !waiting) {
+          try {
+            for (const r of re) for (const id of await listQuery(q.at, r.q, r.days)) {
+              if (mine !== session) return;
+              const mid = await messageIdOf(q.at, id);
+              const seenIds = new Set(get().data.seenMessageIds);
+              if (mid && (seenIds.has(mid) || seenIds.has(mid.replace(/^<|>$/g, '')) || seenIds.has(`<${mid.replace(/^<|>$/g, '')}>`))) continue;
+              const raw = await fetchRaw(q.at, id);
+              if (raw) { await get().ingestEmail(raw, mbId); total++; }
+            }
+            await get().update(d => { d.recheck = undefined; });
+          } catch (e: any) {
+            if (e instanceof EngineBusy) waiting = Math.max(waiting, 1);
+            diag(data.settings.relayUrl, q.mb.alias, q.mb.relayToken!, 'recheck', e?.status ?? 0, 0, String(e?.message ?? e).slice(0, 80));
+          }
+        }
         // Calendar: the next months, every 15 minutes (only a change is read again).
         const g = get().data.mailboxes.find(x => x.id === mbId)?.gmail;
         if (q.calendar && (!g?.calAt || Date.now() - g.calAt > 15 * 60e3)) {
@@ -1317,9 +1364,33 @@ export const useStore = create<State>((set, get) => ({
     }
   },
 
+  async enableAlerts() {
+    const { data } = get();
+    if (!data.settings.relayUrl) return 'Reminders aren’t available right now';
+    try {
+      const { enablePush, syncPushSchedule } = await import('./push');
+      const r = await enablePush(data.settings.relayUrl);
+      await get().update(d => { d.push = { deviceId: r.deviceId, token: r.token, endpoint: r.endpoint, enabled: true }; d.settings.remindersOff = undefined; });
+      const n = await syncPushSchedule(get().data, [], true);
+      await get().update(d => { if (d.push) { d.push.lastSync = new Date().toISOString(); d.push.checkedAt = new Date().toISOString(); } });
+      set({ needsAlertPermission: false });
+      return `Reminders on: ${n} scheduled for the next 2 weeks`;
+    } catch (e: any) { return e?.message ?? String(e); }
+  },
+
   async repairPush(force) {
     const { data } = get();
-    if (!data.push?.enabled) return;
+    // Reminders are always on unless the person turned them off: a phone that isn't registered (a new
+    // setup, an erase, a new phone) registers itself — silently when notifications are already allowed,
+    // otherwise Today asks once with a one-tap card.
+    if (!data.push?.enabled) {
+      if (data.settings.remindersOff || data.settings.demo || !data.settings.relayUrl) return;
+      const { pushSupported } = await import('./push');
+      if (!pushSupported()) return;
+      if (Notification.permission === 'granted') return get().enableAlerts();
+      set({ needsAlertPermission: Notification.permission === 'default' });
+      return;
+    }
     if (!force && data.push.checkedAt && Date.now() - Date.parse(data.push.checkedAt) < 6 * 3600e3) return;
     try {
       const { checkAndRepairPush } = await import('./push');
@@ -1344,6 +1415,21 @@ export const useStore = create<State>((set, get) => ({
   async rereadTickets() {
     const dek = get().dek;
     if (!dek) return;
+    // Entry codes from older versions (pictures cut from the page): made real, or removed.
+    {
+      const { repairCodes } = await import('./coderepair');
+      const save = blobSaver(dek)!;
+      for (const t of [...(get().data.tickets ?? []), ...get().data.trips]) {
+        const fixed = await repairCodes(t as any, dek, save).catch(() => undefined);
+        if (!fixed) continue;
+        await get().update(d => {
+          const x: any = (d.tickets ?? []).find(k => k.id === t.id) ?? d.trips.find(k => k.id === t.id);
+          if (!x) return;
+          x.codes = fixed.codes.length ? fixed.codes : undefined;
+          if ('qr' in x || (d.tickets ?? []).includes(x)) x.qr = fixed.qr ? { blobId: fixed.qr.blobId, name: fixed.qr.name, mime: fixed.qr.mime } : undefined;
+        });
+      }
+    }
     const { extractPdfText } = await import('./ingest/pdf');
     const { normalizeGlyphs } = await import('./ingest/extract');
     for (const t of get().data.trips) {

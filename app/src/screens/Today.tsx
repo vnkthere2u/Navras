@@ -18,6 +18,7 @@ import { dosesOf } from '../lib/meds';
 import { WishSheet } from './People';
 import { needsPan } from './Inbox';
 import { EventSheet } from '../components/EventSheet';
+import { useFestive, festiveGreeting, Garland } from '../components/Festive';
 import { SosButton, useSos } from '../components/Sos';
 import { arrivingToday } from './Orders';
 import { setupState, inboxStatus, learningPhase } from '../lib/setup';
@@ -41,6 +42,8 @@ export function Today() {
   const syncing = useStore(s => s.syncing);
   const prog = useStore(s => s.syncProgress);
   const waiting = useStore(s => s.mailWaiting);
+  const askAlerts = useStore(s => s.needsAlertPermission);
+  const festive = useFestive();
   const update = useStore(s => s.update);
   const [wishId, setWishId] = useState<string | null>(null);
   const [evt, setEvt] = useState<{ id: string; occ?: string } | null>(null);
@@ -181,7 +184,8 @@ export function Today() {
       </div>
 
       <div className="rise px-6 pt-7">
-        <div className="kicker">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
+        {festive && <Garland />}
+        <div className="kicker">{new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}{festive && festiveGreeting() ? <span className="ml-1.5 text-[#B94A44]">· {festiveGreeting()} ✦</span> : null}</div>
         <h1 className="display mt-1.5 text-[34px] leading-[1.06]">
           <span className="font-light">{hello}{name ? `, ${name}` : ''}.</span><br />
           <span className="font-extrabold">{shown.length ? `${actions.length} thing${actions.length > 1 ? 's' : ''} today.` : 'All clear today.'}</span>
@@ -204,6 +208,14 @@ export function Today() {
             <div className="flex items-center gap-2 text-[13px] font-semibold"><RefreshCw size={14} className="spin" /> Reading your mail on this phone · {prog.done} of {prog.total}</div>
             <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#191714]/[.07]"><div className="h-full rounded-full bg-[#2F6B2A] transition-all" style={{ width: `${(prog.done / prog.total) * 100}%` }} /></div>
           </div>
+        )}
+        {askAlerts && (
+          <button onClick={async () => { const m = await useStore.getState().enableAlerts(); useStore.getState().toast(m ?? 'Reminders on', m?.startsWith('Reminders on') ? 'ok' : 'warn'); }}
+            className="pressable rise flex w-full items-center gap-3 rounded-[22px] bg-[#191714] px-4 py-3.5 text-left text-white shadow-[0_10px_28px_-20px_rgba(80,50,30,.5)]">
+            <Bell size={18} className="shrink-0" />
+            <span className="min-w-0 flex-1"><span className="block text-[14px] font-bold">Allow reminders on this phone</span><span className="block text-[12px] text-white/70">Morning brief, dues, medicines and new-email alerts, even when Navras is closed</span></span>
+            <span className="rounded-full bg-white px-3 py-1 text-[12px] font-bold text-[#191714]">Allow</span>
+          </button>
         )}
         {!prog && waiting ? (
           <div className="rise rounded-[22px] bg-white px-4 py-3 text-[13px] font-semibold shadow-[0_10px_28px_-20px_rgba(80,50,30,.3)]">{waiting} email{waiting > 1 ? 's' : ''} waiting to be read · Navras reads {waiting > 1 ? 'them' : 'it'} shortly</div>

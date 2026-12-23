@@ -185,6 +185,8 @@ export default function App() {
 
   // An erase that couldn't reach the server (offline) is finished as soon as Navras opens again.
   useEffect(() => { retryErase().catch(() => {}); }, []);
+  // As soon as the vault is open: make sure this phone gets its reminders (registers itself if needed).
+  useEffect(() => { if (phase === 'ready') useStore.getState().repairPush().catch(() => {}); }, [phase]);
 
   if (phase === 'loading') return <div className="aurora min-h-dvh" />;
   if (phase === 'welcome') return <><Welcome /><Toasts /></>;

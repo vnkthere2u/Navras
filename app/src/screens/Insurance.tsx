@@ -18,12 +18,14 @@ const FIELDS: FieldSpec[] = [
   { key: 'insurer', label: 'Insurer', half: true },
   { key: 'policyNo', label: 'Policy number' },
   { key: 'insured', label: 'Who is covered' },
-  { key: 'sumInsured', label: 'Sum insured', kind: 'money', half: true },
+  { key: 'sumInsured', label: 'Sum insured', kind: 'money', half: true, currencyKey: 'sumInsuredCurrency' },
+  { key: 'sumInsuredCurrency', label: 'Cover currency (if different)', kind: 'select', options: [['', 'Same as premium'], ['USD', 'USD'], ['EUR', 'EUR'], ['GBP', 'GBP'], ['INR', 'INR'], ['AED', 'AED']], half: true },
   { key: 'premium', label: 'Premium', kind: 'money', half: true },
   { key: 'frequency', label: 'Premium paid', kind: 'select', options: [['yearly', 'Yearly'], ['half-yearly', 'Half-yearly'], ['quarterly', 'Quarterly'], ['monthly', 'Monthly'], ['single', 'Single premium']], half: true },
   { key: 'currency', label: 'Currency', kind: 'select', options: [['INR', 'INR'], ['AED', 'AED'], ['USD', 'USD'], ['EUR', 'EUR'], ['GBP', 'GBP']], half: true },
   { key: 'start', label: 'Start date', kind: 'date', half: true },
   { key: 'renewal', label: 'Renewal / expiry', kind: 'date', half: true },
+  { key: 'paidOn', label: 'Premium paid on', kind: 'date', half: true },
   { key: 'nominee', label: 'Nominee' },
   { key: 'agent', label: 'Agent / claims helpline' },
   { key: 'remindTime', label: 'Remind at (blank = morning brief)', kind: 'time' }
@@ -89,11 +91,11 @@ export function InsurancePanel() {
                     <div className="text-[15px] font-bold">{p.insurer} <span className="font-medium text-[#6E675D]">· {KINDS.find(k => k[0] === p.kind)?.[1]}</span></div>
                     <div className="num truncate text-[12.5px] text-[#6E675D]">{p.policyNo ?? 'No policy number'}{p.insured ? ` · ${p.insured}` : ''}</div>
                   </div>
-                  {p.renewal && <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${d != null && d < 0 ? 'bg-[#F6D3C8] text-[#B4441C]' : d != null && d <= 30 ? 'bg-[#F3D9A4] text-[#7A4B00]' : 'bg-[#191714]/[.05] text-[#6E675D]'}`}>{d != null && d < 0 ? 'Lapsed?' : `Renews ${dmy(p.renewal)}`}</span>}
+                  {p.renewal && <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${d != null && d < 0 ? 'bg-[#F6D3C8] text-[#B4441C]' : d != null && d <= 30 ? 'bg-[#F3D9A4] text-[#7A4B00]' : 'bg-[#191714]/[.05] text-[#6E675D]'}`}>{d != null && d < 0 ? (p.frequency === 'single' ? 'Ended' : 'Lapsed?') : `${p.frequency === 'single' ? 'Valid till' : 'Renews'} ${dmy(p.renewal)}`}</span>}
                 </div>
                 <div className="mt-2 flex gap-4 text-[12.5px]">
-                  {p.sumInsured != null && <span><span className="text-[#6E675D]">Cover </span><b><MoneyText amount={p.sumInsured} currency={p.currency} compact /></b></span>}
-                  {p.premium != null && <span><span className="text-[#6E675D]">Premium </span><b><MoneyText amount={p.premium} currency={p.currency} /></b>{p.frequency && p.frequency !== 'yearly' ? ` / ${p.frequency}` : ''}</span>}
+                  {p.sumInsured != null && <span><span className="text-[#6E675D]">Cover </span><b><MoneyText amount={p.sumInsured} currency={p.sumInsuredCurrency ?? p.currency} compact /></b></span>}
+                  {p.premium != null && <span><span className="text-[#6E675D]">Premium </span><b><MoneyText amount={p.premium} currency={p.currency} /></b>{p.frequency && p.frequency !== 'yearly' && p.frequency !== 'single' ? ` / ${p.frequency}` : ''}{p.paidOn ? <span className="text-[#2F6B4F]"> · paid</span> : null}</span>}
                 </div>
               </button>
             );
@@ -103,7 +105,7 @@ export function InsurancePanel() {
       {edit && <RecordEditor title={edit.id ? 'Edit policy' : 'Add a policy'} fields={FIELDS} initial={edit} onSave={save} onClose={() => setEdit(null)} read={readFromFile} />}
       {open && <RecordView title={`${open.insurer} · ${KINDS.find(k => k[0] === open.kind)?.[1]}`} fields={FIELDS} rec={open} file={open.file}
         actions={<ShareButton build={() => policyPackage(open)} files={open.file ? [open.file] : []} />}
-        top={open.renewal ? <div className="mb-3 rounded-2xl bg-[#DCD6F7] p-3 text-[13px] font-semibold">Renewal {relDay(open.renewal).toLowerCase()} · {dmy(open.renewal)}</div> : undefined}
+        top={open.renewal ? <div className="mb-3 rounded-2xl bg-[#DCD6F7] p-3 text-[13px] font-semibold">{open.frequency === 'single' ? `Cover ${open.start ? `from ${dmy(open.start)} ` : ''}till ${dmy(open.renewal)}` : `Renewal ${relDay(open.renewal).toLowerCase()} · ${dmy(open.renewal)}`}</div> : undefined}
         onEdit={() => { setView(null); setEdit(open); }} onClose={() => setView(null)}
         onDelete={() => { if (open.file) deleteBlob(open.file.blobId).catch(() => {}); update(d => { d.policies = (d.policies ?? []).filter(x => x.id !== open.id); }); }} />}
     </>

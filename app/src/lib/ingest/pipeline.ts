@@ -26,6 +26,7 @@ import { parseVcf } from './vcf';
 import { readXlsx, readCsv, holdingsFromSheets, asOfFromSheets } from './sheet';
 import { randomId, sha256Hex } from '../crypto';
 import { codesFromTicketPdfs } from './ticketdoc';
+import { INSURANCE, readInsuranceMail } from './insurance';
 import { routeDocument, isImageFile, type FileReader, type RouteCtx } from './router';
 
 export interface IngestContext {
@@ -329,7 +330,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
     const lesson = er && !known && ctx.learn ? learnFrom({ ...er, ...checkResult(er, allText).result }, allText, m.from) : undefined;
     if (er) {
       engineKind = er.kind;
-      const decided = await useEngine(er, { m, body, files, drafts, push, source, ctx, res, profile, muted, pdfTexts });
+      const decided = await useEngine(er, { m, body, files, drafts, push, source, ctx, res, profile, muted, pdfTexts, pdfNamed });
       if (lesson && (decided === 'auto' || (decided === 'done' && NOISE.includes(er.kind)))) ctx.learn!(lesson);
       if (decided === 'done') return;
       if (decided === 'auto' || decided === 'review') engineAuto = decided === 'auto';
@@ -456,7 +457,7 @@ export function engineEntity(kind: EngineResult['kind'], r: EngineResult, from: 
  *  the built-in readers carry on as before. */
 async function useEngine(er: EngineResult, x: {
   m: ParsedMail; body: string; files: ParsedMail['attachments']; drafts: PendingItem[]; push: Push; source: SourceRef; ctx: IngestContext; res: IngestResult;
-  profile?: SenderProfile; muted: boolean; pdfTexts: string[];
+  profile?: SenderProfile; muted: boolean; pdfTexts: string[]; pdfNamed?: { name: string; text: string }[];
 }): Promise<'done' | 'auto' | 'review' | undefined> {
   const { m, drafts, source, ctx, res } = x;
   const hasDocs = x.files.some(a => /pdf|image\//i.test(a.mimeType) || /\.(pdf|jpe?g|png|heic)$/i.test(a.filename));
@@ -468,6 +469,24 @@ async function useEngine(er: EngineResult, x: {
     (res.ignoredItems ??= []).push({ id: randomId(), source, section: 'notes', summary: `${NOISE_LABEL[kind] ?? 'Filed away'}: ${m.subject || '(no subject)'}`, confidence: er.confidence, entity: { type: 'note', data: { title: m.subject || 'Email', body: er.summary ?? '' } }, note: 'Filed away automatically' });
     res.log.push(`${NOISE_LABEL[kind] ?? 'Filed away'} filed away`);
     return 'done';
+  }
+
+  // Insurance: its policies go to the Insurance tab (each schedule PDF read and attached); a payment
+  // marks the policy paid; proposal / KYC mails add nothing. Never a pile of "paid bills" (insurance.ts).
+  if (kind === 'insurance' || (['payment_receipt', 'bill', 'subscription', 'other'].includes(kind) && INSURANCE.test(`${m.subject}\n${x.body.slice(0, 3000)}`))) {
+    const pdfs = (x.pdfNamed ?? []).map(p => ({ ...p, bytes: x.files.find(a => a.filename === p.name)?.content }));
+    const out = await readInsuranceMail({ er, subject: m.subject, body: x.body, date: m.date, today: new Date().toISOString().slice(0, 10), pdfs, readFile: ctx.readFile, save: ctx.saveBlob });
+    if (!out.dueNotice) {
+      drafts.length = 0;
+      if (!out.policies.length) {
+        res.ignored++;
+        (res.ignoredItems ??= []).push({ id: randomId(), source, section: 'notes', summary: `Insurance update: ${m.subject || '(no subject)'}`, confidence: er.confidence, entity: { type: 'note', data: { title: m.subject || 'Insurance email', body: er.summary ?? '' } }, note: 'Filed away automatically' });
+        res.log.push('Insurance update filed away');
+        return 'done';
+      }
+      for (const p of out.policies) x.push('notes', p.summary, p.complete ? 0.92 : 0.6, 'policy', p.data, { missing: p.complete ? [] : ['policyNo'] });
+      return out.policies.every(p => p.complete) ? 'auto' : 'review';
+    }
   }
 
   // Documents someone sent themselves or the family: kept as a note with the files (encrypted).

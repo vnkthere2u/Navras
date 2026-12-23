@@ -61,6 +61,22 @@ export async function listNew(at: string, since: number, done: Set<string>): Pro
 const b64url = (s: string) => { const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/')); const out = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i); return out; };
 
 /** One mail as it was sent (null: gone, or too big to read). */
+/** Message ids for one search (a one-time re-read), newest first, at most 100. */
+export async function listQuery(at: string, q: string, days: number): Promise<string[]> {
+  const after = Math.floor(Date.now() / 1000) - days * 86400;
+  const r = await api(at, `messages?${new URLSearchParams({ q: `${q} after:${after} -in:spam -in:trash`, maxResults: '100' })}`);
+  if (!r.ok) throw new GmailError('list', r.status);
+  return ((await r.json() as any).messages ?? []).map((m: any) => m.id);
+}
+
+/** A mail's Message-ID header only (a few hundred bytes), to skip mail already read before downloading it. */
+export async function messageIdOf(at: string, id: string): Promise<string | undefined> {
+  const r = await api(at, `messages/${id}?format=metadata&metadataHeaders=Message-ID&fields=payload/headers`);
+  if (!r.ok) return undefined;
+  const h = ((await r.json() as any).payload?.headers ?? []).find((x: any) => /^message-id$/i.test(x.name));
+  return h?.value ? String(h.value).toLowerCase() : undefined;
+}
+
 export async function fetchRaw(at: string, id: string): Promise<Uint8Array | null> {
   const meta = await api(at, `messages/${id}?format=minimal&fields=sizeEstimate`);
   if (meta.status === 404) return null;

@@ -119,6 +119,15 @@ export function Settings() {
       </Card>
       </Group>
 
+      <Group title="Appearance" hint={data.settings.festiveOff ? 'Seasonal touches off' : 'Seasonal touches on'}>
+        <Card className="p-5">
+          <label className="flex items-center justify-between gap-3">
+            <span><span className="block text-[14.5px] font-bold">Seasonal touches</span><span className="block text-[12px] text-slate-500">Gentle snowfall, a holly sprig and twinkling lights in December and the first week of January</span></span>
+            <input type="checkbox" className="h-5 w-5 accent-[#191714]" checked={!data.settings.festiveOff} onChange={e => update(d => { d.settings.festiveOff = e.target.checked ? undefined : true; })} />
+          </label>
+        </Card>
+      </Group>
+
       <Group title="Display currency" hint={data.settings.currency || 'INR'}>
         <CurrencyCard />
       </Group>
@@ -242,11 +251,11 @@ function PushCard() {
     try {
       if (on) {
         await disablePush(relay, data.push!.deviceId, data.push!.token);
-        await update(d => { d.push = undefined; });
+        await update(d => { d.push = undefined; d.settings.remindersOff = true; });
         toast('Locked-screen reminders turned off');
       } else {
         const r = await enablePush(relay);
-        await update(d => { d.push = { deviceId: r.deviceId, token: r.token, endpoint: r.endpoint, enabled: true }; });
+        await update(d => { d.push = { deviceId: r.deviceId, token: r.token, endpoint: r.endpoint, enabled: true }; d.settings.remindersOff = undefined; });
         const n = await syncPushSchedule(useStore.getState().data, [], true);
         await update(d => { if (d.push) d.push.lastSync = new Date().toISOString(); });
         toast(`On. ${n} reminders scheduled for the next 2 weeks`);

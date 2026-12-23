@@ -140,3 +140,20 @@ input, textarea, select { font: inherit; }
 @keyframes nv-spin-slow { to { transform: rotate(360deg); } }
 .nv-spin-slow { animation: nv-spin-slow 14s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .nv-card, .nv-word, .nv-orbit, .nv-bob, .nv-ping, .nv-spin-slow { animation: none; } }
+
+/* Seasonal touches (Festive.tsx): slow snowfall, a swaying sprig, twinkling lights. */
+@keyframes nv-fall { from { transform: translate3d(0, -24px, 0); } to { transform: translate3d(0, 105vh, 0); } }
+@keyframes nv-drift { 0%, 100% { margin-left: 0; } 50% { margin-left: var(--sway, 20px); } }
+@keyframes nv-turn { to { transform: rotate(360deg); } }
+@keyframes nv-sway { 0%, 100% { transform: rotate(0deg); } 50% { transform: rotate(-1.6deg); } }
+@keyframes nv-twinkle { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(.88); opacity: .82; } }
+@keyframes nv-bulb { 0%, 100% { opacity: 1; } 45% { opacity: .45; } }
+.nv-flake { animation-name: nv-fall, nv-drift; animation-timing-function: linear, ease-in-out; animation-iteration-count: infinite; will-change: transform; }
+.nv-crystal { animation: nv-turn 14s linear infinite; }
+.nv-sway { animation: nv-sway 7s ease-in-out infinite; }
+.nv-twinkle { animation: nv-twinkle 3.2s ease-in-out infinite; }
+.nv-bulb { animation: nv-bulb 2.4s ease-in-out infinite; filter: drop-shadow(0 0 3px rgba(231, 200, 119, .7)); }
+@media (prefers-reduced-motion: reduce) {
+  .nv-flake { animation: none; top: var(--top, 30%); }
+  .nv-crystal, .nv-sway, .nv-twinkle, .nv-bulb { animation: none; }
+}

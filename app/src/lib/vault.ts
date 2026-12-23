@@ -223,6 +223,19 @@ export function normalise(data: VaultData): VaultData {
     }
     done.add('event-trips-to-tickets-2026-12-17');
   }
+  if (!done.has('insurance-to-policies-2026-12-23')) {
+    // Insurance mails used to become "paid bills" (in ₹ and again in US$ from the cover, once per mail),
+    // and the policies never reached the Insurance tab. Those bills are removed and their mails read
+    // again with the insurance reader (policies, with their schedule PDFs).
+    const wrong = v.bills.filter(b => b.source?.channel === 'email' && (b.category === 'insurance' || /insur|assur|policybazaar|ergo\b/i.test(`${b.payee} ${b.source?.subject ?? ''}`)) && (b.paid || !b.dueDate));
+    if (wrong.length) {
+      const ids = new Set(wrong.map(b => b.source?.messageId).filter(Boolean) as string[]);
+      v.bills = v.bills.filter(b => !wrong.includes(b));
+      v.seenMessageIds = v.seenMessageIds.filter(id => !ids.has(id));
+      v.recheck = [...(v.recheck ?? []), { q: '(insurance OR premium OR "sum insured" OR "policy issued")', days: 45 }];
+    }
+    done.add('insurance-to-policies-2026-12-23');
+  }
   // Dates must be text (an item with a number or object for a date broke whole screens).
   for (const t of v.trips) {
     if (t.start != null && typeof t.start !== 'string') delete (t as any).start;

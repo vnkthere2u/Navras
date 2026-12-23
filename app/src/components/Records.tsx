@@ -9,7 +9,7 @@ import { MoneyText } from './Amt';
 import { loadBlob } from '../lib/vault';
 import { ampm } from '../lib/format';
 
-export interface FieldSpec { key: string; label: string; kind?: 'text' | 'number' | 'date' | 'time' | 'select' | 'money' | 'percent'; options?: [string, string][]; placeholder?: string; half?: boolean }
+export interface FieldSpec { key: string; label: string; kind?: 'text' | 'number' | 'date' | 'time' | 'select' | 'money' | 'percent'; options?: [string, string][]; placeholder?: string; half?: boolean; currencyKey?: string }
 
 export const dmy = (iso?: string) => (iso ? new Date(`${iso.slice(0, 10)}T12:00:00`).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 
@@ -59,7 +59,7 @@ export function RecordView({ title, fields, rec, currency, top, onEdit, onDelete
     const v = rec[f.key];
     if (v == null || v === '') return undefined;
     if (f.kind === 'date') return { value: dmy(v), display: dmy(v) };
-    if (f.kind === 'money') return { value: v, display: <MoneyText amount={+v} currency={rec.currency ?? currency} decimals={Number.isInteger(+v) ? 0 : 2} /> };
+    if (f.kind === 'money') return { value: v, display: <MoneyText amount={+v} currency={(f.currencyKey ? rec[f.currencyKey] : undefined) || rec.currency || currency} decimals={Number.isInteger(+v) ? 0 : 2} /> };
     if (f.kind === 'percent') return { value: `${v}%`, display: `${v}% a year` };
     if (f.kind === 'time') return { value: ampm(v) };
     if (f.kind === 'select') return { value: f.options?.find(o => o[0] === v)?.[1] ?? v };

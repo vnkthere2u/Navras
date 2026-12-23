@@ -191,7 +191,7 @@ export interface Person extends Base {
 
 /** Tickets for a movie, concert, show, match or attraction (kept under Travel → Tickets). */
 /** An entry code (QR, Aztec, PDF417…) decoded from a ticket or pass and drawn again from its content. */
-export interface EntryCodeRef { blobId: string; name: string; mime: string; label?: string; text?: string; format?: string }
+export interface EntryCodeRef { blobId: string; name: string; mime: string; label?: string; text?: string; format?: string; checked?: boolean }
 
 export interface EventTicket extends Base {
   kind: 'movie' | 'concert' | 'show' | 'sports' | 'attraction' | 'other';
@@ -257,7 +257,10 @@ export interface Policy extends Base {
   policyNo?: string;
   insured?: string;           // who is covered
   sumInsured?: number;
+  sumInsuredCurrency?: string; // when the cover is in another currency than the premium (travel: cover in USD, premium in ₹)
   premium?: number;
+  paidOn?: string;            // premium paid (from the payment confirmation)
+  ref?: string;               // booking / transaction reference the broker uses
   frequency?: 'yearly' | 'half-yearly' | 'quarterly' | 'monthly' | 'single';
   currency?: string;
   start?: string;
@@ -401,6 +404,8 @@ export interface Settings {
   mealTimes?: MealTimes;
   sosEnabled?: boolean;
   newMailAlerts?: boolean;    // phone notification when email arrives and for each update (default on)
+  remindersOff?: boolean;
+  festiveOff?: boolean;       // seasonal touches (December – 6 January) turned off     // the person turned locked-phone reminders off themselves (otherwise they are always on)
   tourDone?: boolean;
   appInstalled?: boolean;     // user marked the home-screen app as installed (setup step 1)
   ticker?: { on: boolean; ids: string[] };   // market strip on Today (off by default)
@@ -464,6 +469,7 @@ export interface VaultData {
   migrations?: string[];
   learned?: Record<string, import('./knowledge').DomainKnowledge>;   // company formats this phone learned (labels only)
   closedHoldings?: Holding[];  // sold out / not yet bought (units ≤ 0) but with transactions: kept, not shown
+  recheck?: { q: string; days: number }[];   // Gmail searches to read again once (mail filed wrongly by an older version; already-read mail is skipped)
   recollect?: number;         // days of mail to collect again from Google (set when items were forgotten for a re-read)      // one-time data repairs already applied
   sync?: { id: string; token: string; key: string; rev?: string; lastSync?: string; error?: string };   // linked devices (this device's copy of the link)
   orders?: Order[];

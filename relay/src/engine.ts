@@ -186,7 +186,7 @@ Form (fill only what applies):
 "train_number":"","from_station":"","to_station":"","depart":"YYYY-MM-DDTHH:MM","arrive":"YYYY-MM-DDTHH:MM","coach":"","seat":"",
 "hotel_name":"","address":"city or address","check_in":"YYYY-MM-DDTHH:MM or YYYY-MM-DD","check_out":"YYYY-MM-DDTHH:MM or YYYY-MM-DD",
 "event_name":"","venue":"","event_start":"YYYY-MM-DDTHH:MM","seats":"","quantity":0,"booking_ref":"","event_kind":"movie|concert|show|sports|attraction|other",
-"insurer":"","policy_kind":"health|life|term|motor|home|travel|other","policy_no":"","insured":"","sum_insured":0,"premium":0,"frequency":"yearly|half-yearly|quarterly|monthly|single","start":"YYYY-MM-DD","renewal":"YYYY-MM-DD","nominee":"",
+"insurer":"","policy_kind":"health|life|term|motor|home|travel|other","policy_no":"","insured":"all insured persons, comma-separated","sum_insured":0,"sum_insured_currency":"currency of the cover, from its heading (a travel policy often covers in USD)","premium":0,"premium_currency":"currency of the premium, from its heading (₹ is sometimes printed as a backquote)","frequency":"yearly|half-yearly|quarterly|monthly|single","start":"YYYY-MM-DD","renewal":"YYYY-MM-DD","nominee":"",
 "id_type":"Passport | Emirates ID | Aadhaar | PAN | Driving licence | Visa | Residence permit | other","id_number":"","holder_name":"","valid_from":"","valid_to":"",
 "fund_scheme":"","folio":"","units":0,
 "evidence":{"field name":"the exact words the value came from"}}`;
@@ -207,7 +207,7 @@ export function cleanFile(o: Record<string, unknown>): Record<string, unknown> {
     train_number: str(o.train_number, 12), from_station: str(o.from_station, 60), to_station: str(o.to_station, 60), arrive: dt(o.arrive), depart: dt(o.depart) ?? base.depart, coach: str(o.coach, 10), seat: str(o.seat, 20),
     hotel_name: str(o.hotel_name, 120), address: str(o.address, 200), check_in: dt(o.check_in), check_out: dt(o.check_out),
     insurer: str(o.insurer), policy_kind: ['health', 'life', 'term', 'motor', 'home', 'travel', 'other'].includes(String(o.policy_kind)) ? String(o.policy_kind) : undefined, policy_no: str(o.policy_no, 40), insured: str(o.insured, 160),
-    sum_insured: num(o.sum_insured), premium: num(o.premium), frequency: ['yearly', 'half-yearly', 'quarterly', 'monthly', 'single'].includes(String(o.frequency)) ? String(o.frequency) : undefined, start: date(o.start), renewal: date(o.renewal), nominee: str(o.nominee, 80),
+    sum_insured: num(o.sum_insured), premium: num(o.premium), sum_insured_currency: str(o.sum_insured_currency, 3)?.toUpperCase(), premium_currency: str(o.premium_currency, 3)?.toUpperCase(), frequency: ['yearly', 'half-yearly', 'quarterly', 'monthly', 'single'].includes(String(o.frequency)) ? String(o.frequency) : undefined, start: date(o.start), renewal: date(o.renewal), nominee: str(o.nominee, 80),
     id_type: str(o.id_type, 40), id_number: str(o.id_number, 40), holder_name: str(o.holder_name, 100), valid_from: date(o.valid_from), valid_to: date(o.valid_to)
   };
   for (const k of Object.keys(extra)) if (extra[k] === undefined) delete extra[k];

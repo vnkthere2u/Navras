@@ -18,7 +18,8 @@ import { extractPdfText, renderPdfPages, type PdfCell } from './pdf';
 import { parseEventTicket, looksLikeEventTicket, ticketLineOnPage, providerOf } from './eventticket';
 import { readPolicy } from './policy';
 import { readIdFields } from './ids';
-import { groundPolicy, groundId } from '../docgrounding';
+import { groundId } from '../docgrounding';
+import { policyFromFile } from './insurance';
 import { codesFromPdf, codesFromImage, entryCodes, type EntryCode } from './codes';
 import { randomId } from '../crypto';
 import { parseBcbp, dateOfDay } from './bcbp';
@@ -29,7 +30,7 @@ export interface FileResult extends Omit<EngineResult, 'kind'> {
   travel_mode?: string; legs?: { flight_number?: string; from_airport?: string; to_airport?: string; depart?: string; arrive?: string; seat?: string }[];
   train_number?: string; from_station?: string; to_station?: string; arrive?: string; coach?: string; seat?: string;
   hotel_name?: string; address?: string; check_in?: string; check_out?: string;
-  insurer?: string; policy_kind?: string; policy_no?: string; insured?: string; sum_insured?: number; premium?: number; frequency?: string; start?: string; renewal?: string; nominee?: string;
+  insurer?: string; policy_kind?: string; policy_no?: string; insured?: string; sum_insured?: number; sum_insured_currency?: string; premium_currency?: string; premium?: number; frequency?: string; start?: string; renewal?: string; nominee?: string;
   id_type?: string; id_number?: string; holder_name?: string; valid_from?: string; valid_to?: string;
 }
 export type FileReader = (name: string, text: string) => Promise<FileResult | undefined>;
@@ -200,7 +201,7 @@ export function engineReading(r: FileResult, text: string, name: string): Readin
       return reading('order', d, `${d.merchant ?? 'Order'}: ${d.items}`, 'engine');
     }
     case 'insurance': {
-      const p = groundPolicy({ insurer: r.insurer ?? r.company, kind: r.policy_kind, policy_no: r.policy_no, insured: r.insured, sum_insured: r.sum_insured, premium: r.premium, frequency: r.frequency, currency: r.currency, start: r.start, renewal: r.renewal, nominee: r.nominee }, text);
+      const p = policyFromFile(r, text);
       return reading('policy', p, `${p.insurer ?? 'Insurance'} policy${p.policyNo ? ` · ${p.policyNo}` : ''}`, 'engine');
     }
     case 'id_document': {
