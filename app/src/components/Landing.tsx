@@ -294,6 +294,7 @@ export function Landing({ onStart, onDemo, onLink, onPasteShare }: LandingProps)
           </div>
           <p className="mt-6 text-[11.5px] text-[#9A9184]">Shows information only. No investment advice and no payments. Examples use sample data.</p>
           <p className="mt-2 text-[11px] tracking-wide text-[#191714]/25">Created by Vinayak</p>
+          <p className="mt-1 text-[10.5px] leading-snug text-[#191714]/30">© {new Date().getFullYear()} Navras. All rights reserved. Copying, scraping or reverse engineering Navras, or using it to train AI, is not permitted.</p>
         </Reveal>
       </section>
     </div>

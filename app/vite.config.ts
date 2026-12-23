@@ -10,6 +10,9 @@ const STATIC = process.env.VITE_STATIC_ORIGIN?.replace(/\/$/, '');
 const offsite = (f: string) => !!STATIC && f.startsWith('assets/') && !/worker/i.test(f);
 
 export default defineConfig({
+  // Published files carry no source maps (and the default minifier strips comments): the app's own
+  // source and notes never ship. Kept explicit so a later change can't switch them on by accident.
+  build: { sourcemap: false },
   experimental: { renderBuiltUrl: (filename: string) => (offsite(filename) ? `${STATIC}/${filename}` : undefined) },
   define: { __APP_VERSION__: JSON.stringify(new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC') },
   plugins: [

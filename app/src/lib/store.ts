@@ -920,7 +920,7 @@ export const useStore = create<State>((set, get) => ({
     const knowledge = read && relay ? async (mail: { from?: string; subject?: string; text: string }) => {
       const domain = (mail.from?.match(/<([^>]+)>/)?.[1] ?? mail.from ?? '').split('@')[1]?.toLowerCase().trim();
       if (!domain) return undefined;
-      return readWithKnowledge(merged(await sharedKnowledge(relay, domain), get().data.learned?.[domain]), mail);
+      return readWithKnowledge(merged(await sharedKnowledge(relay, domain, mbx?.alias, mbx?.relayToken), get().data.learned?.[domain]), mail);
     } : undefined;
     const learn = read && relay && mbx?.relayToken ? (l: Learned) => {
       get().update(v => { absorb((v.learned ??= {}), l); }).catch(() => {});

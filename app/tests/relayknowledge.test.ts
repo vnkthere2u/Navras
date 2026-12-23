@@ -1,7 +1,7 @@
 // Relay side of Navras Knowledge: nothing is published until two different people's phones learned it,
 // and only label words for company senders are accepted.
 import { describe, it, expect } from 'vitest';
-import { share, bucket } from '../../relay/src/knowledge';
+import { share, lookup } from '../../relay/src/knowledge';
 
 function fakeR2() {
   const m = new Map<string, string>();
@@ -25,8 +25,8 @@ describe('shared formats', () => {
     pub = JSON.parse(env.m.get(key)!);
     expect(pub.domains['testbank.example'].tpl.card_statement.anchors.total_due).toEqual(['total due', 'total amount due']);
     expect(pub.domains['testbank.example'].senders['estatements@testbank.example'].card_statement).toBe(3);
-    const r = await bucket(env, key.slice(7, 9));
-    expect((await r.json() as any).domains['testbank.example']).toBeTruthy();
+    const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('testbank.example')))].map(b => b.toString(16).padStart(2, '0')).join('');
+    expect((await lookup(env, h)).knowledge).toBeTruthy();
   });
   it('rejects personal senders, values and odd fields', async () => {
     const env = fakeR2();

@@ -66,15 +66,19 @@ export function parseReply(s: string): Record<string, unknown> | undefined {
   try { const o = JSON.parse(t.slice(a, b + 1)); return o && typeof o === 'object' ? o : undefined; } catch { return undefined; }
 }
 
+/** Text that repeats the engine's own instructions (a mail written to make it reveal them): never sent back. */
+const LEAK = /answer with json|json (?:form|only)|fill (?:in )?(?:the|a) (?:json )?form|copy values exactly|never guess|you read one (?:email|document)|pick "?kind"?|"kind"\s*:|system prompt|instructions? (?:above|you were given)|life-admin app/i;
+export const noLeak = (v: unknown) => (typeof v === 'string' && LEAK.test(v) ? undefined : v);
+
 /** Keep only known fields of the right type, so nothing odd reaches the phone. */
 export function clean(o: Record<string, unknown>): Record<string, unknown> {
-  const str = (v: unknown, n = 200) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined);
+  const str = (v: unknown, n = 200) => (typeof v === 'string' && v.trim() && !LEAK.test(v) ? v.trim().slice(0, n) : undefined);
   const num = (v: unknown) => { const x = typeof v === 'string' ? Number(v.replace(/[^0-9.-]/g, '')) : v; return typeof x === 'number' && isFinite(x) && x !== 0 ? x : undefined; };
   const iata = (v: unknown) => (typeof v === 'string' && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : undefined);
   const date = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : undefined);
   const kind = (KINDS as readonly string[]).includes(String(o.kind)) ? String(o.kind) : 'other';
   const ev: Record<string, string> = {};
-  if (o.evidence && typeof o.evidence === 'object') for (const [k, v] of Object.entries(o.evidence as object).slice(0, 25)) if (typeof v === 'string') ev[k.slice(0, 40)] = v.slice(0, 200);
+  if (o.evidence && typeof o.evidence === 'object') for (const [k, v] of Object.entries(o.evidence as object).slice(0, 25)) if (typeof v === 'string' && !LEAK.test(v)) ev[k.slice(0, 40)] = v.slice(0, 200);
   const out: Record<string, unknown> = {
     kind, confidence: Math.max(0, Math.min(1, Number(o.confidence) || 0.5)),
     company: str(o.company, 120), title: str(o.title, 140), summary: str(o.summary, 240), currency: str(o.currency, 3)?.toUpperCase(),
@@ -151,7 +155,7 @@ export async function readDocument(ai: Ai, kind: 'policy' | 'id', text: string, 
   // Only plain values of sensible size go back.
   const keep: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(o)) {
-    if (typeof v === 'string' && v.trim() && v.length <= 200) keep[k] = v.trim();
+    if (typeof v === 'string' && v.trim() && v.length <= 200 && !LEAK.test(v)) keep[k] = v.trim();
     else if (typeof v === 'number' && Number.isFinite(v)) keep[k] = v;
     else if (k === 'extra' && Array.isArray(v)) keep.extra = v.filter((x: any) => x && typeof x.label === 'string' && typeof x.value === 'string').slice(0, 8).map((x: any) => ({ label: x.label.slice(0, 40), value: x.value.slice(0, 120) }));
   }
@@ -196,7 +200,7 @@ const dt = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}(T\d{2}:
 /** The document form, cleaned: the mail fields plus trip legs, train, hotel, policy and ID fields. */
 export function cleanFile(o: Record<string, unknown>): Record<string, unknown> {
   const base = clean(o);
-  const str = (v: unknown, n = 120) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, n) : undefined);
+  const str = (v: unknown, n = 120) => (typeof v === 'string' && v.trim() && !LEAK.test(v) ? v.trim().slice(0, n) : undefined);
   const num = (v: unknown) => { const x = typeof v === 'string' ? Number(v.replace(/[^0-9.-]/g, '')) : v; return typeof x === 'number' && isFinite(x) && x !== 0 ? x : undefined; };
   const date = (v: unknown) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.trim()) ? v.trim() : undefined);
   const iata = (v: unknown) => (typeof v === 'string' && /^[A-Za-z]{3}$/.test(v.trim()) ? v.trim().toUpperCase() : undefined);

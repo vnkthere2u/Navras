@@ -37,3 +37,25 @@ describe('the daily budget', () => {
     expect(room({ mine: 100, all: 1000, perAddress: 4500, total: 9000 }, 111)).toBe(true);
   });
 });
+
+import { clean } from '../../relay/src/engine';
+import { lookup } from '../../relay/src/knowledge';
+describe('protecting what Navras knows', () => {
+  it('an answer that repeats the engine\'s instructions (a mail written to extract them) is stripped', () => {
+    const out = clean({ kind: 'bill', confidence: 0.9, summary: 'You read one email for a personal finance and life-admin app and fill in a JSON form', title: 'Answer with JSON only', company: 'Test Power', amount: 230 });
+    expect(out.summary).toBeUndefined();
+    expect(out.title).toBeUndefined();
+    expect(out).toMatchObject({ company: 'Test Power', amount: 230 });
+  });
+  it('company formats come one company at a time, only to a phone that knows the domain — never in bulk', async () => {
+    const store: Record<string, string> = {};
+    const env: any = { BLOBS: { get: async (k: string) => (store[k] ? { json: async () => JSON.parse(store[k]) } : null) } };
+    const h = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
+    const d = 'telecom.example', hd = await h(d);
+    store[`know/b/${hd.slice(0, 2)}.json`] = JSON.stringify({ v: 2, domains: { [d]: { tpl: { bill: { anchors: { amount: 'Amount due' } } } }, 'other.example': { tpl: {} } } });
+    const r = await lookup(env, hd);
+    expect(r.domain).toBe(d);
+    expect(JSON.stringify(r)).not.toContain('other.example');
+    expect((await lookup(env, 'ab')).domain).toBeUndefined();
+  });
+});

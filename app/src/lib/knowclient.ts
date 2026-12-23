@@ -1,26 +1,29 @@
 // Fetching published company formats (by bucket, cached a day) and sharing what this phone learned.
 import { get as idbGet, set as idbSet } from 'idb-keyval';
-import { bucketOf, KNOW_V, type DomainKnowledge, type Learned } from './knowledge';
+import { KNOW_V, type DomainKnowledge, type Learned } from './knowledge';
 
-type Bucket = { at: number; domains: Record<string, DomainKnowledge> };
-const mem = new Map<string, Bucket>();
+type Cached = { at: number; k?: DomainKnowledge };
+const mem = new Map<string, Cached>();
 const DAY = 864e5;
+const hex = async (s: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map(b => b.toString(16).padStart(2, '0')).join('');
 
-/** Published knowledge for one company domain (undefined when none or offline). */
-export async function sharedKnowledge(relay: string, domain: string): Promise<DomainKnowledge | undefined> {
-  const b = await bucketOf(domain);
-  let cached = mem.get(b) ?? ((await idbGet(`navras.know.${b}`).catch(() => undefined)) as Bucket | undefined);
+/** Published knowledge for one company domain (undefined when none or offline). Asked for one company at
+ *  a time, by a fingerprint of its domain, with this inbox's key; kept on the phone for a day. */
+export async function sharedKnowledge(relay: string, domain: string, alias?: string, token?: string): Promise<DomainKnowledge | undefined> {
+  if (!alias || !token) return undefined;
+  const h = await hex(domain.toLowerCase());
+  let cached = mem.get(h) ?? ((await idbGet(`navras.know.d.${h}`).catch(() => undefined)) as Cached | undefined);
   if (!cached || Date.now() - cached.at > DAY) {
     try {
-      const r = await fetch(`${relay.replace(/\/$/, '')}/v1/knowledge/${b}`);
+      const r = await fetch(`${relay.replace(/\/$/, '')}/v1/knowledge/${encodeURIComponent(alias.split('@')[0].toLowerCase())}/d/${h}`, { headers: { authorization: `Bearer ${token}` } });
       if (r.ok) {
-        const j = await r.json() as { v?: number; domains?: Record<string, DomainKnowledge> };
-        if (j.v === KNOW_V) { cached = { at: Date.now(), domains: j.domains ?? {} }; await idbSet(`navras.know.${b}`, cached).catch(() => {}); }
-      } else if (r.status === 404) { cached = { at: Date.now(), domains: {} }; }
+        const j = await r.json() as { v?: number; knowledge?: DomainKnowledge };
+        if (j.v === KNOW_V) { cached = { at: Date.now(), k: j.knowledge }; await idbSet(`navras.know.d.${h}`, cached).catch(() => {}); }
+      }
     } catch { /* offline: what we have */ }
   }
-  if (cached) mem.set(b, cached);
-  return cached?.domains[domain];
+  if (cached) mem.set(h, cached);
+  return cached?.k;
 }
 
 // Learned formats are sent a few at a time (labels only; see knowledge.ts).

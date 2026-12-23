@@ -164,6 +164,16 @@ async function authorise(env: Env, alias: string, req: Request): Promise<AliasRe
   return (await sha256Hex(token)) === rec.tokenHash ? rec : null;
 }
 
+/** Knowledge lookups per address per day (kept in memory: a cap against scraping, at no storage cost). */
+const lookups = new Map<string, { day: string; n: number }>();
+function lookupCapped(alias: string, cap = 300): boolean {
+  const day = new Date().toISOString().slice(0, 10), cur = lookups.get(alias);
+  const n = cur && cur.day === day ? cur.n + 1 : 1;
+  lookups.set(alias, { day, n });
+  if (lookups.size > 5000) lookups.clear();
+  return n > cap;
+}
+
 async function rateLimited(env: Env, req: Request, bucket: string, limit: number): Promise<boolean> {
   const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
   const key = `rl:${bucket}:${await sha256Hex(ip)}:${new Date().toISOString().slice(0, 13)}`;
@@ -473,7 +483,15 @@ async function handle(req: Request, env: Env): Promise<Response> {
         if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
         return json({ ok: await K.share(env, alias, await req.json<any>().catch(() => ({}))) });
       }
-      if (parts[2] && req.method === 'GET') { const r = await K.bucket(env, parts[2]); Object.entries(cors).forEach(([k, v]) => r.headers.set(k, String(v))); return r; }
+      // GET /v1/knowledge/:alias/d/:sha256(domain) — one company's formats, for a signed-in phone, capped per day.
+      if (parts[2] && parts[3] === 'd' && parts[4] && req.method === 'GET') {
+        const alias = decodeURIComponent(parts[2]).toLowerCase();
+        if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
+        if (lookupCapped(alias)) return json({ error: 'rate_limited' }, 429);
+        return json(await K.lookup(env, parts[4]));
+      }
+      // The old bulk download (every company in a bucket, no sign-in) is gone: it allowed copying everything learned.
+      if (parts[2] && req.method === 'GET') return json({ error: 'gone' }, 410);
     }
 
     // Continue with Google (see google.ts).

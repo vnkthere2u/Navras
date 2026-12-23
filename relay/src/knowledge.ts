@@ -84,10 +84,16 @@ export async function share(env: { BLOBS: R2Bucket }, alias: string, body: any):
   return n;
 }
 
-/** GET /v1/knowledge/:bucket — published formats for every company in that bucket. */
-export async function bucket(env: { BLOBS: R2Bucket }, b: string): Promise<Response> {
-  if (!/^[0-9a-f]{2}$/.test(b)) return Response.json({ error: 'bad_bucket' }, { status: 400 });
-  const o = await env.BLOBS.get(`know/b/${b}.json`);
-  const body = o ? await o.text() : JSON.stringify({ v: KNOW_V, domains: {} });
-  return new Response(body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' } });
+/** One company's published formats, asked for by the SHA-256 of its domain (the phone that asks must
+ *  already know the company: a mail from it is in front of it). Nothing is ever listed in bulk, so the
+ *  learned formats can't be copied wholesale. */
+export async function lookup(env: { BLOBS: R2Bucket }, domainHash: string): Promise<{ v: number; domain?: string; knowledge?: unknown }> {
+  if (!/^[0-9a-f]{64}$/.test(domainHash)) return { v: KNOW_V };
+  const o = await env.BLOBS.get(`know/b/${domainHash.slice(0, 2)}.json`);
+  const b = o ? await o.json<{ domains?: Record<string, unknown> }>().catch(() => ({ domains: {} })) : { domains: {} };
+  for (const [d, k] of Object.entries(b.domains ?? {})) {
+    const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(d.toLowerCase())))].map(x => x.toString(16).padStart(2, '0')).join('');
+    if (h === domainHash) return { v: KNOW_V, domain: d, knowledge: k };
+  }
+  return { v: KNOW_V };
 }
