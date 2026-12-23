@@ -12,6 +12,8 @@ import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { senderKey, ALWAYS_PING } from './sender';
 import { MODELS, readWithEngine, readDocument, readFile, needsDeep, buildPrompt } from './engine';
 import { budget, room, charge, cost } from './budget';
+import { guarded, QuotaError, type Need } from './opsguard';
+import { alertOwner } from './usage';
 import * as G from './google';
 import * as K from './knowledge';
 import { pushStatus, registerDevice, authDevice, putSchedule, deleteDevice, sendDue, notifyWatchers } from './push';
@@ -194,9 +196,47 @@ async function refreshAmfi(env: Env): Promise<string> {
   return text;
 }
 
+/** Owner alert when the month's free R2 operations pass 50 / 70 / 90 %. */
+const opsAlert = (env: Env) => async (pct: number, t: { a: number; b: number }) => {
+  await alertOwner(env as any, `Navras: ${pct}% of the free monthly storage operations used`, `Writes ${t.a.toLocaleString('en')} of 1,000,000 · reads ${t.b.toLocaleString('en')} of 10,000,000 this month. ${pct >= 90 ? 'Navras now refuses non-essential writes until the 1st so it never leaves the free tier.' : pct >= 70 ? 'Diagnostics and bookkeeping writes are now skipped.' : 'Nothing changes yet.'}`);
+};
+/** How much a route's storage use matters when the month runs short (opsguard.ts). */
+function needOf(parts: string[]): Need {
+  if (parts[1] === 'erase' || parts[1] === 'erase-key' || (parts[1] === 'aliases' && parts.length === 3)) return 'essential';   // erasing is never blocked
+  if (parts[1] === 'diag' || parts[1] === 'usage') return 'optional';
+  return 'normal';
+}
+
 export default {
-  async fetch(req: Request, env: Env): Promise<Response> {
+  async fetch(req: Request, rawEnv: Env): Promise<Response> {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
+    const p0 = new URL(req.url).pathname.split('/').filter(Boolean);
+    const env: Env = { ...rawEnv, BLOBS: guarded(rawEnv.BLOBS, needOf(p0), opsAlert(rawEnv)) };
+    try { return await handle(req, env); }
+    catch (e) {
+      // Past the free monthly allowance: refused instead of billed. The phone keeps its data and retries.
+      if (e instanceof QuotaError) return json({ error: p0[1] === 'read' || p0[1] === 'read-file' || p0[1] === 'read-doc' ? 'engine_busy' : 'free_tier_limit' }, p0[1]?.startsWith('read') ? 503 : 507);
+      throw e;
+    }
+  },
+
+  async email(message: ForwardableEmailMessage, rawEnv: Env, ctx: ExecutionContext): Promise<void> {
+    // Mail to a Navras address is stored (sealed) like any write: refused past the free monthly allowance.
+    const env: Env = { ...rawEnv, BLOBS: guarded(rawEnv.BLOBS, 'normal', opsAlert(rawEnv)) };
+    try { await handleEmail(message, env, ctx); }
+    catch (e) { if (e instanceof QuotaError) { message.setReject('Navras is at its monthly limit; please resend in a few days'); return; } throw e; }
+  },
+
+  async scheduled(controller: ScheduledController, rawEnv: Env): Promise<void> {
+    // Reminder delivery is essential (it only reads and deletes, which stay cheap); the rest is normal.
+    const env: Env = { ...rawEnv, BLOBS: guarded(rawEnv.BLOBS, 'normal', opsAlert(rawEnv)) };
+    const essential: Env = { ...rawEnv, BLOBS: guarded(rawEnv.BLOBS, 'essential', opsAlert(rawEnv)) };
+    await runScheduled(controller, env, essential).catch(e => { if (!(e instanceof QuotaError)) throw e; });
+  }
+} satisfies ExportedHandler<Env>;
+
+async function handle(req: Request, env: Env): Promise<Response> {
+  {
     const url = new URL(req.url);
     const parts = url.pathname.split('/').filter(Boolean); // ['v1', ...]
     if (parts[0] !== 'v1') return json({ ok: true, service: 'navras-relay' });
@@ -409,6 +449,10 @@ export default {
       if (req.method === 'GET') return json(prev);
       const b = await req.json<any>().catch(() => ({}));
       const ev = { at: new Date().toISOString(), step: String(b.step ?? '').slice(0, 30), status: Number(b.status) || 0, n: Number(b.n) || 0, note: String(b.note ?? '').replace(/[^\w .:/-]/g, '').slice(0, 80) };
+      // A routine "checked, nothing new" is kept at most every 15 minutes (it came every minute while the
+      // app was open); anything else — mail found, a failure — is always kept.
+      const last = [...prev].reverse().find((x: any) => x.step === ev.step);
+      if (ev.status === 200 && !ev.n && last && last.status === 200 && !last.n && Date.now() - Date.parse(last.at) < 15 * 60e3) return json({ ok: true });
       await env.BLOBS.put(key, JSON.stringify([...prev, ev].slice(-30)));
       return json({ ok: true });
     }
@@ -531,9 +575,11 @@ export default {
     }
 
     return json({ error: 'not_found' }, 404);
-  },
+  }
+}
 
-  async email(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
+async function handleEmail(message: ForwardableEmailMessage, env: Env, ctx: ExecutionContext): Promise<void> {
+  {
     const local = message.to.split('@')[0].toLowerCase().split('+')[0];
     const rec = await env.ALIASES.get<AliasRecord>(`alias:${local}`, 'json');
     if (!rec) { message.setReject('Unknown recipient'); return; }
@@ -550,15 +596,16 @@ export default {
     await aliasStat(env, local, {});
     // Navras Connect marks routine calendar syncs quiet (nothing new in the next 36 h): no ping for those.
     if (message.headers.get('x-navras-quiet') !== '1') ctx.waitUntil(notifyWatchers(env, local, { key: from, ping }).catch(() => 0));
-  },
+  }
+}
 
-  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+async function runScheduled(controller: ScheduledController, env: Env, essential: Env): Promise<void> {
     if (controller.cron === '* * * * *') {
       // Every 30 minutes: one ticker refresh for everyone.
       if (new Date(controller.scheduledTime).getUTCMinutes() % 30 === 3) await refreshTicker(env).catch(() => {});
       // Reminders first; "new email" checks for Gmail connections get what is left of this run's
       // 50 outside requests (free plan). The phone reads the mail itself.
-      const used = await sendDue(env, 40).catch(() => 40);
+      const used = await sendDue(essential, 40).catch(() => 40);
       await G.checkNewMail(env, controller.scheduledTime, alias => notifyWatchers(env, alias, { ping: true }), Math.max(0, 46 - used)).catch(() => {});
       return;
     }
@@ -592,5 +639,4 @@ export default {
       if (old.length) await env.BLOBS.delete(old);
       cursor = list.truncated ? list.cursor : undefined;
     } while (cursor);
-  }
-} satisfies ExportedHandler<Env>;
+}

@@ -43,7 +43,7 @@ export async function authDevice(env: PushEnv, deviceId: string, req: Request): 
 async function clearSchedule(env: PushEnv, deviceId: string) {
   const idx = await env.BLOBS.get(`pushidx/${deviceId}`);
   if (!idx) return;
-  const keys = (await idx.json<string[]>()) ?? [];
+  const keys = ((await idx.json<(string | { k: string })[]>()) ?? []).map(x => (typeof x === 'string' ? x : x.k));
   for (let i = 0; i < keys.length; i += 500) await env.BLOBS.delete(keys.slice(i, i + 500));
   await env.BLOBS.delete(`pushidx/${deviceId}`);
 }
@@ -59,35 +59,45 @@ async function setStat(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string, pat
 }
 export async function pushStatus(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string): Promise<PushStat & { pending: number }> {
   const idx = await env.BLOBS.get(`pushidx/${deviceId}`);
-  const keys = idx ? ((await idx.json<string[]>()) ?? []) : [];
+  const keys = idx ? ((await idx.json<(string | { k: string })[]>()) ?? []).map(x => (typeof x === 'string' ? x : x.k)) : [];
   const now = new Date();
   const cur = `${now.toISOString().slice(0, 13).replace(/[-T:]/g, '')}/${now.toISOString().slice(14, 16)}`;
   return { ...(await stat(env, deviceId)), pending: keys.filter(k => k.slice(5, 18) >= cur).length };
 }
 
 /** Replace a device's whole schedule. */
-export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string, body: { endpoint: string; items: { id: string; at: number; body: string; urgent?: boolean; ttl?: number }[]; watch?: { aliases?: string[]; body?: string } }): Promise<number> {
+export async function putSchedule(env: PushEnv & { BLOBS: R2Bucket }, deviceId: string, body: { endpoint: string; items: { id: string; at: number; body: string; urgent?: boolean; ttl?: number; h?: string }[]; watch?: { aliases?: string[]; body?: string } }): Promise<number> {
   let host: string;
   try { const u = new URL(body.endpoint); if (u.protocol !== 'https:') throw 0; host = u.hostname; } catch { throw new Error('bad_endpoint'); }
   if (!PUSH_HOSTS.some(re => re.test(host))) throw new Error('unsupported_push_service');
-  await clearSchedule(env, deviceId);
   const now = Date.now();
   const items = (body.items ?? []).filter(i => i.at > now - 60e3 && i.at < now + MAX_AHEAD_MS && typeof i.body === 'string' && i.body.length < 6000).slice(0, MAX_ITEMS);
-  const keys: string[] = [];
+  // Only reminders that are new or changed are written (each has a fingerprint from the phone); the
+  // ones already stored stay; the ones gone are deleted (deletes are free). Keeps storage writes low.
+  const prevIdx = await (await env.BLOBS.get(`pushidx/${deviceId}`))?.json<(string | { k: string; h?: string; e?: string })[]>().catch(() => []) ?? [];
+  const prev = new Map(prevIdx.map(x => (typeof x === 'string' ? [x, { k: x }] : [x.k, x])) as [string, { k: string; h?: string; e?: string }][]);
+  const next: { k: string; h?: string; e: string }[] = [];
   for (const it of items) {
     const s = slot(it.at);
     const key = `push/${s.hour}/${s.minute}/${deviceId}/${String(it.id).replace(/[^\w-]/g, '').slice(0, 40)}`;
+    const h = typeof it.h === 'string' ? it.h.slice(0, 64) : undefined;
+    const old = prev.get(key);
+    if (h && old?.h === h && old.e === body.endpoint) { next.push({ k: key, h, e: body.endpoint }); continue; }
     // ttl: how long the push service keeps it if the phone is offline (default 1 h, max 24 h).
     const ttl = Math.max(60, Math.min(86400, Math.round(it.ttl ?? 3600)));
     // The job also rides in the metadata (when small enough), so sending needs no read.
     const meta = body.endpoint.length + it.body.length < 1900 ? { e: body.endpoint, b: it.body, u: it.urgent ? '1' : '', t: String(ttl) } : undefined;
     await env.BLOBS.put(key, JSON.stringify({ endpoint: body.endpoint, body: it.body, at: it.at, urgent: !!it.urgent, ttl }), meta ? { customMetadata: meta } : undefined);
-    keys.push(key);
+    next.push({ k: key, h, e: body.endpoint });
   }
-  await env.BLOBS.put(`pushidx/${deviceId}`, JSON.stringify(keys));
+  const keep = new Set(next.map(x => x.k));
+  const gone = [...prev.keys()].filter(k => !keep.has(k));
+  for (let i = 0; i < gone.length; i += 500) await env.BLOBS.delete(gone.slice(i, i + 500));
+  const changed = gone.length || next.length !== prev.size || next.some(x => prev.get(x.k)?.h !== x.h || !x.h);
+  if (changed) await env.BLOBS.put(`pushidx/${deviceId}`, JSON.stringify(next));
   if (body.watch) await setWatch(env, deviceId, body.endpoint, body.watch);
-  await setStat(env, deviceId, { lastPut: now, scheduled: keys.length, gone: undefined });
-  return keys.length;
+  if (changed) await setStat(env, deviceId, { lastPut: now, scheduled: next.length, gone: undefined });
+  return next.length;
 }
 
 export async function deleteDevice(env: PushEnv, deviceId: string) {
@@ -219,7 +229,9 @@ export async function setWatch(env: PushEnv, deviceId: string, endpoint: string,
     if (!list.includes(deviceId)) await env.ALIASES.put(`watch:${a}`, JSON.stringify([...list, deviceId].slice(-10)));
   }
   const mute = Array.isArray(w?.mute) ? [...new Set(w!.mute.map(String).filter(h => /^[0-9a-f]{32}$/.test(h)))].slice(0, 2000) : [];
-  if (aliases.length) await env.BLOBS.put(`pushwatch/${deviceId}`, JSON.stringify({ endpoint, body: w!.body, aliases, mute }));
+  // Rewritten only when what it says changes (the alert text is re-encrypted on every sync, so it isn't compared).
+  const same = prev && prev.endpoint === endpoint && JSON.stringify(prev.aliases) === JSON.stringify(aliases) && JSON.stringify((prev as any).mute ?? []) === JSON.stringify(mute);
+  if (aliases.length && !same) await env.BLOBS.put(`pushwatch/${deviceId}`, JSON.stringify({ endpoint, body: w!.body, aliases, mute }));
   else await env.BLOBS.delete(`pushwatch/${deviceId}`);
 }
 

@@ -44,7 +44,7 @@ export async function overLimit(env: UsageEnv): Promise<boolean> {
 
 const gb = (b: number) => (b / 1024 ** 3).toFixed(2);
 
-async function alertOwner(env: UsageEnv, title: string, body: string) {
+export async function alertOwner(env: UsageEnv, title: string, body: string) {
   // 1. Push to owner phones that paired with the admin code.
   const subs = (await env.ALIASES.get<{ endpoint: string; p256dh: string; auth: string }[]>('admin:subs', 'json')) ?? [];
   for (const s of subs) await pushToSubscription(env, s, { title, body, tag: 'navras-storage', urgent: true }).catch(() => {});

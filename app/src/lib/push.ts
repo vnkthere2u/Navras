@@ -102,7 +102,9 @@ export async function syncPushSchedule(v: VaultData, extra: { id: string; at: Da
     // If the phone is offline when it's due, keep it waiting until it reconnects:
     // medicines 3 h, flight alerts 3 h, everything else (brief, dues, renewals) 12 h.
     const ttl = urgent || p.title.startsWith('✈') ? 3 * 3600 : 12 * 3600;
-    items.push({ id: p.id, at: +p.at, body: b64u(body), urgent, ttl });
+    // A fingerprint of what the reminder says and when: the relay rewrites only reminders that changed.
+    const h = (await sha256Hex(JSON.stringify([p.id, +p.at, p.title, p.body, urgent, ttl, sub.endpoint]))).slice(0, 32);
+    items.push({ id: p.id, at: +p.at, body: b64u(body), urgent, ttl, h });
   }
   const r = await fetch(`${base(v.settings.relayUrl)}/v1/push/${push.deviceId}/schedule`, {
     method: 'PUT', headers: { authorization: `Bearer ${push.token}`, 'content-type': 'application/json' },

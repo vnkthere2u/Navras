@@ -750,6 +750,8 @@ export const useStore = create<State>((set, get) => ({
 
   async flushSave() {
     const { dek, data, phase } = get();
+    // Leaving the app: a device-sync upload still waiting on its batch timer goes now.
+    if (devSyncTimer && phase === 'ready') { clearTimeout(devSyncTimer); devSyncTimer = undefined; get().syncDevices().catch(() => {}); }
     if (!saveTimer || !dek || phase !== 'ready') return;
     clearTimeout(saveTimer); saveTimer = undefined;
     const mine = session;
@@ -810,7 +812,9 @@ export const useStore = create<State>((set, get) => ({
       syncSosCard(get().data).catch(() => {});
       scheduleAll(get().data).catch(() => {});
     }, 250);
-    if (data.sync) { clearTimeout(devSyncTimer); devSyncTimer = setTimeout(() => get().syncDevices().catch(() => {}), 4000); }
+    // Changes reach your other devices in batches (at most every 2 minutes, and when you leave the app): one
+    // upload for many small changes keeps server writes inside the free tier.
+    if (data.sync && !devSyncTimer) devSyncTimer = setTimeout(() => { devSyncTimer = undefined; get().syncDevices().catch(() => {}); }, 120e3);
   },
 
   async enableSync() {
@@ -865,7 +869,7 @@ export const useStore = create<State>((set, get) => ({
       const now = get().data;
       set({ data: now === cur ? next : merge3(cur, now, next) as VaultData });
       if (res.changed) { scheduleAll(next).catch(() => {}); syncSosCard(next).catch(() => {}); }
-      if (cur !== snap) { clearTimeout(devSyncTimer); devSyncTimer = setTimeout(() => get().syncDevices().catch(() => {}), 1500); }
+      if (cur !== snap && !devSyncTimer) devSyncTimer = setTimeout(() => { devSyncTimer = undefined; get().syncDevices().catch(() => {}); }, 120e3);
       if (!silent) get().toast(res.changed ? 'Synced — updates from your other devices are in' : 'All devices are up to date');
     } catch (e: any) {
       const msg = e?.message === 'unlinked' ? 'This device was unlinked from your other devices' : (e?.message ?? 'Sync failed');

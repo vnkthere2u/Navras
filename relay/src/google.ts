@@ -195,7 +195,7 @@ export async function pass(env: GoogleEnv, alias: string): Promise<Response> {
     const a = await access(env, alias, c);
     // "This Navras is in use" (see unused()), noted at most hourly.
     const used = await env.BLOBS.head(`guse/${alias}`);
-    if (!used || Date.now() - used.uploaded.getTime() > 3600e3) await env.BLOBS.put(`guse/${alias}`, '1');
+    if (!used || Date.now() - used.uploaded.getTime() > 86400e3) await env.BLOBS.put(`guse/${alias}`, '1');   // daily is enough (unused connections are swept after 30 days)
     return Response.json({ access_token: a.token, expires_at: a.exp, email: c.email, calendar: c.scopes.includes(CAL_SCOPE) });
   } catch (e: any) {
     return Response.json({ error: e?.revoked ? 'revoked' : 'google_unavailable' }, { status: e?.revoked ? 401 : 503 });
