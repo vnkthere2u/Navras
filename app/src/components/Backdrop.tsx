@@ -16,7 +16,7 @@ export function Backdrop() {
       </svg>
       {festive && <>
         <div className="absolute -top-24 -right-24 h-72 w-72 rounded-full" style={{ background: 'radial-gradient(circle, rgba(214,180,110,.16) 0%, rgba(214,180,110,0) 70%)' }} />
-        <svg className="absolute top-7 right-7 h-24 w-28 opacity-70" viewBox="0 0 112 96" fill="#C9A45C">
+        <svg className="absolute top-[88px] right-5 h-20 w-24 opacity-60" viewBox="0 0 112 96" fill="#C9A45C">
           {[[96, 14, 4.2], [70, 30, 2.4], [88, 52, 1.8], [52, 12, 1.6], [104, 76, 1.4]].map(([x, y, r], i) => (
             <path key={i} d={`M${x} ${y - r * 2.2} L${x + r * .55} ${y - r * .55} L${x + r * 2.2} ${y} L${x + r * .55} ${y + r * .55} L${x} ${y + r * 2.2} L${x - r * .55} ${y + r * .55} L${x - r * 2.2} ${y} L${x - r * .55} ${y - r * .55}Z`} />
           ))}

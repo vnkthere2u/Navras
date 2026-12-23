@@ -6,7 +6,6 @@ import { daysUntil, relDay, shortDate, todayIso, longDate, addDays } from '../li
 import { billDues, SUB_PER_MONTH, subUntil, liveSubscription } from '../lib/dues';
 import { fmtMoney, addTotal, type Totals } from '../lib/money';
 import { Screen, SectionTitle, Empty, Button, Segmented, StatTile, Ledger, LedgerRow, SampleTag } from '../components/ui';
-import { Art } from '../components/Art';
 import { DetailSheet } from '../components/Detail';
 import { Amt, TotalAmt } from '../components/Amt';
 import { ShareButton } from '../components/ShareButton';
@@ -72,10 +71,7 @@ export function Bills() {
             </>
           )}
           {noDate > 0 && tab === 'due' && (
-            <div className="rise relative flex items-center gap-3 rounded-[24px] bg-[#F3D9A4] p-4">
-              <Art name="bulb" size={42} />
-              <div className="display text-[14.5px] font-semibold leading-snug">Tip: {noDate} bill{noDate > 1 ? 's have' : ' has'} no due date in the email. Tap it to add one.</div>
-            </div>
+            <div className="rise px-3 text-[12.5px] text-[#B4441C]">{noDate} bill{noDate > 1 ? 's have' : ' has'} no due date in the email · tap to add one</div>
           )}
         </>
       )}

@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import clsx from 'clsx';
 import { ChevronLeft, X, Check, Copy, Mail, ArrowUpRight } from 'lucide-react';
-import { Art, type ArtName } from './Art';
+import type { ArtName } from './Art';
 import { useStore } from '../lib/store';
 import type { SectionMeta } from '../lib/sections';
 import type { SourceRef, Provider } from '../lib/types';
@@ -73,16 +73,16 @@ export function SectionTitle({ children, action }: { children: ReactNode; action
 }
 
 /** Pastel summary tile (Blend 1): small-caps label, serif number, optional line art + arrow. */
-export function StatTile({ label, value, sub, bg, deep, art, onClick, className, big }: {
-  label: string; value: ReactNode; sub?: ReactNode; bg: string; deep?: string; art?: ArtName; onClick?: () => void; className?: string; big?: boolean;
+export function StatTile({ label, value, sub, onClick, className, big }: {
+  label: string; value: ReactNode; sub?: ReactNode; bg?: string; deep?: string; art?: ArtName; onClick?: () => void; className?: string; big?: boolean;
 }) {
+  // One quiet surface for every summary figure: white, no pictures, no per-section colour.
   return (
-    <div onClick={onClick} className={clsx('rise relative flex min-w-0 flex-col overflow-hidden rounded-[28px] p-4', onClick && 'pressable cursor-pointer', className)} style={{ background: bg, minHeight: big ? 150 : 124 }}>
-      <div className="kicker !text-[#191714]/60">{label}</div>
-      <div className={clsx('serif num mt-1.5 min-w-0 leading-none', big ? 'text-[30px]' : 'text-[24px]')}>{value}</div>
-      {sub && <div className="mt-1.5 min-w-0 text-[12px] font-semibold break-words text-[#191714]/65">{sub}</div>}
-      {art && <div className="mt-auto flex justify-end pt-1"><Art name={art} size={big ? 46 : 40} className="opacity-90" /></div>}
-      {onClick && !art && deep && <div className="absolute right-3 bottom-3 grid h-9 w-9 place-items-center rounded-full" style={{ background: deep }}><ArrowUpRight size={16} /></div>}
+    <div onClick={onClick} className={clsx('rise relative flex min-w-0 flex-col overflow-hidden rounded-[22px] bg-white p-4 shadow-[0_1px_0_rgba(25,23,20,.04),0_8px_24px_-18px_rgba(80,50,30,.25)]', onClick && 'pressable cursor-pointer', className)}>
+      <div className="kicker !text-[#191714]/50">{label}</div>
+      <div className={clsx('serif num mt-1.5 min-w-0 leading-none', big ? 'text-[28px]' : 'text-[22px]')}>{value}</div>
+      {sub && <div className="mt-1.5 min-w-0 text-[12px] font-medium break-words text-[#191714]/55">{sub}</div>}
+      {onClick && <ArrowUpRight size={15} className="absolute top-4 right-4 text-[#191714]/35" />}
     </div>
   );
 }
