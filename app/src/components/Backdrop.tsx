@@ -1,7 +1,9 @@
 import { useFestive, FestiveSprig, SnowBank } from './Festive';
+import { BackdropScene } from './BackdropScenes';
 
-/** Soft living background: abstract water at the bottom, leaves at the edges. Sits behind
- *  everything, never takes taps, and stays pale so text keeps full contrast. */
+/** Soft living background: abstract water at the bottom, leaves at the edges and resting on the water.
+ *  Every 15 days a few new elements join it (BackdropScenes). Sits behind everything, never takes taps,
+ *  and stays pale so text keeps full contrast. */
 export function Backdrop() {
   const festive = useFestive();
   return (
@@ -31,6 +33,15 @@ export function Backdrop() {
         <path d="M0 160 C80 140 140 178 220 158 C300 138 350 170 400 156 L400 200 L0 200Z" fill="#B7CDE8" opacity=".6" />
         <path d="M40 112 C70 104 96 112 120 106 M250 140 C278 132 300 140 326 134 M150 172 C176 166 196 172 220 166" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" opacity=".7" />
       </svg>
+      {/* Leaves resting at the water's edge, bottom left (always there) */}
+      <svg className="absolute bottom-[92px] -left-4 h-[120px] w-[150px] opacity-[.6]" viewBox="0 0 150 120">
+        <path d="M10 120 C30 90 60 70 100 60" fill="none" stroke="#A9C9A0" strokeWidth="2" strokeLinecap="round" />
+        <path d="M40 92 C34 70 46 54 66 50 C70 70 60 86 40 92Z" fill="#CFE3C4" />
+        <path d="M64 76 C70 56 88 48 108 52 C102 70 86 80 64 76Z" fill="#D9E8CF" />
+        <path d="M92 62 C104 46 124 44 140 52 C128 66 110 70 92 62Z" fill="#C3DCB6" />
+        <path d="M26 104 C14 90 14 74 24 64 C36 76 36 92 26 104Z" fill="#D2E5C6" />
+      </svg>
+      <BackdropScene />
       {festive && <SnowBank />}
       {/* Water drops, top left */}
       <svg className="absolute top-[62%] right-3 h-[70px] w-[60px] opacity-50" viewBox="0 0 60 70">
