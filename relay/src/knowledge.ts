@@ -6,8 +6,9 @@
 import { sha256Hex } from './crypto';
 
 export const KNOW_V = 2;
-const KINDS = new Set(['card_statement', 'bill', 'subscription', 'payment_receipt', 'order', 'event_ticket', 'travel', 'investment', 'insurance', 'loan', 'bank_statement', 'promotion', 'newsletter', 'security_alert']);
-const FIELDS = new Set(['total_due', 'minimum_due', 'credit_limit', 'available_limit', 'due_date', 'statement_date', 'amount', 'valid_till', 'reference', 'plan', 'event_name', 'venue', 'event_start', 'seats', 'booking_ref', 'fund_scheme', 'folio', 'units', 'nav', 'txn_date']);
+const KINDS = new Set(['doc_policy', 'doc_iddoc', 'doc_ticket', 'doc_trip', 'doc_bill', 'doc_subscription', 'doc_card', 'doc_order', 'card_statement', 'bill', 'subscription', 'payment_receipt', 'order', 'event_ticket', 'travel', 'investment', 'insurance', 'loan', 'bank_statement', 'promotion', 'newsletter', 'security_alert']);
+// Document formats (learned from a review of a shared document) use the item's own field names.
+const FIELDS = new Set(['policyNo', 'insured', 'sumInsured', 'premium', 'start', 'renewal', 'nominee', 'number', 'name', 'validFrom', 'validTo', 'type', 'title', 'venue', 'seats', 'ref', 'pnr', 'bookingNo', 'end', 'payee', 'dueDate', 'merchant', 'validTill', 'institution', 'outstanding', 'minDue', 'statementDate', 'orderId', 'items', 'total_due', 'minimum_due', 'credit_limit', 'available_limit', 'due_date', 'statement_date', 'amount', 'valid_till', 'reference', 'plan', 'event_name', 'venue', 'event_start', 'seats', 'booking_ref', 'fund_scheme', 'folio', 'units', 'nav', 'txn_date']);
 const PERSONAL = /(^|\.)(gmail|googlemail|yahoo|ymail|hotmail|outlook|live|msn|icloud|me|mac|aol|proton|protonmail|pm|zoho|gmx|mail|yandex|rediffmail|qq|163)\.[a-z.]+$/;
 const MIN_PEOPLE = 1;               // every shared format already passed the phone's cross-check
 const PER_FIELD = 3;

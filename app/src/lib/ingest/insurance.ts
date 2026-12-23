@@ -11,6 +11,7 @@
 import type { Policy } from '../types';
 import type { EngineResult } from '../engine';
 import { readPolicyChecked } from './policy';
+import { reviewReading, type ReviewHooks } from './review';
 import { groundPolicy, mergeReadings } from '../docgrounding';
 import type { FileReader, FileResult } from './router';
 
@@ -52,7 +53,7 @@ export function combinePolicy(builtIn: Partial<Policy>, engine: Partial<Policy>,
 }
 
 export interface InsuranceOutcome {
-  policies: { data: Partial<Policy> & Record<string, any>; summary: string; complete: boolean }[];
+  policies: { data: Partial<Policy> & Record<string, any>; summary: string; complete: boolean; mustWait?: boolean }[];
   /** A premium still to pay: kept as a bill (the caller's normal bill reading). */
   dueNotice?: boolean;
 }
@@ -61,7 +62,7 @@ export interface InsuranceOutcome {
 export async function readInsuranceMail(o: {
   er: EngineResult; subject: string; body: string; date?: string; today: string;
   pdfs: { name: string; text: string; bytes?: Uint8Array; cells?: import('./pdf').PdfCell[] }[];
-  readFile?: FileReader; save?: (b: Uint8Array) => Promise<string>;
+  readFile?: FileReader; save?: (b: Uint8Array) => Promise<string>; hooks?: ReviewHooks;
 }): Promise<InsuranceOutcome> {
   const head = `${o.subject}\n${o.body.slice(0, 3000)}`;
   const paid = PAID.test(head) || o.er.kind === 'payment_receipt' || !!o.er.paid;
@@ -72,12 +73,15 @@ export async function readInsuranceMail(o: {
     if (NOT_SCHEDULE.test(pdf.name) || !SCHEDULE.test(pdf.text) || /policy\s+wording/i.test(pdf.text.slice(0, 1500))) continue;
     const { policy: builtIn, sure } = readPolicyChecked(pdf.text, pdf.cells);
     const engine = o.readFile ? policyFromFile(await o.readFile(pdf.name, pdf.text).catch(() => undefined), pdf.text) : {};
-    const data: Record<string, any> = combinePolicy(builtIn, engine, sure);
+    let data: Record<string, any> = combinePolicy(builtIn, engine, sure);
     if (!data.insurer && !data.policyNo) continue;
+    // Checked before it is saved (a learned format, else the engine's review against the schedule).
+    const rv = await reviewReading('policy', data, pdf.text, pdf.cells, o.hooks);
+    data = rv.data;
     data.ref = pdf.text.match(/\bbooking\s*id\s*[:\-]?\s*\n?\s*(\d{6,})/i)?.[1] ?? ref;
     if (paid) data.paidOn = o.date?.slice(0, 10);
     if (o.save && pdf.bytes && pdf.bytes.length <= 15e6) data.file = { blobId: await o.save(pdf.bytes), name: pdf.name, mime: 'application/pdf' };
-    policies.push({ data, summary: policySummary(data), complete: !!(data.insurer && (data.policyNo || data.renewal)) });
+    policies.push({ data, summary: policySummary(data), complete: !!(data.insurer && (data.policyNo || data.renewal)), mustWait: rv.mustWait });
   }
   if (policies.length) return { policies };
   // No schedule attached: a payment confirmation or a "policy issued" mail still records the policy from

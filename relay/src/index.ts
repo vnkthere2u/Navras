@@ -10,7 +10,7 @@
 
 import { sealToPublicKey, sha256Hex, randomAlias, randomToken } from './crypto';
 import { senderKey, ALWAYS_PING } from './sender';
-import { MODELS, readWithEngine, readDocument, readFile, needsDeep, buildPrompt } from './engine';
+import { MODELS, readWithEngine, readDocument, readFile, reviewDoc, needsDeep, buildPrompt } from './engine';
 import { budget, room, charge, cost } from './budget';
 import { guarded, QuotaError, type Need } from './opsguard';
 import { alertOwner } from './usage';
@@ -225,7 +225,7 @@ export default {
     try { return await handle(req, env); }
     catch (e) {
       // Past the free monthly allowance: refused instead of billed. The phone keeps its data and retries.
-      if (e instanceof QuotaError) return json({ error: p0[1] === 'read' || p0[1] === 'read-file' || p0[1] === 'read-doc' ? 'engine_busy' : 'free_tier_limit' }, p0[1]?.startsWith('read') ? 503 : 507);
+      if (e instanceof QuotaError) return json({ error: p0[1] === 'read' || p0[1] === 'read-file' || p0[1] === 'read-doc' || p0[1] === 'review-doc' ? 'engine_busy' : 'free_tier_limit' }, p0[1]?.startsWith('read') ? 503 : 507);
       throw e;
     }
   },
@@ -577,6 +577,25 @@ async function handle(req: Request, env: Env): Promise<Response> {
       if (!room(bud, units)) return json({ error: 'engine_busy' }, 503);
       try {
         const result = await readFile(env.AI, typeof b.name === 'string' ? b.name : 'document', b.text, MODELS.deep);
+        await charge(env, alias, bud, units);
+        return result ? json({ result }) : json({ error: 'unreadable' }, 422);
+      } catch (e: any) {
+        const msg = String(e?.message ?? e);
+        return /4006|daily free allocation|capacity|rate limit|429|overloaded/i.test(msg) ? json({ error: 'engine_busy' }, 503) : json({ error: 'engine_failed' }, 502);
+      }
+    }
+
+    // POST /v1/review-doc/:alias {type, fields, text} — check a document's reading before it is saved.
+    if (req.method === 'POST' && parts[1] === 'review-doc' && parts[2]) {
+      const alias = parts[2].toLowerCase();
+      if (!(await authorise(env, alias, req))) return json({ error: 'unauthorised' }, 401);
+      if (!env.AI) return json({ error: 'engine_unavailable' }, 503);
+      const b = await req.json<any>().catch(() => null);
+      if (!b || typeof b.text !== 'string' || b.text.trim().length < 20 || !b.fields || typeof b.fields !== 'object') return json({ error: 'bad_request' }, 400);
+      const bud = await budget(env, alias), units = cost('deep', Math.min(b.text.length, 12000));
+      if (!room(bud, units)) return json({ error: 'engine_busy' }, 503);
+      try {
+        const result = await reviewDoc(env.AI, String(b.type ?? 'document'), b.fields, b.text, MODELS.deep);
         await charge(env, alias, bud, units);
         return result ? json({ result }) : json({ error: 'unreadable' }, 422);
       } catch (e: any) {

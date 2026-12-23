@@ -31,6 +31,20 @@ export class EngineBusy extends Error { constructor() { super('engine_busy'); } 
 
 /** Navras's engine reviewing a shared or uploaded document (relay /v1/read-file). Busy or offline: no
  *  review, and the built-in readers decide alone (the person is waiting for this one). */
+/** The engine's review of a document reading before it is saved (see ingest/review.ts). */
+export function relayReviewer(relayUrl: string, alias: string, token: string) {
+  const local = alias.split('@')[0].toLowerCase();
+  return async (type: string, fields: Record<string, unknown>, text: string): Promise<import('./ingest/review').ReviewResult | undefined> => {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 60000);
+    try {
+      const r = await fetch(`${relayUrl.replace(/\/$/, '')}/v1/review-doc/${encodeURIComponent(local)}`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ type, fields, text: text.slice(0, 12000) }), signal: ctl.signal });
+      if (!r.ok) return undefined;
+      return ((await r.json()) as { result?: any }).result;
+    } catch { return undefined; } finally { clearTimeout(t); }
+  };
+}
+
 export function relayFileReader(relayUrl: string, alias: string, token: string) {
   const local = alias.split('@')[0].toLowerCase();
   return async (name: string, text: string): Promise<import('./ingest/router').FileResult | undefined> => {

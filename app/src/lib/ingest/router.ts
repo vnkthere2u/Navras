@@ -17,6 +17,7 @@ import { checkResult, numbersIn, datesIn, dayMonthIn, type EngineResult } from '
 import { extractPdfText, renderPdfPages, type PdfCell } from './pdf';
 import { parseEventTicket, looksLikeEventTicket, ticketLineOnPage, providerOf } from './eventticket';
 import { readPolicy } from './policy';
+import { reviewReading, type ReviewHooks, type ReviewStatus } from './review';
 import { readIdFields } from './ids';
 import { groundId } from '../docgrounding';
 import { policyFromFile } from './insurance';
@@ -37,7 +38,7 @@ export type FileReader = (name: string, text: string) => Promise<FileResult | un
 
 export type DocType = EntityType | 'policy' | 'iddoc';
 export interface Reading { type: DocType; section: SectionId; data: Record<string, any>; summary: string; complete: boolean; missing: string[]; by: 'navras' | 'engine' | 'both' }
-export interface DocumentRead { text: string; cells?: PdfCell[]; password?: string; locked?: boolean; codes: EntryCode[]; readings: Reading[]; engine?: Reading; engineKind?: string; chosen?: Reading; note?: string }
+export interface DocumentRead { text: string; cells?: PdfCell[]; password?: string; locked?: boolean; codes: EntryCode[]; readings: Reading[]; engine?: Reading; engineKind?: string; chosen?: Reading; note?: string; checked?: ReviewStatus; corrected?: string[]; mustWait?: boolean }
 
 export interface RouteCtx {
   identity: IdentityProfile;
@@ -48,6 +49,8 @@ export interface RouteCtx {
   expect?: 'event' | 'travel';
   /** The built-in readers for statements, bills, trips and funds (pipeline.ts), passed in to avoid a cycle. */
   builtIn: (text: string, name: string, cells?: PdfCell[]) => PendingItem[];
+  /** The check before saving: learned formats, else the engine's review (review.ts). */
+  hooks?: ReviewHooks;
 }
 
 export const isImageFile = (name: string, type: string) => /^image\//i.test(type) || /\.(png|jpe?g|webp|heic|heif|gif|bmp)$/i.test(name);
@@ -308,7 +311,18 @@ export async function readDocument(file: { name: string; type: string; bytes: Ui
   let { chosen, note } = decide(readings, engine, engineKind, sure, ctx.expect, text);
   // A picture with a real entry code and nothing else readable is still most likely a ticket or pass.
   if (!chosen && codes.length && ctx.expect !== 'travel') chosen = reading('ticket', { title: providerOf(`${text}\n${file.name}`) ? `${providerOf(`${text}\n${file.name}`)} ticket` : undefined, provider: providerOf(`${text}\n${file.name}`) }, 'Ticket', 'navras');
-  return { text, cells: t.cells, password: t.password, codes, readings, engine, engineKind, chosen, note };
+  // Checked before it is saved: by a format learned earlier (on any phone), else by the engine's review.
+  let checked: ReviewStatus | undefined, corrected: string[] | undefined, mustWait = false;
+  if (chosen && ctx.hooks) {
+    const rv = await reviewReading(chosen.type, chosen.data, text, t.cells, ctx.hooks);
+    checked = rv.status; corrected = rv.changed; mustWait = rv.mustWait;
+    if (rv.changed.length) {
+      const data = rv.data;
+      const summary = chosen.type === 'policy' ? `${data.insurer ?? 'Insurance'} policy${data.policyNo ? ` · ${data.policyNo}` : ''}` : chosen.type === 'ticket' ? ticketSummary(data) : chosen.summary;
+      chosen = reading(chosen.type, data, summary, chosen.by);
+    }
+  }
+  return { text, cells: t.cells, password: t.password, codes, readings, engine, engineKind, chosen, note, checked, corrected, mustWait };
 }
 
 /** Codes (drawn again from their content) and the file itself, stored encrypted with the item. */
@@ -346,7 +360,9 @@ export async function routeDocument(file: { name: string; type: string; bytes: U
   }
   const data = await attach(read, chosen, file, ctx.saveBlob);
   const item: PendingItem = { id: randomId(), source, section: chosen.section, summary: chosen.summary, confidence: chosen.complete ? 0.92 : 0.6, entity: { type: chosen.type as EntityType, data }, missing: chosen.missing, docText: read.text.slice(0, 8000), note: read.note };
-  return chosen.complete && !read.note?.startsWith('Navras\'s check read') ? { read, auto: item } : { read, review: item };
+  // Not checked (engine unreachable) and a kind that must be: it waits in Review for a look.
+  if (read.mustWait) item.note = 'Navras couldn’t double-check this one yet. Look over the details, then save.';
+  return chosen.complete && !read.mustWait && !read.note?.startsWith('Navras\'s check read') ? { read, auto: item } : { read, review: item };
 }
 
 export type { Trip };

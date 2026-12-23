@@ -18,7 +18,7 @@ import { ensureEraseKeys, eraseOnServer, stopPhoneAlerts } from './erase';
 import { readWithKnowledge, merged, absorb, learnFrom, fromEntity, type Learned } from './knowledge';
 import { sharedKnowledge, shareLearned } from './knowclient';
 import { googlePass, listNew, fetchRaw, calendarRaw, listQuery, messageIdOf, BACKFILL_DAYS, QUERY_V, diag } from './googlemail';
-import { relayEngine, relayFileReader, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
+import { relayEngine, relayFileReader, relayReviewer, EngineBusy, checkResult, NOISE, NOISE_LABEL, type EngineReader } from './engine';
 import { lastStats, registerAlias, listInbox, fetchItem, ackItem, revokeAlias } from './relay';
 import { randomId } from './crypto';
 import { senderDomain, isPersonalMailDomain, addCycle } from './ingest/extract';
@@ -640,7 +640,17 @@ function readersFor(d: VaultData) {
   return {
     read: live ? relayEngine(relay!, mb!.alias, mb!.relayToken!) : undefined,
     readFile: live ? relayFileReader(relay!, mb!.alias, mb!.relayToken!) : undefined,
+    hooks: live ? docHooks(relay!, mb!.alias, mb!.relayToken!) : undefined,
     ocr: relay ? async (b: Blob) => (await import('./ocr')).ocrImage(b, relay) : undefined
+  };
+}
+/** The check before a document's reading is saved: formats learned on any phone, else the engine's
+ *  review — whose formats are kept here and shared (labels only). */
+function docHooks(relay: string, alias: string, token: string): import('./ingest/review').ReviewHooks {
+  return {
+    review: relayReviewer(relay, alias, token),
+    knowledge: async domain => merged(await sharedKnowledge(relay, domain, alias, token), useStore.getState().data.learned?.[domain]),
+    learn: l => { useStore.getState().update(v => { absorb((v.learned ??= {}), l); }).catch(() => {}); shareLearned(relay, alias, token, l); }
   };
 }
 const blobSaver = (dek?: CryptoKey) => dek ? async (bytes: Uint8Array) => { const id = randomId(16); await saveBlob(dek, id, bytes); return id; } : undefined;
@@ -926,7 +936,7 @@ export const useStore = create<State>((set, get) => ({
       get().update(v => { absorb((v.learned ??= {}), l); }).catch(() => {});
       shareLearned(relay, mbx.alias, mbx.relayToken!, l);
     } : undefined;
-    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read, knowledge, learn, readFile: read ? readersFor(d).readFile : undefined };
+    const ctx: IngestContext = { mailboxId, channel: 'email', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), read, knowledge, learn, readFile: read ? readersFor(d).readFile : undefined, hooks: read ? readersFor(d).hooks : undefined };
     const mine = session;
     const r = await ingestRawEmail(raw, ctx);
     if (mine !== session) return r;
@@ -1443,24 +1453,34 @@ export const useStore = create<State>((set, get) => ({
     // benefit's limit) replace what was read before; gaps are filled; nothing else is touched.
     {
       const { readPolicyChecked, POLICY_V } = await import('./ingest/policy');
+      const { reviewReading } = await import('./ingest/review');
+      const hooks = readersFor(get().data).hooks;
       for (const p of get().data.policies ?? []) {
         if ((p.readV ?? 0) >= POLICY_V || !p.file || !/pdf/i.test(p.file.mime)) continue;
-        let fix: { policy: Partial<Policy>; sure: string[] } | undefined;
-        try { const bytes = await loadBlob(dek, p.file.blobId); const pdf = bytes ? await extractPdfText(bytes, get().data.identity) : undefined; if (pdf && !pdf.locked) fix = readPolicyChecked(normalizeGlyphs(pdf.text), pdf.cells); } catch { /* missing file */ }
+        let text = '', cells: import('./ingest/pdf').PdfCell[] | undefined;
+        try { const bytes = await loadBlob(dek, p.file.blobId); const pdf = bytes ? await extractPdfText(bytes, get().data.identity) : undefined; if (pdf && !pdf.locked) { text = normalizeGlyphs(pdf.text); cells = pdf.cells; } } catch { /* missing file */ }
+        if (!text) { await get().update(d => { const x = (d.policies ?? []).find(y => y.id === p.id); if (x) x.readV = POLICY_V; }); continue; }
+        // The schedule read again, then checked like a new one (a learned format, else the engine's review).
+        const fix = readPolicyChecked(text, cells);
+        const draft: Record<string, any> = { ...p };
+        for (const k of fix.sure) if (fix.policy[k] != null) draft[k] = fix.policy[k];
+        if (fix.sure.includes('sumInsured')) draft.sumInsuredCurrency = fix.policy.sumInsuredCurrency;
+        for (const [k, v] of Object.entries(fix.policy)) if (draft[k] == null && v != null) draft[k] = v;
+        if (!p.currency && fix.policy.currency) draft.currency = fix.policy.currency;
+        const rv = await reviewReading('policy', draft, text, cells, hooks);
+        // Engine unreachable: tried again next time (the file stays as it is meanwhile).
+        if (rv.status === 'unchecked' && hooks?.review) continue;
+        const n = rv.data;
         await get().update(d => {
           const x = (d.policies ?? []).find(y => y.id === p.id);
           if (!x) return;
           x.readV = POLICY_V;
-          if (!fix) return;
-          const n = fix.policy, was = { insurer: x.insurer, sumInsured: x.sumInsured };
-          if (fix.sure.includes('insurer') && n.insurer && n.insurer !== x.insurer) x.insurer = n.insurer;
-          if (fix.sure.includes('sumInsured') && n.sumInsured && n.sumInsured !== x.sumInsured) { x.sumInsured = n.sumInsured; x.sumInsuredCurrency = n.sumInsuredCurrency !== (x.currency ?? n.currency) ? n.sumInsuredCurrency : undefined; }
-          if (n.insured && (!x.insured || /details|persons?\b|^s\s/i.test(x.insured))) x.insured = n.insured;
-          if (n.agent && (!x.agent || /\d{6,}\s+\d{1,5}$/.test(x.agent))) x.agent = n.agent;
-          for (const k of ['policyNo', 'premium', 'currency', 'start', 'renewal', 'nominee', 'kind'] as const) if ((x as any)[k] == null && n[k] != null) (x as any)[k] = n[k];
+          const was = { insurer: x.insurer, sumInsured: x.sumInsured, currency: x.currency, insured: x.insured };
+          for (const k of ['insurer', 'kind', 'policyNo', 'insured', 'sumInsured', 'sumInsuredCurrency', 'premium', 'currency', 'start', 'renewal', 'nominee', 'agent'] as const) if (n[k] !== undefined || k === 'sumInsuredCurrency') (x as any)[k] = n[k] ?? (k === 'sumInsuredCurrency' ? undefined : (x as any)[k]);
+          if (typeof n.insured !== 'string' && was.insured && /details|persons?\b|^s\s|herein|owner of/i.test(was.insured)) x.insured = undefined;
           for (const e of n.extra ?? []) if (!(x.extra ?? []).some(y => y.label.toLowerCase() === e.label.toLowerCase())) (x.extra ??= []).push(e);
-          if (was.insurer !== x.insurer || was.sumInsured !== x.sumInsured)
-            (d.updates ??= []).unshift({ id: randomId(), at: new Date().toISOString(), kind: 'changed', route: 'notes', itemId: x.id, title: `Policy corrected: ${x.insurer}`, detail: [was.insurer !== x.insurer ? `insurer was ${was.insurer}` : '', was.sumInsured !== x.sumInsured ? `cover was ${was.sumInsured?.toLocaleString('en-IN') ?? 'blank'}` : ''].filter(Boolean).join(' · '), tab: ['navras.notesTab', 'insurance'] });
+          const diffs = [was.insurer !== x.insurer ? `insurer was ${was.insurer}` : '', was.sumInsured !== x.sumInsured ? `cover was ${was.sumInsured?.toLocaleString('en-IN') ?? 'blank'}` : '', (was.currency ?? 'INR') !== (x.currency ?? 'INR') ? `currency was ${was.currency ?? 'INR'}` : '', was.insured !== x.insured ? 'holder corrected' : ''].filter(Boolean);
+          if (diffs.length) (d.updates ??= []).unshift({ id: randomId(), at: new Date().toISOString(), kind: 'changed', route: 'notes', itemId: x.id, title: `Policy corrected: ${x.insurer}`, detail: diffs.join(' · '), tab: ['navras.notesTab', 'insurance'] });
         });
       }
     }

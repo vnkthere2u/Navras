@@ -48,6 +48,8 @@ export interface IngestContext {
   ocr?: (image: Blob) => Promise<string>;
   /** Navras's engine reviewing a shared or uploaded document (what it is, its details). */
   readFile?: FileReader;
+  /** The check before saving a document's reading (ingest/review.ts). */
+  hooks?: import('./review').ReviewHooks;
 }
 
 export interface IngestResult {
@@ -475,7 +477,7 @@ async function useEngine(er: EngineResult, x: {
   // marks the policy paid; proposal / KYC mails add nothing. Never a pile of "paid bills" (insurance.ts).
   if (kind === 'insurance' || (['payment_receipt', 'bill', 'subscription', 'other'].includes(kind) && INSURANCE.test(`${m.subject}\n${x.body.slice(0, 3000)}`))) {
     const pdfs = (x.pdfNamed ?? []).map(p => ({ ...p, bytes: x.files.find(a => a.filename === p.name)?.content }));
-    const out = await readInsuranceMail({ er, subject: m.subject, body: x.body, date: m.date, today: new Date().toISOString().slice(0, 10), pdfs, readFile: ctx.readFile, save: ctx.saveBlob });
+    const out = await readInsuranceMail({ er, subject: m.subject, body: x.body, date: m.date, today: new Date().toISOString().slice(0, 10), pdfs, readFile: ctx.readFile, save: ctx.saveBlob, hooks: ctx.hooks });
     if (!out.dueNotice) {
       drafts.length = 0;
       if (!out.policies.length) {
@@ -484,8 +486,8 @@ async function useEngine(er: EngineResult, x: {
         res.log.push('Insurance update filed away');
         return 'done';
       }
-      for (const p of out.policies) x.push('notes', p.summary, p.complete ? 0.92 : 0.6, 'policy', p.data, { missing: p.complete ? [] : ['policyNo'] });
-      return out.policies.every(p => p.complete) ? 'auto' : 'review';
+      for (const p of out.policies) x.push('notes', p.summary, p.complete && !p.mustWait ? 0.92 : 0.6, 'policy', p.data, { missing: p.complete ? [] : ['policyNo'] });
+      return out.policies.every(p => p.complete && !p.mustWait) ? 'auto' : 'review';
     }
   }
 
@@ -796,7 +798,7 @@ export function documentDrafts(text: string, name: string, cells?: PdfCell[]): P
 }
 
 async function route(file: { name: string; type: string; bytes: Uint8Array }, ctx: IngestContext, source: SourceRef, res: IngestResult, pre?: { text: string; cells?: PdfCell[]; password?: string }) {
-  const rctx: RouteCtx = { identity: ctx.identity, saveBlob: ctx.saveBlob, ocr: ctx.ocr, readFile: ctx.readFile, builtIn: documentDrafts };
+  const rctx: RouteCtx = { identity: ctx.identity, saveBlob: ctx.saveBlob, ocr: ctx.ocr, readFile: ctx.readFile, builtIn: documentDrafts, hooks: ctx.hooks };
   const r = await routeDocument(file, rctx, source, pre);
   if (r.read.locked) { res.lockedPdf = [{ sender: file.name, filename: file.name }]; return; }
   if (r.auto) res.autoCommit.push(r.auto);

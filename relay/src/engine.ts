@@ -230,6 +230,45 @@ export async function readFile(ai: Ai, name: string, text: string, model: string
   return o ? cleanFile(o) : undefined;
 }
 
+// ---------------------------------------------------------------- reviewing a reading before it is saved
+// The phone read a document (its own readers, the engine, or both) and shows the proposed values here
+// before anything is saved. The engine checks each value against the document like a careful person
+// would, corrects what is wrong, and says which printed words each value comes from (so the phone can
+// check every correction against the document, and learn the format).
+
+const REVIEW_SYSTEM = `You check the values another reader took from a document, before they are saved in a personal life-admin app. For every field listed, give the correct value exactly as printed in the document, the label printed with it, and the exact words it came from. Answer with JSON only:
+{"fields":{"<field>":{"value":"<correct value as printed, or empty if the document doesn't show it>","label":"<the label or column heading printed with it>","evidence":"<the exact words of the document the value is in, copied>"}},"ok":true|false}
+"ok" is true only when every proposed value was already right.
+Rules:
+- Copy values exactly; never guess or combine. Dates as YYYY-MM-DD. Amounts as plain numbers. Currency as an ISO code (AED, INR, USD...): from the symbol or code printed with the amounts, or the country the document is from (an Emirates / UAE insurer or PJSC company with amounts in dirhams is AED; ₹, Rs. or INR is INR).
+- A person's name comes after its label (Policy holder's name, Proposer, Insured, Name of insured, Passenger, Name); words of a sentence ("herein", "owner of the vehicle", "details") are never a name.
+- Insurance: "insurer" is the company that issued this document (its name in the header, footer, registered office, web address), never an earlier insurer in a previous-policy or portability table, a co-insurer, a broker or a bank; give the name people use ("Tata AIG", not "Tata AIG General Insurance Company Limited"). "sumInsured" is the policy's own cover: the Sum Insured / Sum Assured of the policy or its members, or a vehicle's IDV (Insured Declared Value) for motor; never a benefit's limit ("max Rs.10,000 per policy", "1% of sum insured"), a deductible, a bonus, an accidental-death or personal-accident sum, or a third-party limit. "premium" is the total premium paid including taxes.
+- Tickets and travel: the date and time printed for the event or departure, never the booking date.`;
+
+/** Review a reading: corrected fields with the label and words each comes from. */
+export async function reviewDoc(ai: Ai, type: string, fields: Record<string, unknown>, text: string, model: string = ENGINE_MODEL): Promise<{ ok: boolean; fields: Record<string, { value: string; label?: string; evidence?: string }> } | undefined> {
+  const names = Object.keys(fields).filter(k => /^[a-zA-Z_]{2,30}$/.test(k)).slice(0, 20);
+  if (!names.length) return undefined;
+  const proposed = Object.fromEntries(names.map(k => [k, typeof fields[k] === 'object' ? JSON.stringify(fields[k]).slice(0, 200) : String(fields[k] ?? '').slice(0, 200)]));
+  const user = `Document type: ${clip(type, 30)}\nProposed values: ${JSON.stringify(proposed)}\n\nDocument:\n${clip(text, 12000)}`;
+  const run = async (temperature: number) => {
+    const r: any = await ai.run(model as any, { messages: [{ role: 'system', content: REVIEW_SYSTEM }, { role: 'user', content: user }], max_tokens: 1400, temperature } as any);
+    const out = typeof r?.response === 'string' ? r.response : r?.choices?.[0]?.message?.content ?? (typeof r?.response === 'object' ? JSON.stringify(r.response) : '');
+    return parseReply(String(out ?? ''));
+  };
+  const o: any = (await run(0)) ?? (await run(0.2));
+  if (!o || typeof o.fields !== 'object') return undefined;
+  const out: Record<string, { value: string; label?: string; evidence?: string }> = {};
+  for (const k of names) {
+    const f = o.fields[k];
+    if (!f || typeof f !== 'object') continue;
+    const v = typeof f.value === 'number' ? String(f.value) : typeof f.value === 'string' ? f.value.trim().slice(0, 200) : '';
+    if (LEAK.test(v)) continue;
+    out[k] = { value: v, label: typeof f.label === 'string' && !LEAK.test(f.label) ? f.label.trim().slice(0, 80) : undefined, evidence: typeof f.evidence === 'string' && !LEAK.test(f.evidence) ? f.evidence.trim().slice(0, 240) : undefined };
+  }
+  return { ok: o.ok === true, fields: out };
+}
+
 // ---------------------------------------------------------------- the smaller model first
 // The 8B model reads every mail first. Its answer is checked here against the mail itself; anything
 // doubtful goes to the 24B model. The phone then checks the final answer again before filing.

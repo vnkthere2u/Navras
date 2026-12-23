@@ -2,7 +2,7 @@
 // type, insured, sum insured, premium, period/renewal date and nominee.
 
 import { allDates } from './extract';
-import { parseMoney } from '../money';
+import { parseMoney, dominantCurrency } from '../money';
 import type { Policy } from '../types';
 import type { PdfCell } from './pdf';
 
@@ -50,7 +50,7 @@ export function deductibleFromTable(cells: PdfCell[] | undefined) {
 }
 
 /** The first figure in a table column whose header matches. */
-function columnFigure(cells: PdfCell[] | undefined, word: RegExp, want: RegExp, reject: RegExp): { amount: number; currency?: string } | undefined {
+export function columnFigure(cells: PdfCell[] | undefined, word: RegExp, want: RegExp, reject: RegExp): { amount: number; currency?: string } | undefined {
   if (!cells?.length) return undefined;
   const near = (c: PdfCell, d: PdfCell, dy: number) => c.page === d.page && Math.abs(c.y - d.y) <= dy && c.x0 <= d.x1 + 4 && c.x1 >= d.x0 - 4;
   for (const h of cells) {
@@ -74,6 +74,15 @@ function columnFigure(cells: PdfCell[] | undefined, word: RegExp, want: RegExp, 
     }
   }
   return undefined;
+}
+
+/** The name people use for an insurer: legal suffixes off, capitals tidied ("ORIENT INSURANCE P J S C" → "Orient Insurance"). */
+export function insurerName(v: string): string {
+  let n = v.replace(/\b(?:P\.?\s?J\.?\s?S\.?\s?C\.?|PJSC|P\.?S\.?C\.?|LLC|L\.L\.C|Ltd\.?|Limited|Pvt\.?|Private|Inc\.?)\s*$/gi, '').replace(/\s+(?:General\s+|Health\s+|Life\s+)?(?:Insurance|Assurance)\s+(?:Company|Co\.?)\s*$/i, '').replace(/[\s,.-]+$/, '').trim();
+  n = n.replace(/\b(?:P\s?J\s?S\s?C)\b/gi, '').trim();
+  // ALL-CAPS names in ordinary case; short words stay as printed (acronyms: HDFC, AIG, ADNIC).
+  if (n === n.toUpperCase() && /[A-Z]{6}/.test(n)) n = n.split(' ').map(w => (w.length > 5 ? w[0] + w.slice(1).toLowerCase() : w)).join(' ');
+  return n || v;
 }
 
 function after(t: string, re: RegExp): string | undefined {
@@ -100,10 +109,10 @@ function currencyNear(s: string): string | undefined {
   return undefined;
 }
 const NOT_A_NAME = /^(details?|name|relationship|of|the|and|to|as|per|n\.?a\.?|nil|none|-+|proposer|insured|self)$/i;
-const cleanName = (v?: string) => { const n = v?.replace(/[^A-Za-z .,'()]/g, ' ').replace(/\s+/g, ' ').trim(); return n && n.length > 2 && n.length < 60 && !NOT_A_NAME.test(n) && !n.split(' ').every(w => NOT_A_NAME.test(w)) ? n : undefined; };
+const cleanName = (v?: string) => { if (v && !/^[A-Z(]/.test(v.trim())) return undefined; const n = v?.replace(/[^A-Za-z .,'()]/g, ' ').replace(/\s+/g, ' ').trim(); return n && n.length > 2 && n.length < 60 && !NOT_A_NAME.test(n) && !n.split(' ').every(w => NOT_A_NAME.test(w)) ? n : undefined; };
 
 /** Bumped when the reader improves: saved policies are checked again against their files. */
-export const POLICY_V = 2;
+export const POLICY_V = 3;
 
 export function readPolicy(text: string, cells?: PdfCell[]): Partial<Policy> { return readPolicyChecked(text, cells).policy; }
 
@@ -121,7 +130,7 @@ export function readPolicyChecked(text: string, cells?: PdfCell[]): { policy: Pa
     : /life\s+(?:insurance|assured)|maturity\s+benefit/i.test(t) ? 'life' : 'other';
   // A known insurer, else the company's legal name as printed ("Test Ergo General Insurance Company Limited").
   const iss = issuerOf(text.slice(0, 60000));
-  const insurer = iss.insurer;
+  const insurer = iss.insurer ? insurerName(iss.insurer) : undefined;
   if (iss.sure) sure.push('insurer');
   // "Policy No. :3367 2093 4677 0900 000" (spaces kept as printed), "Policy Number: P/123/2026".
   const pn = t.match(/policy\s*(?:no|number|#)\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9 /\-]{5,40}?)(?=\s{2,}|\n|$)/i)?.[1]?.trim();
@@ -132,7 +141,10 @@ export function readPolicyChecked(text: string, cells?: PdfCell[]): { policy: Pa
   const premSection = t.match(/premium\s+details[^\n]{0,40}/i)?.[0] ?? (premLines.length ? t.slice(Math.max(0, premLines[premLines.length - 1].index! - 200), premLines[premLines.length - 1].index! + 80) : '');
   const premOld = premAmt == null ? (() => { const v = after(t, /total\s+premium(?:\s+payable|\s+paid)?|premium\s+(?:amount|payable|paid)|(?:annual|gross)\s+premium/i); return v ? parseMoney(v, '') : undefined; })() : undefined;
   const premium = premAmt ?? premOld?.amount;
-  const currency = currencyNear(premSection) ?? (premOld?.currency || undefined);
+  // The premium's currency from its heading; else the currency the document's amounts are written in
+  // (a UAE schedule in dirhams is AED even where a figure stands bare).
+  const docCur = /\baed\b|dirham|\bdhs?\b|u\.?a\.?e\b|united\s+arab\s+emirates|p\.?\s?j\.?\s?s\.?\s?c\b/i.test(t) && !/₹|\brs\.?\s*\d|\binr\b|rupees/i.test(t) ? 'AED' : dominantCurrency(t);
+  const currency = currencyNear(premSection) ?? (premOld?.currency || undefined) ?? (premium != null ? docCur : undefined);
   // Sum insured: "Sum Insured: $50000", or a table headed "Sum Insured (USD)" with the figure below.
   // A benefit's own limit ("1% of sum insured; max. upto Rs.10,000 per policy") is not the cover.
   const SUBLIMIT = /%|max|upto|up\s+to|limit|per\s|of\s+(?:the\s+)?(?:previous\s+)?$|previous|option|excluding|deductible/i;
@@ -142,6 +154,8 @@ export function readPolicyChecked(text: string, cells?: PdfCell[]): { policy: Pa
   let sumInsured = table?.amount ?? (sumHead ? Number(sumHead[4].replace(/,/g, '')) : undefined);
   let sumInsuredCurrency = table ? table.currency : sumHead ? currencyNear(`${sumHead[1] ?? ''} ${sumHead[3] ?? ''}`) : undefined;
   if (table) sure.push('sumInsured');
+  // A vehicle's cover is its IDV (Insured Declared Value).
+  if (!sumInsured && kind === 'motor') { const idv = t.match(/(?:\bidv\b|insured\s+declared\s+value)[^\n\d]{0,40}?([\d,]{4,})(?:\.\d{1,2})?/i); if (idv) sumInsured = Number(idv[1].replace(/,/g, '')); }
   if (!sumInsured) {
     const head = t.match(/sum\s*\n?\s*insured\s*\((US\$|USD|INR|₹|Rs\.?|AED)\)/i) ?? t.match(/insured\s*\((US\$|USD|INR|₹|AED)\)/i);
     if (head) {
