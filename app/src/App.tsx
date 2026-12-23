@@ -37,10 +37,10 @@ import { More } from './screens/More';
 import { Settings, Privacy, Lab } from './screens/Settings';
 import { TabBar } from './components/TabBar';
 import { SectionPicker } from './components/SectionPicker';
-import { fileDocuments } from './lib/filedocs';
+import { processQueue } from './lib/filedocs';
 import { QuickAdd } from './components/QuickAdd';
 import { Toasts } from './components/ui';
-import { takeSharedFiles, cleanSharedText, looksLikeInstructions, namesMissingFile } from './lib/share';
+import { queuedFiles, cleanSharedText, looksLikeInstructions, namesMissingFile } from './lib/share';
 import { justUpdated } from './lib/update';
 import { captureLinkFromUrl, pendingLink } from './lib/sync';
 
@@ -159,29 +159,23 @@ export default function App() {
     if (goTo || q.get('tell')) history.replaceState(null, '', '/');
   }, [phase]);
 
-  // Files shared to Navras from other apps (Android share sheet → service worker).
+  // Files shared to Navras from other apps (Android share sheet → service worker) and files picked
+  // with Upload document wait in a queue until read and saved; whatever is left (the app closed
+  // mid-way) is picked up as soon as Navras is open again.
   useEffect(() => {
     if (phase !== 'ready') return;
-    takeSharedFiles().then(async all => {
-      if (!all.length) return;
+    processQueue(async texts => {
       const st = useStore.getState();
-      const texts = all.filter(f => f.type === 'text/x-navras-instruction');
-      const rawText = (await Promise.all(texts.map(t => t.text()))).join('\n');
-      const hasFiles = all.some(f => !texts.includes(f));
+      const rawText = (await Promise.all(texts.map(t => t.file.text()))).join('\n');
       // A file shared with text: the file is the content, the text is just the sharing app's
       // caption ("Emailing ticket.pdf", "Edit, Sign and Share PDF…") — it is not saved as notes.
-      if (!hasFiles && rawText) {
-        const text = cleanSharedText(rawText);
-        if (!text) st.toast(namesMissingFile(rawText) ? 'Only the email’s subject came through, not the file itself' : 'Nothing to save in what was shared', 'err');
-        else if (looksLikeInstructions(text)) setSharedText(text);
-        else { await st.ingestText(text, 'Shared text'); st.toast('Shared text read on this phone'); st.go({ name: 'inbox' }); }
-      }
-      // Shared files and photos (a ticket, boarding pass, bill, statement, policy, ID…): each is read on
-      // this phone, reviewed by Navras's engine, and filed on its card; what isn't certain waits in Review.
-      const files = all.filter(f => !texts.includes(f));
-      if (!files.length) return;
-      await fileDocuments(files);
-    });
+      const withFiles = (await queuedFiles()).some(q => !q.text);
+      if (withFiles || !rawText) return;
+      const text = cleanSharedText(rawText);
+      if (!text) st.toast(namesMissingFile(rawText) ? 'Only the email’s subject came through, not the file itself' : 'Nothing to save in what was shared', 'err');
+      else if (looksLikeInstructions(text)) setSharedText(text);
+      else { await st.ingestText(text, 'Shared text'); st.toast('Shared text read on this phone'); st.go({ name: 'inbox' }); }
+    }).catch(() => {});
   }, [phase]);
 
   // An erase that couldn't reach the server (offline) is finished as soon as Navras opens again.

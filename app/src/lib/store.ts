@@ -78,7 +78,7 @@ interface State {
   readAttachment(file: File, expect: 'event' | 'travel'): Promise<{ type?: string; data: Record<string, any>; missing: string[]; note?: string; locked?: boolean }>;
   /** Save a ticket added or edited by hand (merged with the same booking when there is one). */
   saveTicket(data: Record<string, unknown>, id?: string): Promise<void>;
-  ingestFiles(files: File[], sample?: boolean): Promise<IngestResult[]>;
+  ingestFiles(files: File[], sample?: boolean, keys?: string[]): Promise<IngestResult[]>;
   restoreIgnored(id: string): Promise<void>;
   /** Save instructions understood by the quick-add reader (typed or shared from WhatsApp). */
   /** Save a read-only item someone shared (its documents are stored encrypted). Returns its id. */
@@ -999,15 +999,22 @@ export const useStore = create<State>((set, get) => ({
     });
   },
 
-  async ingestFiles(files, sample) {
+  async ingestFiles(files, sample, keys) {
     const results: IngestResult[] = [];
     for (const [i, f] of files.entries()) {
+      // Already read and saved (the app closed just before the file left the queue): not read twice.
+      if (keys?.[i] && get().data.queueDone?.includes(keys[i])) continue;
       set({ work: { label: files.length > 1 ? `Reading document ${i + 1} of ${files.length}` : 'Reading your document', done: i, total: files.length, detail: f.name } });
       const d = get().data;
       const seen = new Set(d.seenMessageIds);
       // Read on this phone; Navras's engine (through this phone's own inbox key) reviews what it is.
       const r = await ingestFile({ name: f.name, type: f.type, bytes: new Uint8Array(await f.arrayBuffer()) }, { channel: 'share', identity: d.identity, senders: d.senders, seen, sample, saveBlob: blobSaver(get().dek), ...(sample ? {} : readersFor(d)) });
-      await get().update(v => { applyResult(v, r); v.seenMessageIds = [...new Set([...v.seenMessageIds, ...seen])].slice(-5000); });
+      await get().update(v => {
+        applyResult(v, r); v.seenMessageIds = [...new Set([...v.seenMessageIds, ...seen])].slice(-5000);
+        // Recorded with the result itself, so a file is never saved twice whatever happens next.
+        if (keys?.[i]) v.queueDone = [...(v.queueDone ?? []), keys[i]].slice(-100);
+      });
+      await get().flushSave?.();
       results.push(r);
     }
     set({ work: undefined });

@@ -8,7 +8,7 @@ import { Sheet, Field, Button, Segmented } from './ui';
 import { MedicineForm } from './MedicineForm';
 import { NoteBodyField } from './NoteBody';
 import { EventForm } from './EventForm';
-import { fileDocuments } from '../lib/filedocs';
+import { uploadDocuments } from '../lib/filedocs';
 
 type Kind = 'note' | 'reminder' | 'medicine' | 'person' | 'bill' | 'subscription' | 'holding' | 'trip' | 'card' | 'event';
 
@@ -36,7 +36,7 @@ export function QuickAdd({ open, onClose }: { open: boolean; onClose: () => void
   const importFiles = async (files: File[]) => {
     if (!files.length) return;
     close();
-    await fileDocuments(files);
+    await uploadDocuments(files);
   };
   return (
     <Sheet open={open} onClose={close} title={kind ? `New ${KINDS.find(k => k.kind === kind)!.label.toLowerCase()}` : 'Add to Navras'}>

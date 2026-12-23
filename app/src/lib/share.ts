@@ -1,24 +1,47 @@
 // Web Share Target hand-off: the service worker stores POSTed files in Cache Storage under
-// /shared/*, then redirects to /?shared=1. The app reads and deletes them after unlocking.
+// /shared/*, then redirects to /?shared=1. The app reads them after unlocking.
+//
+// That holding area is also the queue every shared or uploaded file waits in until it has been read
+// and saved: a file is removed only once its result is in the vault, so closing Navras mid-way loses
+// nothing — the queue is picked up again the next time Navras opens, however it is opened.
 
 const CACHE = 'navras-share';
+export interface Queued { key: string; file: File; text: boolean }
 
-export async function takeSharedFiles(): Promise<File[]> {
-  if (!('caches' in globalThis) || !location.search.includes('shared=1')) return [];
+/** Everything waiting in the queue (nothing is removed here). */
+export async function queuedFiles(): Promise<Queued[]> {
+  if (!('caches' in globalThis)) return [];
   const cache = await caches.open(CACHE);
-  const keys = await cache.keys();
-  const files: File[] = [];
-  for (const req of keys) {
+  const out: Queued[] = [];
+  for (const req of await cache.keys()) {
     const res = await cache.match(req);
     if (!res) continue;
     const blob = await res.blob();
     const name = decodeURIComponent(res.headers.get('x-filename') ?? 'shared');
-    files.push(new File([blob], name, { type: blob.type }));
-    await cache.delete(req);
+    out.push({ key: new URL(req.url).pathname, file: new File([blob], name, { type: blob.type || res.headers.get('content-type') || '' }), text: (res.headers.get('content-type') ?? blob.type) === 'text/x-navras-instruction' });
   }
-  history.replaceState(null, '', '/');
-  return files;
+  if (location.search.includes('shared=1')) history.replaceState(null, '', '/');
+  return out.sort((a, b) => a.key.localeCompare(b.key));
 }
+
+/** Removes a file from the queue (its result is saved). */
+export async function dropQueued(key: string): Promise<void> {
+  if ('caches' in globalThis) await (await caches.open(CACHE)).delete(key).catch(() => false);
+}
+
+/** Puts picked files (Upload document) in the same queue, so they survive the app closing too. */
+export async function queueFiles(files: File[]): Promise<string[]> {
+  if (!('caches' in globalThis)) return [];
+  const cache = await caches.open(CACHE);
+  const keys: string[] = [];
+  for (const [i, f] of files.entries()) {
+    const key = `/shared/${Date.now()}-u${i}-${Math.random().toString(36).slice(2, 8)}`;
+    await cache.put(key, new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-filename': encodeURIComponent(f.name) } }));
+    keys.push(key);
+  }
+  return keys;
+}
+
 
 /** Lines that mail, PDF and scanner apps add when they share something — never the user's content. */
 const BOILERPLATE: RegExp[] = [
