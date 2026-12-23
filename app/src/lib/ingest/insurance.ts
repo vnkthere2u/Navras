@@ -10,7 +10,7 @@
 
 import type { Policy } from '../types';
 import type { EngineResult } from '../engine';
-import { readPolicy } from './policy';
+import { readPolicyChecked } from './policy';
 import { groundPolicy, mergeReadings } from '../docgrounding';
 import type { FileReader, FileResult } from './router';
 
@@ -33,8 +33,12 @@ export function policyFromFile(r: FileResult | undefined, text: string): Partial
 
 /** Built-in reading and the engine's checked reading together. The built-in reader's currencies win:
  *  it reads them from the very heading of each figure ("Premium Details (₹)", "Sum Insured (US$)"). */
-export function combinePolicy(builtIn: Partial<Policy>, engine: Partial<Policy>): Partial<Policy> {
+export function combinePolicy(builtIn: Partial<Policy>, engine: Partial<Policy>, sure: ('insurer' | 'sumInsured')[] = []): Partial<Policy> {
   const p = mergeReadings(engine as Record<string, any>, builtIn as Record<string, any>) as Partial<Policy>;
+  // Values the built-in reader took from the document's structure — the issuer by its legal name and
+  // domain, the cover from the Sum Insured column — are kept over the engine's.
+  for (const k of sure) if (builtIn[k] != null) (p as any)[k] = builtIn[k];
+  if (sure.includes('sumInsured')) p.sumInsuredCurrency = builtIn.sumInsuredCurrency;
   if (builtIn.currency) p.currency = builtIn.currency;
   if (builtIn.sumInsuredCurrency) p.sumInsuredCurrency = builtIn.sumInsuredCurrency;
   // "MR. SAMPLE KUMAR" (a name cut at a line break) vs "Sample Kumar Tester": the fuller one.
@@ -56,7 +60,7 @@ export interface InsuranceOutcome {
 /** Decide what an insurance mail is and read its policies. */
 export async function readInsuranceMail(o: {
   er: EngineResult; subject: string; body: string; date?: string; today: string;
-  pdfs: { name: string; text: string; bytes?: Uint8Array }[];
+  pdfs: { name: string; text: string; bytes?: Uint8Array; cells?: import('./pdf').PdfCell[] }[];
   readFile?: FileReader; save?: (b: Uint8Array) => Promise<string>;
 }): Promise<InsuranceOutcome> {
   const head = `${o.subject}\n${o.body.slice(0, 3000)}`;
@@ -66,9 +70,9 @@ export async function readInsuranceMail(o: {
   const policies: InsuranceOutcome['policies'] = [];
   for (const pdf of o.pdfs) {
     if (NOT_SCHEDULE.test(pdf.name) || !SCHEDULE.test(pdf.text) || /policy\s+wording/i.test(pdf.text.slice(0, 1500))) continue;
-    const builtIn = readPolicy(pdf.text);
+    const { policy: builtIn, sure } = readPolicyChecked(pdf.text, pdf.cells);
     const engine = o.readFile ? policyFromFile(await o.readFile(pdf.name, pdf.text).catch(() => undefined), pdf.text) : {};
-    const data: Record<string, any> = combinePolicy(builtIn, engine);
+    const data: Record<string, any> = combinePolicy(builtIn, engine, sure);
     if (!data.insurer && !data.policyNo) continue;
     data.ref = pdf.text.match(/\bbooking\s*id\s*[:\-]?\s*\n?\s*(\d{6,})/i)?.[1] ?? ref;
     if (paid) data.paidOn = o.date?.slice(0, 10);
@@ -79,9 +83,9 @@ export async function readInsuranceMail(o: {
   // No schedule attached: a payment confirmation or a "policy issued" mail still records the policy from
   // what it says (insurer, plan, cover, premium, period) — proposal / KYC / reminders add nothing.
   if (!paid && !ISSUED.test(head)) return { policies: [] };
-  const builtIn = readPolicy(o.body);
+  const { policy: builtIn, sure } = readPolicyChecked(o.body);
   const engine = o.readFile ? policyFromFile(await o.readFile(o.subject || 'insurance mail', `${o.subject}\n${o.body}`).catch(() => undefined), `${o.subject}\n${o.body}`) : {};
-  const data: Record<string, any> = combinePolicy(builtIn, engine);
+  const data: Record<string, any> = combinePolicy(builtIn, engine, sure);
   if (!data.premium && paid && o.er.amount != null) { data.premium = o.er.amount; data.currency ??= o.er.currency; }
   data.insurer ??= o.er.company;
   if (!data.insurer) return { policies: [] };

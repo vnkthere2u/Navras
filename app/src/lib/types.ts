@@ -270,6 +270,7 @@ export interface Policy extends Base {
   agent?: string;             // agent or helpline
   extra?: { label: string; value: string }[];
   file?: { blobId: string; name: string; mime: string };
+  readV?: number;             // version of the reader that last checked it against its file
 }
 
 /** Fixed / recurring deposit (Investments → Deposits). */

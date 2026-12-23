@@ -4,8 +4,77 @@
 import { allDates } from './extract';
 import { parseMoney } from '../money';
 import type { Policy } from '../types';
+import type { PdfCell } from './pdf';
 
 const INSURERS = ['LIC', 'Star Health', 'HDFC ERGO', 'HDFC Life', 'ICICI Lombard', 'ICICI Prudential', 'Niva Bupa', 'Max Bupa', 'Care Health', 'Tata AIG', 'Tata AIA', 'Bajaj Allianz', 'SBI Life', 'SBI General', 'Max Life', 'Axis Max Life', 'Go Digit', 'Digit', 'Acko', 'Aditya Birla', 'Kotak', 'New India Assurance', 'United India', 'National Insurance', 'Oriental Insurance', 'Reliance General', 'Royal Sundaram', 'Cholamandalam', 'IFFCO Tokio', 'ManipalCigna', 'Future Generali', 'PNB MetLife', 'Edelweiss', 'Bharti AXA', 'Daman', 'AXA', 'Orient Insurance', 'Allianz', 'Bupa', 'Cigna'];
+
+// Each insurer's own web domain: printed on every page of its documents (footer, contact lines).
+const DOMAINS: Record<string, string> = { 'tataaig.com': 'Tata AIG', 'hdfcergo.com': 'HDFC ERGO', 'icicilombard.com': 'ICICI Lombard', 'starhealth.in': 'Star Health', 'nivabupa.com': 'Niva Bupa', 'careinsurance.com': 'Care Health', 'carehealthinsurance.com': 'Care Health', 'bajajallianz.co.in': 'Bajaj Allianz', 'bajajgeneral.com': 'Bajaj Allianz', 'godigit.com': 'Digit', 'acko.com': 'Acko', 'adityabirlacapital.com': 'Aditya Birla', 'sbigeneral.in': 'SBI General', 'sbilife.co.in': 'SBI Life', 'licindia.in': 'LIC', 'hdfclife.com': 'HDFC Life', 'iciciprulife.com': 'ICICI Prudential', 'maxlifeinsurance.com': 'Max Life', 'axismaxlife.com': 'Axis Max Life', 'tataaia.com': 'Tata AIA', 'newindia.co.in': 'New India Assurance', 'uiic.co.in': 'United India', 'orientalinsurance.org.in': 'Oriental Insurance', 'nationalinsurance.nic.co.in': 'National Insurance', 'reliancegeneral.co.in': 'Reliance General', 'royalsundaram.in': 'Royal Sundaram', 'cholainsurance.com': 'Cholamandalam', 'iffcotokio.co.in': 'IFFCO Tokio', 'manipalcigna.com': 'ManipalCigna', 'futuregenerali.in': 'Future Generali', 'pnbmetlife.com': 'PNB MetLife', 'damanhealth.ae': 'Daman', 'orientinsurance.ae': 'Orient Insurance' };
+const rx = (n: string) => new RegExp(`\\b${n.replace(/ /g, '\\s+')}\\b`, 'gi');
+
+/** The company that issued the document. A schedule names other insurers too — the previous insurer in a
+ *  portability table, a co-insurer, a bank — so the issuer is the one the document itself is written by:
+ *  its legal name ("Tata AIG General Insurance Company Limited") and web domain carry most weight, then
+ *  how often it is named. Lines about earlier or other policies don't count. */
+export function issuerOf(text: string): { insurer?: string; sure: boolean } {
+  const lines = text.split(/\r?\n/).filter(l => !/previous|prior|earlier|existing\s+(?:policy|insur)|port(?:ed|ability)|other\s+insur|co-?insur/i.test(l));
+  const t = lines.join('\n');
+  const score = new Map<string, number>();
+  const add = (n: string, v: number) => score.set(n, (score.get(n) ?? 0) + v);
+  for (const n of INSURERS) {
+    const hits = t.match(rx(n))?.length ?? 0;
+    if (hits) add(n, hits);
+    // Its legal name: "<Insurer> General Insurance Company Limited", "<Insurer> Life Insurance Co. Ltd"
+    const legal = t.match(new RegExp(`\\b${n.replace(/ /g, '\\s+')}\\s+(?:General\\s+|Health\\s+|Life\\s+)?(?:Insurance|Assurance)\\s+(?:Company|Co\\.?)`, 'gi'))?.length ?? 0;
+    if (legal) add(n, 5 + legal * 2);
+  }
+  for (const [d, n] of Object.entries(DOMAINS)) { const hits = t.match(new RegExp(`\\b${d.replace(/\./g, '\\.')}\\b`, 'gi'))?.length ?? 0; if (hits) add(n, 3 + hits); }
+  // "Go Digit" and "Digit" are one company; a longer name inside a shorter one isn't counted twice.
+  for (const a of [...score.keys()]) for (const b of [...score.keys()]) if (a !== b && rx(a).test(b)) score.delete(a);
+  const ranked = [...score.entries()].sort((x, y) => y[1] - x[1]);
+  if (ranked.length) return { insurer: ranked[0][0], sure: ranked[0][1] >= 5 && (ranked.length === 1 || ranked[0][1] >= 2 * ranked[1][1]) };
+  const legal = t.match(/\b([A-Z][A-Za-z&.\-]*(?:\s+[A-Z][A-Za-z&.\-]*){0,4}?)\s+(?:General\s+|Health\s+|Life\s+)?(?:Insurance|Assurance)\s+(?:Company|Co\.?)\b/)?.[1]?.replace(/\s+/g, ' ').trim();
+  return { insurer: legal, sure: false };
+}
+
+/** The cover from the schedule's table: the column headed "Sum Insured" / "Sum Assured" (not the
+ *  accidental-death sum, deductible, bonus or premium columns), first figure under it. Uses where each
+ *  word sits on the page, the way a person reads a table. */
+export function sumFromTable(cells: PdfCell[] | undefined): { amount: number; currency?: string } | undefined {
+  return columnFigure(cells, /(^|\s)sum(\s|$)/i, /sum\s+(?:insured|assured)|sum\s+\S*\s*(?:insured|assured)/i, /death|accident|bonus|deductible|premium|previous|option|limit|%/i);
+}
+
+/** A top-up's deductible (the amount the base cover pays first), from its own column. */
+export function deductibleFromTable(cells: PdfCell[] | undefined) {
+  return columnFigure(cells, /deductible/i, /deductible/i, /bonus|sum\s+insured|%/i);
+}
+
+/** The first figure in a table column whose header matches. */
+function columnFigure(cells: PdfCell[] | undefined, word: RegExp, want: RegExp, reject: RegExp): { amount: number; currency?: string } | undefined {
+  if (!cells?.length) return undefined;
+  const near = (c: PdfCell, d: PdfCell, dy: number) => c.page === d.page && Math.abs(c.y - d.y) <= dy && c.x0 <= d.x1 + 4 && c.x1 >= d.x0 - 4;
+  for (const h of cells) {
+    if (!word.test(h.s) || h.s.length > 40) continue;
+    // The header stack: the words just above and below in the same column ("Sum / Insured / (Rs.)#").
+    const stack = cells.filter(c => c !== h && c.s.length < 40 && near(c, h, 30) && c.y <= h.y + 12).sort((a, b) => b.y - a.y);
+    const head = [h, ...stack].sort((a, b) => b.y - a.y).map(c => c.s).join(' ');
+    if (!want.test(head) || reject.test(head)) continue;
+    const x0 = Math.min(h.x0, ...stack.map(c => c.x0)) - 10, x1 = Math.max(h.x1, ...stack.map(c => c.x1)) + 10;
+    const bottom = Math.min(h.y, ...stack.map(c => c.y));
+    // Figures below the header, top to bottom, until the table ends (a line of running text).
+    const below = cells.filter(c => c.page === h.page && c.y < bottom - 2 && c.y > bottom - 220).sort((a, b) => b.y - a.y);
+    for (const c of below) {
+      if (c.x1 - c.x0 > 300 && /[a-z]{4}/i.test(c.s)) break;
+      // A cell can hold more than one figure ("2500000 1000000"): place each by its share of the width.
+      for (const m of c.s.matchAll(/\d{1,3}(?:,\d{2,3})+(?:\.\d+)?|\d{4,9}(?:\.\d+)?/g)) {
+        const mid = c.x0 + ((m.index! + m[0].length / 2) / c.s.length) * (c.x1 - c.x0);
+        const v = Number(m[0].replace(/,/g, ''));
+        if (mid >= x0 && mid <= x1 && v >= 1000 && !/^(19|20)\d{2}$/.test(m[0])) return { amount: v, currency: currencyNear(head) };
+      }
+    }
+  }
+  return undefined;
+}
 
 function after(t: string, re: RegExp): string | undefined {
   const lines = t.split(/\r?\n/);
@@ -33,8 +102,16 @@ function currencyNear(s: string): string | undefined {
 const NOT_A_NAME = /^(details?|name|relationship|of|the|and|to|as|per|n\.?a\.?|nil|none|-+|proposer|insured|self)$/i;
 const cleanName = (v?: string) => { const n = v?.replace(/[^A-Za-z .,'()]/g, ' ').replace(/\s+/g, ' ').trim(); return n && n.length > 2 && n.length < 60 && !NOT_A_NAME.test(n) && !n.split(' ').every(w => NOT_A_NAME.test(w)) ? n : undefined; };
 
-export function readPolicy(text: string): Partial<Policy> {
+/** Bumped when the reader improves: saved policies are checked again against their files. */
+export const POLICY_V = 2;
+
+export function readPolicy(text: string, cells?: PdfCell[]): Partial<Policy> { return readPolicyChecked(text, cells).policy; }
+
+/** The policy, and which of its values were read from the document's structure (and can be trusted over
+ *  another reading): the issuer by its legal name / domain, the cover from the Sum Insured column. */
+export function readPolicyChecked(text: string, cells?: PdfCell[]): { policy: Partial<Policy>; sure: ('insurer' | 'sumInsured')[] } {
   const t = text.slice(0, 20000);
+  const sure: ('insurer' | 'sumInsured')[] = [];
   // The kind, from what the policy covers (footer words like the regulator's "Registration No" don't count).
   const kind: Policy['kind'] = /travel\s+(?:insurance|explorer|guard|policy)|trip\s+(?:type|guard|cancellation)|countries\s+of\s+visit|overseas\s+travel|passport\s+no/i.test(t) ? 'travel'
     : /motor|vehicle|car\s+insurance|two[\s-]wheeler|chassis|engine\s+no|\bidv\b|registration\s+no\.?\s+of\s+(?:the\s+)?vehicle/i.test(t) ? 'motor'
@@ -43,8 +120,9 @@ export function readPolicy(text: string): Partial<Policy> {
     : /home|householder|fire\s+insurance|property/i.test(t) ? 'home'
     : /life\s+(?:insurance|assured)|maturity\s+benefit/i.test(t) ? 'life' : 'other';
   // A known insurer, else the company's legal name as printed ("Test Ergo General Insurance Company Limited").
-  const insurer = INSURERS.find(n => new RegExp(`\\b${n.replace(/ /g, '\\s+')}\\b`, 'i').test(t))
-    ?? t.match(/\b([A-Z][A-Za-z&.\-]*(?:\s+[A-Z][A-Za-z&.\-]*){0,4}?)\s+(?:General\s+|Health\s+|Life\s+)?(?:Insurance|Assurance)\s+(?:Company|Co\.?)\b/)?.[1]?.replace(/\s+/g, ' ').trim();
+  const iss = issuerOf(text.slice(0, 60000));
+  const insurer = iss.insurer;
+  if (iss.sure) sure.push('insurer');
   // "Policy No. :3367 2093 4677 0900 000" (spaces kept as printed), "Policy Number: P/123/2026".
   const pn = t.match(/policy\s*(?:no|number|#)\.?\s*[:\-]?\s*([A-Z0-9][A-Z0-9 /\-]{5,40}?)(?=\s{2,}|\n|$)/i)?.[1]?.trim();
   const policyNo = pn && /\d{4}/.test(pn) ? pn : after(t, /policy\s*(?:no|number|#)\.?/i)?.match(/[A-Z0-9][A-Z0-9/\-]{5,30}/i)?.[0];
@@ -56,9 +134,14 @@ export function readPolicy(text: string): Partial<Policy> {
   const premium = premAmt ?? premOld?.amount;
   const currency = currencyNear(premSection) ?? (premOld?.currency || undefined);
   // Sum insured: "Sum Insured: $50000", or a table headed "Sum Insured (USD)" with the figure below.
-  const sumHead = t.match(/sum\s+(?:insured|assured)\s*(\([^)]{1,8}\))?[^\n\d$₹]{0,20}?(US\$|\$|₹|Rs\.?|INR|USD|AED)?\s*([\d,]{3,})(?![\d.])/i);
-  let sumInsured = sumHead ? Number(sumHead[3].replace(/,/g, '')) : undefined;
-  let sumInsuredCurrency = sumHead ? currencyNear(`${sumHead[1] ?? ''} ${sumHead[2] ?? ''}`) : undefined;
+  // A benefit's own limit ("1% of sum insured; max. upto Rs.10,000 per policy") is not the cover.
+  const SUBLIMIT = /%|max|upto|up\s+to|limit|per\s|of\s+(?:the\s+)?(?:previous\s+)?$|previous|option|excluding|deductible/i;
+  const table = sumFromTable(cells);
+  const sumHead = table ? undefined : [...t.matchAll(/sum\s+(?:insured|assured)\s*(\([^)]{1,8}\))?([^\n\d$₹]{0,20}?)(US\$|\$|₹|Rs\.?|INR|USD|AED)?\s*([\d,]{3,})(?![\d.])/gi)]
+    .find(m => !SUBLIMIT.test(m[2]) && !SUBLIMIT.test(t.slice(Math.max(0, m.index! - 30), m.index!)) && Number(m[4].replace(/,/g, '')) >= 1000);
+  let sumInsured = table?.amount ?? (sumHead ? Number(sumHead[4].replace(/,/g, '')) : undefined);
+  let sumInsuredCurrency = table ? table.currency : sumHead ? currencyNear(`${sumHead[1] ?? ''} ${sumHead[3] ?? ''}`) : undefined;
+  if (table) sure.push('sumInsured');
   if (!sumInsured) {
     const head = t.match(/sum\s*\n?\s*insured\s*\((US\$|USD|INR|₹|Rs\.?|AED)\)/i) ?? t.match(/insured\s*\((US\$|USD|INR|₹|AED)\)/i);
     if (head) {
@@ -78,12 +161,20 @@ export function readPolicy(text: string): Partial<Policy> {
   const endRe = /(?:policy\s+)?(?:end|expiry|maturity)\s+date|expiry\s+date|to\s+date|renewal\s+date|next\s+(?:premium\s+)?due\s+date|valid\s+(?:till|until|upto)/i;
   let renewal: string | undefined = pd[1]?.date ?? rowDates[1]?.date ?? (t.search(endRe) >= 0 ? labelled(endRe) : undefined);
   if (renewal && start && renewal <= start) renewal = allDates(t.slice(Math.max(0, t.search(endRe)), Math.max(0, t.search(endRe)) + 300)).map(d => d.date).find(d => d > start);
-  const insured = cleanName(after(t, /(?:name\s+of\s+(?:the\s+)?(?:insured|proposer|life\s+assured)|insured\s+(?:person|name)|proposer\s+name|policy\s*holder(?:'s)?\s+name)/i));
+  // Who holds the policy, by its label (in order of how specific it is). A label needs its colon, so a
+  // table heading ("Insured Persons Details:") is not taken for a name.
+  const insured = [/policy\s*holder[’']?s?\s+name\s*:/i, /proposer[’']?s?\s+name\s*:/i, /name\s+of\s+(?:the\s+)?(?:insured|proposer|life\s+assured|policy\s*holder)\s*:?/i, /insured\s+(?:person[’']?s?\s+)?name\s*:/i, /customer\s+name\s*:/i, /^\s*name\s*:/im]
+    .map(re => cleanName(after(t, re)?.replace(/^(?:mr|mrs|ms|dr|miss)\.?\s+/i, ''))).find(Boolean);
   const nominee = cleanName(after(t, /nominee(?:\s+name)?\s*[:\-]/i));
   const frequency: Policy['frequency'] | undefined = /single\s+premium|premium\s+frequency\s*[:\-]?\s*single|single\s+trip/i.test(t) ? 'single' : /monthly\s+(?:mode|premium)|mode\s*[:\-]?\s*monthly/i.test(t) ? 'monthly' : /quarterly/i.test(t) ? 'quarterly' : /half[\s-]yearly/i.test(t) ? 'half-yearly' : premium ? 'yearly' : undefined;
-  const helpline = t.match(/(?:toll[\s-]?free|helpline|claims?)[^\n]{0,30}?((?:\+?\d[\d\s-]{8,14}\d))/i)?.[1]?.replace(/\s+/g, ' ');
-  return {
+  const helpline = t.match(/(?:toll[\s-]?free|helpline|claims?)[^\n]{0,30}?(\+?\d[\d -]{8,14}\d)/i)?.[1]?.replace(/\s+/g, ' ');
+  // The plan's own name, and a top-up's deductible: shown with the policy.
+  const plan = after(t, /(?:product|plan)\s+name\s*:/i)?.replace(/\s{2,}.*$/, '').slice(0, 60);
+  const ded = deductibleFromTable(cells);
+  const extra = [...(plan ? [{ label: 'Plan', value: plan }] : []), ...(ded ? [{ label: 'Deductible', value: `${ded.currency === 'INR' || !ded.currency ? '₹' : ded.currency + ' '}${ded.amount.toLocaleString(ded.currency && ded.currency !== 'INR' ? 'en' : 'en-IN')}` }] : [])];
+  const policy: Partial<Policy> = {
     kind, insurer, policyNo, insured, sumInsured, sumInsuredCurrency: sumInsuredCurrency !== currency ? sumInsuredCurrency : undefined,
-    premium, currency: currency ?? sumInsuredCurrency, frequency, start, renewal, nominee, agent: helpline
+    premium, currency: currency ?? sumInsuredCurrency, frequency, start, renewal, nominee, agent: helpline, ...(extra.length ? { extra } : {})
   };
+  return { policy, sure };
 }

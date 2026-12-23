@@ -167,7 +167,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
   //    remembered password, then the usual Indian statement patterns.
   const pdfNotes: string[] = [];
   const pdfTexts: string[] = [];
-  const pdfNamed: { name: string; text: string }[] = [];
+  const pdfNamed: { name: string; text: string; cells?: import('./pdf').PdfCell[] }[] = [];
   let engineRule: ReturnType<typeof readPasswordRule> | null | undefined;   // asked of the engine once, when a PDF stays locked
   const rule = readPasswordRule(`${m.text}\n${m.html ? m.html.replace(/<[^>]+>/g, ' ') : ''}`);
   for (const a of m.attachments) {
@@ -195,7 +195,7 @@ async function ingestParsed(m: ParsedMail, ctx: IngestContext, res: IngestResult
       if (pdf.passwordPattern || pdf.usedPassword) res.learnedPassword = { sender: domain, pattern: pdf.passwordPattern };
       pdf.text = normalizeGlyphs(pdf.text);
       pdfTexts.push(pdf.text);
-      pdfNamed.push({ name: a.filename || 'document.pdf', text: pdf.text });
+      pdfNamed.push({ name: a.filename || 'document.pdf', text: pdf.text, cells: pdf.cells });
       const before = drafts.length;
       ingestDocumentText(pdf.text, m.from, m.subject, push, m.date, forced, pdf.cells);
       for (const d of drafts.slice(before)) {
@@ -457,7 +457,7 @@ export function engineEntity(kind: EngineResult['kind'], r: EngineResult, from: 
  *  the built-in readers carry on as before. */
 async function useEngine(er: EngineResult, x: {
   m: ParsedMail; body: string; files: ParsedMail['attachments']; drafts: PendingItem[]; push: Push; source: SourceRef; ctx: IngestContext; res: IngestResult;
-  profile?: SenderProfile; muted: boolean; pdfTexts: string[]; pdfNamed?: { name: string; text: string }[];
+  profile?: SenderProfile; muted: boolean; pdfTexts: string[]; pdfNamed?: { name: string; text: string; cells?: import('./pdf').PdfCell[] }[];
 }): Promise<'done' | 'auto' | 'review' | undefined> {
   const { m, drafts, source, ctx, res } = x;
   const hasDocs = x.files.some(a => /pdf|image\//i.test(a.mimeType) || /\.(pdf|jpe?g|png|heic)$/i.test(a.filename));

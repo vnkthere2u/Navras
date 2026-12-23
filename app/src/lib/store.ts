@@ -1438,6 +1438,32 @@ export const useStore = create<State>((set, get) => ({
     }
     const { extractPdfText } = await import('./ingest/pdf');
     const { normalizeGlyphs } = await import('./ingest/extract');
+    // Policies saved by an older reader are checked again against their own schedule: the issuing insurer
+    // (not one named in a previous-policy table) and the cover from the Sum Insured column (not a
+    // benefit's limit) replace what was read before; gaps are filled; nothing else is touched.
+    {
+      const { readPolicyChecked, POLICY_V } = await import('./ingest/policy');
+      for (const p of get().data.policies ?? []) {
+        if ((p.readV ?? 0) >= POLICY_V || !p.file || !/pdf/i.test(p.file.mime)) continue;
+        let fix: { policy: Partial<Policy>; sure: string[] } | undefined;
+        try { const bytes = await loadBlob(dek, p.file.blobId); const pdf = bytes ? await extractPdfText(bytes, get().data.identity) : undefined; if (pdf && !pdf.locked) fix = readPolicyChecked(normalizeGlyphs(pdf.text), pdf.cells); } catch { /* missing file */ }
+        await get().update(d => {
+          const x = (d.policies ?? []).find(y => y.id === p.id);
+          if (!x) return;
+          x.readV = POLICY_V;
+          if (!fix) return;
+          const n = fix.policy, was = { insurer: x.insurer, sumInsured: x.sumInsured };
+          if (fix.sure.includes('insurer') && n.insurer && n.insurer !== x.insurer) x.insurer = n.insurer;
+          if (fix.sure.includes('sumInsured') && n.sumInsured && n.sumInsured !== x.sumInsured) { x.sumInsured = n.sumInsured; x.sumInsuredCurrency = n.sumInsuredCurrency !== (x.currency ?? n.currency) ? n.sumInsuredCurrency : undefined; }
+          if (n.insured && (!x.insured || /details|persons?\b|^s\s/i.test(x.insured))) x.insured = n.insured;
+          if (n.agent && (!x.agent || /\d{6,}\s+\d{1,5}$/.test(x.agent))) x.agent = n.agent;
+          for (const k of ['policyNo', 'premium', 'currency', 'start', 'renewal', 'nominee', 'kind'] as const) if ((x as any)[k] == null && n[k] != null) (x as any)[k] = n[k];
+          for (const e of n.extra ?? []) if (!(x.extra ?? []).some(y => y.label.toLowerCase() === e.label.toLowerCase())) (x.extra ??= []).push(e);
+          if (was.insurer !== x.insurer || was.sumInsured !== x.sumInsured)
+            (d.updates ??= []).unshift({ id: randomId(), at: new Date().toISOString(), kind: 'changed', route: 'notes', itemId: x.id, title: `Policy corrected: ${x.insurer}`, detail: [was.insurer !== x.insurer ? `insurer was ${was.insurer}` : '', was.sumInsured !== x.sumInsured ? `cover was ${was.sumInsured?.toLocaleString('en-IN') ?? 'blank'}` : ''].filter(Boolean).join(' · '), tab: ['navras.notesTab', 'insurance'] });
+        });
+      }
+    }
     for (const t of get().data.trips) {
       if (t.mode === 'train') {
         if ((t.parsedV ?? 0) >= TRAIN_V || !t.sourceText) continue;

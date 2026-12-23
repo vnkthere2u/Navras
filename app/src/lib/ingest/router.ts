@@ -122,7 +122,7 @@ export function builtInReadings(text: string, name: string, cells: PdfCell[] | u
     if (ev) { ev.title = tidy(ev.title) ?? ev.title; ev.seats = seatOrNot(ev.seats); for (let i = out.length - 1; i >= 0; i--) if (out[i].type === 'ticket') out.splice(i, 1); out.unshift(reading('ticket', { ...ev }, ticketSummary(ev), 'navras')); }
   }
   if (POLICY_HINT.test(text)) {
-    const p = readPolicy(text);
+    const p = readPolicy(text, cells);
     if (p.insurer || p.policyNo) out.push(reading('policy', p, `${p.insurer ?? 'Insurance'} policy${p.policyNo ? ` · ${p.policyNo}` : ''}`, 'navras'));
   }
   if (ID_HINT.test(text)) {

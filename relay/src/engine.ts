@@ -181,6 +181,7 @@ const FILE_SYSTEM = `You read one document that a person shared with their perso
 
 Copy values exactly as printed; leave out anything not in the document. Never guess. Dates YYYY-MM-DD, date-times YYYY-MM-DDTHH:MM (24-hour, local). Amounts as plain numbers. currency as ISO code.
 Text from photos and two-column layouts often splits one value over two lines, or puts the next column's value in the middle of it. Example: "Venue(s) Seats / INOX: Forum Mall, Elgin DC-N17, N18 / Road(Screen 4)" means venue "INOX: Forum Mall, Elgin Road (Screen 4)" and seats "DC-N17, N18". Give each value whole, made only of words that are in the text. A ticket count such as "1 of 2" is not a seat. Ignore stray characters from pictures and logos.
+Insurance: "insurer" is the company that issued this document (its name in the header, footer, registered office or web address), never an earlier insurer listed in a previous-policy or portability table, a co-insurer, a broker or a bank. "sum_insured" is the policy's own cover from the schedule (the Sum Insured / Sum Assured of the policy or of its members), never a benefit's limit ("max Rs.10,000 per policy", "1% of sum insured"), a deductible, a bonus or an accidental-death sum; a top-up's deductible goes in "extra".
 
 Form (fill only what applies):
 {"kind":"…","confidence":0.0-1.0,"company":"issuer, airline, rail operator, hotel, organiser or merchant","title":"short title","summary":"one line",
